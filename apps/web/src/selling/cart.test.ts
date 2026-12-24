@@ -1,8 +1,8 @@
 import { calculateBill } from '@pos/core';
 import { describe, expect, it } from 'vitest';
+import type { CartLine } from '../sync/index.ts';
 import {
   addToCart,
-  type CartLine,
   formatQuantity,
   piecesInCart,
   quantityByProduct,

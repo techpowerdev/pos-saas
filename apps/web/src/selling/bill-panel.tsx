@@ -1,5 +1,5 @@
 import type { Bill } from '@pos/core';
-import { useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import {
   Button,
   formatBaht,
@@ -9,7 +9,8 @@ import {
   QuantityStepper,
   Snackbar,
 } from '../platform/index.ts';
-import { type CartLine, formatQuantity } from './cart.ts';
+import type { CartLine } from '../sync/index.ts';
+import { formatQuantity } from './cart.ts';
 import styles from './sale.module.css';
 
 export type Snack = { message: string; onUndo?: () => void };
@@ -21,6 +22,7 @@ type BillPanelProps = {
   lines: readonly CartLine[];
   totals: Totals;
   snack: Snack | null;
+  warning: ReactNode;
   onBack: () => void;
   onQuantity: (id: number, qtyMilli: number) => void;
   onRemove: (line: CartLine) => void;
@@ -28,7 +30,7 @@ type BillPanelProps = {
 };
 
 export function BillPanel(props: BillPanelProps) {
-  const { lines, totals, snack, onBack, onQuantity, onRemove, onPay } = props;
+  const { lines, totals, snack, warning, onBack, onQuantity, onRemove, onPay } = props;
   const bill = totals.status === 'ok' ? totals.bill : null;
   const vatRateBp = bill?.vatRateBp ?? null;
 
@@ -96,6 +98,7 @@ export function BillPanel(props: BillPanelProps) {
       )}
       <footer className={styles.billFoot}>
         <Snackbar message={snack?.message ?? null} onUndo={snack?.onUndo} />
+        {warning}
         {totals.status === 'failed' && (
           <Notice tone="error">
             คิดเงินไม่ได้ เพราะเครื่องไม่มีอัตรา VAT ของวันนี้ รายการในบิลยังอยู่ครบ ต่อเน็ตเพื่อรับข้อมูลร้านล่าสุด

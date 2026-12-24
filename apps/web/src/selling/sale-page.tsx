@@ -1,24 +1,19 @@
 import { calculateBill, findVatRate, MoneyError } from '@pos/core';
-import { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Dialog,
   formatBaht,
   Icon,
   IconButton,
+  Notice,
   Snackbar,
   TextField,
 } from '../platform/index.ts';
+import type { CartLine } from '../sync/index.ts';
 import { BillPanel, type Snack, type Totals } from './bill-panel.tsx';
 import { CameraPanel } from './camera-panel.tsx';
-import {
-  addToCart,
-  type CartLine,
-  piecesInCart,
-  quantityByProduct,
-  removeLine,
-  setQuantity,
-} from './cart.ts';
+import { addToCart, piecesInCart, quantityByProduct, removeLine, setQuantity } from './cart.ts';
 import { type Catalog, findByBarcode, listProducts, type Product } from './catalog.ts';
 import { ProductGrid } from './product-grid.tsx';
 import styles from './sale.module.css';
@@ -27,7 +22,14 @@ import { WeightDialog } from './weight-dialog.tsx';
 
 export type TaxInfo = Omit<Parameters<typeof findVatRate>[0], 'soldAt'>;
 
-type SalePageProps = { catalog: Catalog; tax: TaxInfo };
+type SalePageProps = {
+  catalog: Catalog;
+  tax: TaxInfo;
+  /** บิลที่ทำค้างไว้ก่อนปิดแอป */
+  savedLines: readonly CartLine[];
+  /** ต้องเป็นฟังก์ชันเดิมทุกครั้งที่วาดหน้า */
+  onSave: (lines: readonly CartLine[]) => Promise<void>;
+};
 
 /** จอกว้างเห็นสินค้ากับบิลพร้อมกัน ส่วนมือถือเห็นทีละส่วน */
 type View = 'products' | 'bill' | 'scan';
@@ -36,8 +38,8 @@ type Popup =
   | { name: 'unknown-code'; code: string }
   | { name: 'payment' };
 
-type Sale = { lines: CartLine[]; message: string | null; beforeRemove: CartLine[] | null };
-const emptySale: Sale = { lines: [], message: null, beforeRemove: null };
+type Lines = readonly CartLine[];
+type Sale = { lines: Lines; message: string | null; beforeRemove: Lines | null };
 
 const hourMs = 3_600_000;
 
@@ -51,8 +53,31 @@ function currentVatRate(hour: number, tax: TaxInfo): number | null | undefined {
   }
 }
 
-export function SalePage({ catalog, tax }: SalePageProps) {
-  const [sale, setSale] = useState(emptySale);
+/** บันทึกทุกครั้งที่บิลเปลี่ยนโดยไม่ให้การแตะรอ คืนว่าครั้งล่าสุดบันทึกไม่ได้ */
+function useSaveOnChange(lines: Lines, onSave: SalePageProps['onSave']): boolean {
+  const [failed, setFailed] = useState(false);
+  const saved = useRef(lines);
+  useEffect(() => {
+    if (saved.current === lines) return;
+    saved.current = lines;
+    const finish = (isFailed: boolean) => {
+      // ผลของครั้งก่อนที่มาช้าไม่ทับผลของครั้งล่าสุด
+      if (saved.current === lines) setFailed(isFailed);
+    };
+    onSave(lines).then(
+      () => finish(false),
+      () => finish(true),
+    );
+  }, [lines, onSave]);
+  return failed;
+}
+
+export function SalePage({ catalog, tax, savedLines, onSave }: SalePageProps) {
+  const [sale, setSale] = useState<Sale>({
+    lines: savedLines,
+    message: null,
+    beforeRemove: null,
+  });
   const [view, setView] = useState<View>('products');
   const [popup, setPopup] = useState<Popup | null>(null);
   const [category, setCategory] = useState<string | null>(null);
@@ -60,6 +85,7 @@ export function SalePage({ catalog, tax }: SalePageProps) {
   const search = useRef<HTMLInputElement>(null);
 
   const { lines } = sale;
+  const saveFailed = useSaveOnChange(lines, onSave);
   // อัตราเปลี่ยนตอนเที่ยงคืนของร้านเท่านั้น จึงหาใหม่ชั่วโมงละครั้งแทนทุกครั้งที่แตะ
   const hour = Math.floor(Date.now() / hourMs);
   const vatRateBp = useMemo(() => currentVatRate(hour, tax), [hour, tax]);
@@ -79,14 +105,16 @@ export function SalePage({ catalog, tax }: SalePageProps) {
 
   /** ข้อความเดิมหายเมื่อบิลเปลี่ยน การย้อนกลับจึงคืนบิลก่อนลบได้ตรง ๆ โดยไม่ทับของที่เพิ่มทีหลัง */
   const change = useCallback(
-    (update: (lines: CartLine[]) => CartLine[], message: string | null = null) =>
+    (update: (lines: Lines) => Lines, message: string | null = null) =>
       setSale((now) => ({ lines: update(now.lines), message, beforeRemove: null })),
     [],
   );
   const say = (message: string) =>
     setSale((now) => ({ lines: now.lines, message, beforeRemove: null }));
   const undo = () =>
-    setSale((now) => (now.beforeRemove ? { ...emptySale, lines: now.beforeRemove } : now));
+    setSale((now) =>
+      now.beforeRemove ? { lines: now.beforeRemove, message: null, beforeRemove: null } : now,
+    );
 
   const pick = useCallback(
     (product: Product) => {
@@ -133,8 +161,14 @@ export function SalePage({ catalog, tax }: SalePageProps) {
       </Button>
     </div>
   );
+  const warning = saveFailed && (
+    <Notice tone="error">
+      เก็บบิลนี้ลงเครื่องไม่ได้ ขายต่อได้ แต่ถ้าปิดแอปตอนนี้รายการจะหาย ลองลบไฟล์ที่ไม่ใช้เพื่อเพิ่มที่ว่างในเครื่อง
+    </Notice>
+  );
   const phoneSnack = (
     <div className={styles.phoneOnly}>
+      {warning}
       <Snackbar message={snack?.message ?? null} onUndo={snack?.onUndo} />
     </div>
   );
@@ -205,6 +239,7 @@ export function SalePage({ catalog, tax }: SalePageProps) {
         lines={lines}
         totals={totals}
         snack={snack}
+        warning={warning}
         onBack={() => setView('products')}
         onQuantity={(id, qtyMilli) => change((now) => setQuantity(now, id, qtyMilli))}
         onRemove={(line) =>

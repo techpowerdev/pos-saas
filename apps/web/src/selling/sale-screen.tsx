@@ -1,25 +1,36 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Notice } from '../platform/index.ts';
-import { type DeviceDatabase, readCatalog, readPullProgress, readShop } from '../sync/index.ts';
+import {
+  type CartLine,
+  type DeviceDatabase,
+  readCart,
+  readCatalog,
+  readPullProgress,
+  readShop,
+  saveCart,
+} from '../sync/index.ts';
 import { buildCatalog, type Catalog } from './catalog.ts';
 import styles from './sale.module.css';
 import { SalePage, type TaxInfo } from './sale-page.tsx';
 
 type State =
-  { name: 'loading' | 'not-ready' | 'failed' } | { name: 'ready'; catalog: Catalog; tax: TaxInfo };
+  | { name: 'loading' | 'not-ready' | 'failed' }
+  | { name: 'ready'; catalog: Catalog; tax: TaxInfo; savedLines: readonly CartLine[] };
 
 async function load(database: DeviceDatabase): Promise<State> {
   const { complete } = await readPullProgress(database);
   if (!complete) return { name: 'not-ready' };
-  const [rows, { shop, taxProfiles, context }] = await Promise.all([
+  const [rows, { shop, taxProfiles, context }, savedLines] = await Promise.all([
     readCatalog(database),
     readShop(database),
+    readCart(database),
   ]);
   if (!shop || !context) return { name: 'not-ready' };
   return {
     name: 'ready',
     catalog: buildCatalog(rows),
     tax: { timeZone: shop.timezone, taxProfiles, vatRates: context.vatRates },
+    savedLines,
   };
 }
 
@@ -29,11 +40,15 @@ export function SaleScreen({ database }: { database: DeviceDatabase }) {
   const start = useCallback(async () => {
     setState(await load(database).catch((): State => ({ name: 'failed' })));
   }, [database]);
+  const save = useCallback((lines: readonly CartLine[]) => saveCart(database, lines), [database]);
   useEffect(() => {
     void start();
   }, [start]);
 
-  if (state.name === 'ready') return <SalePage catalog={state.catalog} tax={state.tax} />;
+  if (state.name === 'ready') {
+    const { catalog, tax, savedLines } = state;
+    return <SalePage catalog={catalog} tax={tax} savedLines={savedLines} onSave={save} />;
+  }
   if (state.name === 'loading') return <p className={styles.message}>กำลังเปิดหน้าขาย</p>;
   return (
     <div className={styles.message}>

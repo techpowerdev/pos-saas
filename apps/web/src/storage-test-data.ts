@@ -1,5 +1,5 @@
 import type { PullResponse } from '@pos/core';
-import type { EnrolledDevice, NewOperation } from './sync/index.ts';
+import type { CartLine, EnrolledDevice, NewOperation } from './sync/index.ts';
 
 /** ข้อมูลสมมติสำหรับหน้าทดสอบ ห้ามใส่ข้อมูลของร้านจริง */
 
@@ -125,3 +125,15 @@ export function testSale(opId: string, entityId: string = crypto.randomUUID()): 
     },
   };
 }
+
+export const testCartLine = (n: number): CartLine => ({
+  id: 1,
+  productId: testId(6, n),
+  name: `สินค้าทดสอบ ${n}`,
+  sellBy: 'piece',
+  unitName: 'ชิ้น',
+  taxCategory: 'vat',
+  unitPriceSatang: 1000,
+  modifiersSatang: 0,
+  qtyMilli: n * 1000,
+});

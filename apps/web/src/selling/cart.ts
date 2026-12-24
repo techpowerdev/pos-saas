@@ -1,14 +1,5 @@
+import type { CartLine } from '../sync/index.ts';
 import type { Product } from './catalog.ts';
-
-/** หนึ่งแถวในบิล เก็บชื่อและราคาตอนใส่บิล การแก้สินค้าระหว่างนั้นจึงไม่เปลี่ยนยอดที่บอกลูกค้าแล้ว */
-export type CartLine = Pick<Product, 'name' | 'sellBy' | 'unitName' | 'taxCategory'> & {
-  id: number;
-  productId: string;
-  unitPriceSatang: number;
-  modifiersSatang: number;
-  /** หน่วย 1/1000 เช่น 1 ชิ้นคือ 1000 */
-  qtyMilli: number;
-};
 
 const isSameItem = (line: CartLine, product: Product) =>
   line.sellBy === 'piece' &&

@@ -282,6 +282,109 @@ describe('กล้อง', () => {
   });
 });
 
+describe('เก็บบิลที่ทำอยู่', () => {
+  /** เปิดฐานของเครื่องจากนอกแอป แล้วทำงานหนึ่ง transaction ซึ่งเริ่มหลังการบันทึกที่แอปสั่งไว้ก่อน */
+  const inDatabase = (storeName: string, change: { name: string; priceSatang: number } | null) =>
+    page.evaluate(
+      async ([store, update]) => {
+        const names = (await indexedDB.databases()).map(({ name }) => name ?? '');
+        const name = names.find((value) => /^pos-(?!app)/.test(value)) ?? '';
+        await new Promise<void>((resolve, reject) => {
+          const opening = indexedDB.open(name);
+          opening.onerror = () => reject(opening.error);
+          opening.onsuccess = () => {
+            const transaction = opening.result.transaction(store, 'readwrite');
+            const rows = transaction.objectStore(store);
+            const reading = rows.getAll();
+            reading.onsuccess = () => {
+              const row = reading.result.find((item) => item.name === update?.name);
+              if (update) rows.put({ ...row, ...update });
+            };
+            transaction.oncomplete = () => {
+              opening.result.close();
+              resolve();
+            };
+          };
+        });
+      },
+      [storeName, change] as const,
+    );
+  /** การแตะไม่รอดิสก์ จึงให้การบันทึกครั้งสุดท้ายจบก่อนปิดหน้า */
+  const reopen = async () => {
+    await inDatabase('state', null);
+    await page.reload();
+    await search().waitFor();
+  };
+
+  it('เปิดแอปใหม่แล้วรายการ จำนวน และยอดอยู่ครบ และแก้ต่อได้', async () => {
+    await open();
+    await tile('โซดา').click();
+    await tile('ปลาเส้น').click();
+    await tile('โซดา').click();
+    await tile('กล้วยน้ำว้า').click();
+    for (const key of ['8', '5', '0']) await button(key).click();
+    await button(/^ใส่บิล/).click();
+    await pay('63.75').waitFor();
+    const before = await lines();
+    await reopen();
+    expect(await lines()).toEqual(before);
+    await pay('63.75').waitFor();
+
+    await button('ลบ ปลาเส้น').click();
+    await tile('โซดา').click();
+    await reopen();
+    expect(await lines()).toEqual(['โซดา 36.00 3', 'กล้วยน้ำว้า 29.75 0.850 กก. ยกเว้น VAT']);
+  });
+
+  it('ลบจนบิลว่างแล้วเปิดใหม่ บิลยังว่าง', async () => {
+    await open();
+    await tile('โซดา').click();
+    await button('ลบ โซดา').click();
+    await reopen();
+    await page.getByText('บิลยังว่าง').waitFor();
+  });
+
+  it('ไปหน้าอื่นแล้วกลับมา รายการยังอยู่', async () => {
+    await open();
+    for (let count = 0; count < 5; count += 1) await tile('โซดา').click();
+    await button('ปิดกะ').click();
+    await button('ขาย').click();
+    await search().waitFor();
+    expect(await lines()).toEqual(['โซดา 60.00 5']);
+  });
+
+  it('ราคาเปลี่ยนระหว่างนั้น ของเดิมใช้ราคาเดิม ของที่เพิ่มแยกแถวในราคาใหม่', async () => {
+    await open();
+    await tile('โซดา').click();
+    await pay('12.00').waitFor();
+    await inDatabase('products', { name: 'โซดา', priceSatang: 1500 });
+    await reopen();
+    await tile('โซดา').click();
+    expect(await lines()).toEqual(['โซดา 12.00 1', 'โซดา 15.00 1']);
+  });
+
+  it.each([1280, 360])('จอ %i px บันทึกไม่ได้ก็ขายต่อได้ และเตือนจนกว่าจะบันทึกได้', async (width) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open();
+    const warning = page.getByText('ถ้าปิดแอปตอนนี้รายการจะหาย').filter({ visible: true });
+    await page.evaluate(() => {
+      const { put } = IDBObjectStore.prototype;
+      Object.assign(globalThis, { restorePut: () => (IDBObjectStore.prototype.put = put) });
+      IDBObjectStore.prototype.put = () => {
+        throw new DOMException('', 'QuotaExceededError');
+      };
+    });
+    await tile('โซดา').click();
+    await warning.waitFor();
+    await page.evaluate(() => (globalThis as unknown as { restorePut(): void }).restorePut());
+    await tile('ปลาเส้น').click();
+    await warning.waitFor({ state: 'detached' });
+    await reopen();
+    if (width < 960) await button(/^ดูบิล 2 รายการ/).click();
+    expect(await lines()).toEqual(['โซดา 12.00 1', 'ปลาเส้น 10.00 1']);
+  });
+});
+
 describe('ข้อมูลร้าน', () => {
   it('ร้านไม่จด VAT ไม่มีบรรทัด VAT', async () => {
     await open('?shop=no-vat');
