@@ -33,6 +33,12 @@ describe('ชื่อช่องใน JSON', () => {
     expect([null, undefined, 1, 'a_b'].map(toJsonNames)).toEqual([null, undefined, 1, 'a_b']);
   });
 
+  it('ไม่รับ JSON ที่ซ้อนกันลึกเกินไป', () => {
+    const nested = (depth: number) => JSON.parse('['.repeat(depth) + ']'.repeat(depth));
+    expect(fromJsonNames(nested(64))).toEqual(nested(64));
+    expect(() => fromJsonNames(nested(65))).toThrow(RangeError);
+  });
+
   it('ไม่รับ camelCase แทน snake_case', () => {
     expect(fromJsonNames({ shopId: 's1' })).not.toHaveProperty('shopId');
   });

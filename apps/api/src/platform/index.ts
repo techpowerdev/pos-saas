@@ -4,6 +4,7 @@ export {
   createAuthDatabase,
   createDatabase,
   type Database,
+  DatabaseError,
   type ShopTransaction,
 } from './database.ts';
 export { AppError, registerErrorHandlers } from './errors.ts';

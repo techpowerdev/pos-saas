@@ -1,6 +1,8 @@
 import { Pool, type PoolClient } from 'pg';
 import { z } from 'zod';
 
+export { DatabaseError } from 'pg';
+
 /** ใช้ได้เฉพาะภายใน work ของ withShop ที่สร้างมันขึ้นมา */
 export type ShopTransaction = Pick<PoolClient, 'query'>;
 
@@ -109,6 +111,14 @@ async function inTransaction<T>(
   work: (tx: ShopTransaction) => Promise<T>,
 ): Promise<T> {
   const client = await pool.connect();
+  // pool รับ event นี้ให้เฉพาะการเชื่อมต่อที่ว่าง ถ้าตัวที่ใช้อยู่หลุดโดยไม่มีตัวรับ ทั้งโปรเซสจะล่ม
+  // ไม่ต้องทำอะไรต่อ เพราะคำสั่งที่ค้างและคำสั่งถัดไปจะ reject เอง
+  const ignoreError = () => {};
+  client.on('error', ignoreError);
+  const release = (error?: Error) => {
+    client.off('error', ignoreError);
+    client.release(error);
+  };
   let open = true;
   const query = (...args: [string | { text: string }, ...unknown[]]) => {
     // โค้ดที่ลืม await อาจเรียกหลังจบงาน ซึ่งตอนนั้นการเชื่อมต่อนี้อาจเป็นของร้านอื่นแล้ว
@@ -129,7 +139,7 @@ async function inTransaction<T>(
     // ถ้า work กลืนข้อผิดพลาดของคำสั่งไว้ PostgreSQL จะตอบ ROLLBACK แทน COMMIT โดยไม่แจ้งว่าผิดพลาด
     const { command } = await client.query('COMMIT');
     if (command !== 'COMMIT') throw new Error('transaction ถูกยกเลิก เพราะมีคำสั่งที่ผิดพลาด');
-    client.release();
+    release();
     return result;
   } catch (error) {
     open = false;
@@ -138,7 +148,7 @@ async function inTransaction<T>(
       (reason: Error) => reason,
     );
     // ยกเลิกไม่สำเร็จแปลว่าไม่รู้สถานะของการเชื่อมต่อ จึงทิ้งแทนการคืนให้คำขออื่น
-    client.release(rollbackError);
+    release(rollbackError);
     throw error;
   }
 }

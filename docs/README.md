@@ -34,8 +34,12 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | ชนิด | เรื่อง | สถานะ |
 |---|---|---|
 | spec | [A3 ฐานข้อมูลในเครื่อง](specs/sync/A3-local-database.md) | รอตรวจ |
+| spec | [A4 ส่งบิลและกันบิลซ้ำ](specs/sync/A4-send-bills.md) | อนุมัติแผนแล้ว PR 1 รอตรวจ |
 | ADR | [แยกฐานข้อมูลตามเครื่องและเก็บงานเป็นลำดับ](adr/sync/A3-01-local-data-layout.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [service worker ที่เขียนเอง](adr/sync/A3-02-offline-app-shell.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
+| ADR | [รับทีละงาน และกักแทนการปฏิเสธ](adr/sync/A4-01-receive-operations.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
+| ADR | [บิลค้างจากเครื่องที่ถูกถอด](adr/sync/A4-02-revoked-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
+| ADR | [ใบคืนเงินและลำดับ](adr/sync/A4-03-refund-order.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [บันทึกในเครื่องแบบ strict](adr/sync/T4-04-strict-durability.md) | ยอมรับ |
 
 ## ขายและรับเงิน (selling)

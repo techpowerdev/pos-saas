@@ -44,6 +44,7 @@ const kinds = [
   'refundDocument',
   'stockMovement',
   'syncOp',
+  'syncConflict',
   'auditLog',
   'subscriptionPayment',
 ] as const;
@@ -389,6 +390,17 @@ export async function seedShop(tx: ShopTransaction, shop: FixtureShop): Promise<
     op_id: idOf(shop, 'syncOp'),
     payload: {},
     error_code: 'fixture',
+  });
+  await add('sync_conflicts', {
+    id: idOf(shop, 'syncConflict'),
+    device_id: idOf(shop, 'device'),
+    op_id: idOf(shop, 'syncOp'),
+    device_seq: 1,
+    op_type: 'order.create',
+    entity_id: idOf(shop, 'order'),
+    occurred_at: now,
+    payload_hash: 'fixture-other',
+    payload: {},
   });
   await add('audit_logs', {
     id: idOf(shop, 'auditLog'),
