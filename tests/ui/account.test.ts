@@ -6,6 +6,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { FakeApi, pairingCode, smsCode } from './fake-api.ts';
 import { expectAccessible, startBuiltWeb, startWeb } from './web.ts';
 
+type Sync = typeof import('../../apps/web/src/sync/index.ts');
+type SaleTestData = typeof import('../../apps/web/src/sale-test-data.ts');
+declare global {
+  var sourceModules: Sync & Pick<SaleTestData, 'shopData'>;
+}
+
 let web: Awaited<ReturnType<typeof startWeb>>;
 let context: BrowserContext;
 let page: Page;
@@ -317,6 +323,85 @@ describe('เข้าใช้ด้วย PIN', () => {
     api.overrides.clear();
     await typePin('482915');
     await heading('เครื่องขาย').waitFor();
+  });
+});
+
+describe('ขายหลังใส่ PIN', () => {
+  /** ใส่สินค้าลงเครื่องแทนการดึงจากเซิร์ฟเวอร์ ซึ่งเป็นงาน A4 */
+  const fillShop = async () => {
+    await page.addScriptTag({
+      type: 'module',
+      content: `
+        import * as sync from '/src/sync/index.ts';
+        import { shopData } from '/src/sale-test-data.ts';
+        globalThis.sourceModules = { ...sync, shopData };`,
+    });
+    await page.waitForFunction(() => 'sourceModules' in globalThis);
+    await page.evaluate(async () => {
+      const { openCurrentDevice, applyPull, shopData } = globalThis.sourceModules;
+      const database = await openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      const { deviceId, shopId } = await database.requireDevice();
+      const rows = shopData('vat', deviceId, 0);
+      const shops = rows.shops.map((shop) => ({ ...shop, id: shopId }));
+      await applyPull(database, { ...rows, shopId, shops });
+      database.close();
+    });
+  };
+  const enter = async (name: RegExp, pin: string) => {
+    await button(name).click();
+    await typePin(pin);
+  };
+  const total = (amount: string) => button(new RegExp(`${amount.replace('.', '\\.')}$`));
+
+  it.each([360, 1280])('จอ %i px ขายได้เต็มจอ และบิลอยู่ครบเมื่อเปลี่ยนคนขายหรือเปิดแอปใหม่', async (width) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openEnrolled();
+    await fillShop();
+    await enter(/^ฝน/, '7316');
+    await button(/^น โซดา|โซดา/)
+      .first()
+      .click();
+    await total('12.00').waitFor();
+    const fits = await page.evaluate(() => {
+      const { scrollHeight, scrollWidth } = document.documentElement;
+      return scrollHeight <= innerHeight && scrollWidth <= innerWidth;
+    });
+    expect(fits).toBe(true);
+    await page.screenshot({ path: `test-results/ui/account-${width}-sale.png` });
+
+    await button('เปลี่ยนคนขาย').click();
+    api.online = false;
+    await enter(/^เจ้าของสมมติ/, '482915');
+    await page.getByText('ตอนนี้ไม่มีเน็ต').waitFor();
+    await total('12.00').waitFor();
+
+    await openPage();
+    await page.setViewportSize({ width, height: 800 });
+    await open();
+    await enter(/^ฝน/, '7316');
+    await total('12.00').waitFor();
+  });
+
+  it('เจ้าของที่มีเน็ตขายได้จากแท็บขาย', async () => {
+    await openEnrolled();
+    await fillShop();
+    await enter(/^เจ้าของสมมติ/, '482915');
+    await heading('เครื่องขาย').waitFor();
+    await button('ขาย').click();
+    await button(/โซดา/).click();
+    await total('12.00').waitFor();
+    await button('พนักงาน').click();
+    await button('ขาย').click();
+    await total('12.00').waitFor();
+  });
+
+  it.each([360, 1280])('จอ %i px ยังไม่ได้รับข้อมูลร้าน บอกว่ายังไม่พร้อมขาย', async (width) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openEnrolled();
+    await enter(/^ฝน/, '7316');
+    await page.getByText('ยังไม่พร้อมขาย').waitFor();
+    await expectAccessible(page);
   });
 });
 

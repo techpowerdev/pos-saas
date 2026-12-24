@@ -13,6 +13,7 @@
     "dev:api": "node --env-file=.env --watch apps/api/src/main.ts",
     "db:migrate": "node --env-file=.env apps/api/src/migrate.ts",
     "dev:web": "npm run dev -w @pos/web",
+    "sale-test": "npm run sale-test -w @pos/web",
     "storage-test": "npm run storage-test -w @pos/web",
     "build": "npm run build --workspaces --if-present",
     "lint": "biome ci .",

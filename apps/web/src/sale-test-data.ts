@@ -1,0 +1,97 @@
+import type { PullResponse } from '@pos/core';
+import { emptyPull, testDevice, testId, testProduct } from './storage-test-data.ts';
+import { applyPull, type DeviceDatabase, enrollDevice, readPullProgress } from './sync/index.ts';
+
+/** ร้านของชำสมมติสำหรับลองหน้าขาย ห้ามใส่ข้อมูลของร้านจริง */
+
+type Product = PullResponse['products'][number];
+type Goods = { category: number; name: string; baht: number; barcode?: string } & Partial<
+  Pick<Product, 'sellBy' | 'unitName' | 'taxCategory' | 'isAvailable' | 'sku'>
+>;
+
+const fresh = { sellBy: 'weight', unitName: 'กก.', taxCategory: 'exempt' } as const;
+const goods: Goods[] = [
+  { category: 1, name: 'น้ำดื่ม 600 มล.', baht: 7, barcode: '8850000000013' },
+  { category: 1, name: 'โซดา', baht: 12, barcode: '012345678905' },
+  { category: 1, name: 'ชาเขียวขวด', baht: 20, sku: 'TEA-01' },
+  { category: 1, name: 'นมกล่องจืด', baht: 13.5 },
+  { category: 1, name: 'น้ำส้มคั้น', baht: 25, isAvailable: false, barcode: '8850000000020' },
+  { category: 2, name: 'มันฝรั่งทอด', baht: 20 },
+  { category: 2, name: 'ปลาเส้น', baht: 10 },
+  { category: 3, name: 'สบู่ก้อน', baht: 18 },
+  { category: 3, name: 'ผงซักฟอกสูตรเข้มข้นกลิ่นดอกไม้ ถุงเติมขนาดใหญ่พิเศษ', baht: 1045 },
+  { category: 3, name: 'ทิชชูม้วน', baht: 29 },
+  { category: 4, name: 'ไข่ไก่ (ฟอง)', baht: 5, taxCategory: 'exempt' },
+  { category: 4, name: 'กล้วยน้ำว้า', baht: 35, barcode: '8850000000037', ...fresh },
+  { category: 4, name: 'หอมแดง', baht: 80, ...fresh },
+  { category: 4, name: 'ผ้าตัดขาย', baht: 60, sellBy: 'weight', unitName: 'เมตร' },
+];
+const categories = ['เครื่องดื่ม', 'ขนม', 'ของใช้', 'ของสด'];
+
+export const scenarios = ['vat', 'no-vat', 'no-rate', 'not-ready'] as const;
+export type Scenario = (typeof scenarios)[number];
+
+export function shopData(scenario: Scenario, deviceId: string, total: number): PullResponse {
+  const row = { rev: 1, archivedAt: null };
+  const page = emptyPull(0, 1, scenario === 'not-ready');
+  return {
+    ...page,
+    deviceId,
+    context: { ...page.context, ...(scenario === 'no-rate' && { vatRates: [] }) },
+    shops: [
+      {
+        id: page.shopId,
+        rev: 1,
+        name: 'ร้านของชำสมมติ',
+        businessType: 'retail',
+        modules: {},
+        settings: {},
+        timezone: 'Asia/Bangkok',
+        dayCutover: '00:00:00',
+      },
+    ],
+    taxProfiles: [
+      {
+        id: testId(8, 1),
+        rev: 1,
+        effectiveFrom: '2026-01-01',
+        vatRegistered: scenario !== 'no-vat',
+        legalName: null,
+        taxId: null,
+        address: null,
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+    ],
+    categories: categories.map((name, index) => ({
+      ...row,
+      id: testId(7, index + 1),
+      name,
+      color: null,
+      sortOrder: index,
+    })),
+    products: Array.from({ length: Math.max(total, goods.length) }, (_item, index) => {
+      const product = testProduct(index + 1, 1);
+      const item = goods[index];
+      if (!item) return { ...product, categoryId: testId(7, (index % categories.length) + 1) };
+      const { category, baht, barcode: _barcode, ...rest } = item;
+      return {
+        ...product,
+        ...rest,
+        categoryId: testId(7, category),
+        priceSatang: Math.round(baht * 100),
+      };
+    }),
+    productBarcodes: goods.flatMap(({ barcode }, index) =>
+      barcode ? [{ ...row, id: testId(9, index), productId: testId(6, index + 1), barcode }] : [],
+    ),
+  };
+}
+
+/** แต่ละแบบใช้คนละเครื่อง ข้อมูลจึงไม่ปนกัน */
+export async function openTestShop(scenario: Scenario, total: number): Promise<DeviceDatabase> {
+  const device = testDevice(100 + scenarios.indexOf(scenario) * 10_000 + total);
+  const database = await enrollDevice(device);
+  const { cursor } = await readPullProgress(database);
+  if (cursor === 0) await applyPull(database, shopData(scenario, device.deviceId, total));
+  return database;
+}

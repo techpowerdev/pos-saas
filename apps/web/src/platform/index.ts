@@ -1,5 +1,6 @@
 import './ui/theme.css';
 
+export { formatBaht, formatPrice } from './format.ts';
 export { type ApplyUpdate, startOfflineApp } from './offline/offline-app.ts';
 export { AppShell, type NavItem } from './ui/app-shell.tsx';
 export { Button, ChoiceButton, IconButton } from './ui/button.tsx';

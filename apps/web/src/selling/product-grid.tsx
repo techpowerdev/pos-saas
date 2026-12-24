@@ -1,0 +1,101 @@
+import { memo, useEffect, useRef, useState } from 'react';
+import { Button, formatPrice } from '../platform/index.ts';
+import type { Product } from './catalog.ts';
+import styles from './sale.module.css';
+
+/** วาดเพิ่มครั้งละเท่านี้เมื่อเลื่อนใกล้ถึงท้าย ร้านที่มีสินค้าหลายพันจึงไม่ต้องวาดทั้งหมดทุกครั้ง */
+const pageSize = 60;
+
+/** พยัญชนะตัวแรกของชื่อ เพราะสระหน้าอย่าง "เ" ตัวเดียวอ่านไม่รู้เรื่อง */
+const initialOf = (name: string) => /[ก-ฮA-Za-z0-9]/.exec(name)?.[0].toUpperCase() ?? '';
+
+type TileProps = { product: Product; quantity: number; onPick: (product: Product) => void };
+
+const ProductTile = memo(function ProductTile({ product, quantity, onPick }: TileProps) {
+  const { name, priceSatang, sellBy, unitName, isAvailable } = product;
+  return (
+    <button
+      type="button"
+      className={styles.tile}
+      data-in-cart={quantity > 0 ? '' : undefined}
+      aria-disabled={isAvailable ? undefined : true}
+      onClick={() => {
+        if (isAvailable) onPick(product);
+      }}
+    >
+      <span className={styles.tileArt} aria-hidden="true">
+        {initialOf(name)}
+      </span>
+      <span className={styles.tileText}>
+        <span className={styles.tileName}>{name}</span>
+        <span className={styles.tilePrice}>
+          <span>
+            <strong>{formatPrice(priceSatang)}</strong>
+            {sellBy === 'weight' && `/${unitName}`}
+          </span>
+          {!isAvailable && <span className={styles.soldOut}>หมด</span>}
+        </span>
+      </span>
+      {quantity > 0 && (
+        <span className={styles.badge}>
+          <span className={styles.srOnly}>ในบิล </span>
+          {quantity}
+        </span>
+      )}
+    </button>
+  );
+});
+
+type GridProps = {
+  products: readonly Product[];
+  quantities: ReadonlyMap<string, number>;
+  onPick: (product: Product) => void;
+  /** มีเมื่อกำลังค้นหาอยู่ */
+  onClearSearch: (() => void) | null;
+};
+
+/** ใส่ `key` ใหม่เมื่อเปลี่ยนหมวดหรือคำค้น เพื่อเริ่มจากบนสุด */
+export function ProductGrid({ products, quantities, onPick, onClearSearch }: GridProps) {
+  const [limit, setLimit] = useState(pageSize);
+  const scroller = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const hasMore = limit < products.length;
+
+  // สร้างตัวจับใหม่ทุกครั้งที่วาดเพิ่ม เพราะถ้าท้ายรายการยังอยู่ในระยะ ตัวเดิมจะไม่แจ้งซ้ำ
+  // biome-ignore lint/correctness/useExhaustiveDependencies: limit ทำให้เริ่มจับใหม่
+  useEffect(() => {
+    if (!hasMore || !end.current) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) setLimit((now) => now + pageSize);
+      },
+      { root: scroller.current, rootMargin: '800px' },
+    );
+    observer.observe(end.current);
+    return () => observer.disconnect();
+  }, [hasMore, limit]);
+
+  if (products.length === 0) {
+    return (
+      <div className={styles.noProducts}>
+        <p>{onClearSearch ? 'ไม่พบสินค้าที่ค้นหา' : 'ยังไม่มีสินค้าในหมวดนี้'}</p>
+        {onClearSearch && <Button onClick={onClearSearch}>ล้างคำค้น</Button>}
+      </div>
+    );
+  }
+  return (
+    <div ref={scroller} className={styles.gridScroll}>
+      <div className={styles.grid}>
+        {products.slice(0, limit).map((product) => (
+          <ProductTile
+            key={product.id}
+            product={product}
+            quantity={quantities.get(product.id) ?? 0}
+            onPick={onPick}
+          />
+        ))}
+      </div>
+      {hasMore && <div ref={end} />}
+    </div>
+  );
+}

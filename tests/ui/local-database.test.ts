@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type BrowserContext, chromium, type Page } from 'playwright';
 import { build, type PreviewServer, preview } from 'vite';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StorageTestApi } from '../../apps/web/src/storage-test.tsx';
 
 declare global {
@@ -122,9 +122,12 @@ const upTo = (count: number) => Array.from({ length: count }, (_, index) => inde
 
 beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), 'pos-storage-'));
+  // ใช้ React แบบที่ปล่อยจริง แบบตอนพัฒนาจับคู่เครื่องสองรอบ และรอบหลังอาจเขียนระหว่างทดสอบ
+  vi.stubEnv('NODE_ENV', 'production');
   await buildRelease('one');
   await buildRelease('two');
   await buildRelease('three');
+  vi.unstubAllEnvs();
 });
 
 afterAll(async () => {
@@ -240,12 +243,18 @@ describe('ใช้ตอนไม่มีเน็ต', () => {
     page = await context.newPage();
     await page.goto(`http://localhost:${port}/storage-test.html`);
     const states = await page.evaluate(async () => {
-      const registration = await navigator.serviceWorker.register('/sw.js');
-      const worker = registration.installing;
-      if (!worker) return 'ไม่ได้ติดตั้งใหม่';
-      return new Promise((resolve) => {
-        worker.addEventListener('statechange', () => resolve(worker.state));
-      });
+      // แอปสั่งติดตั้งเองตอนเปิดหน้า รอบนั้นอาจเพิ่งล้มพอดีและยังเก็บไม่เสร็จ จึงสั่งใหม่จนเห็นตัวที่กำลังติดตั้ง
+      for (;;) {
+        const registration = await navigator.serviceWorker.register('/sw.js');
+        const worker = registration.installing;
+        if (worker) {
+          return new Promise((resolve) => {
+            worker.addEventListener('statechange', () => resolve(worker.state));
+          });
+        }
+        if (registration.waiting || registration.active) return 'ติดตั้งแล้ว';
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
     });
     expect(states).toBe('redundant');
 
@@ -322,6 +331,46 @@ describe('บันทึกงาน', () => {
       expect(await pendingSeqs()).toEqual(upTo(round));
     }
   }, 120_000);
+
+  it('บิลที่ทำอยู่อยู่ครบหลังบังคับปิดเบราว์เซอร์ และได้ค่าล่าสุดแม้สั่งบันทึกรัว', async () => {
+    const readCart = () =>
+      page.evaluate(async () => {
+        const database = await storageTest.openCurrentDevice();
+        return database && storageTest.readCart(database);
+      });
+    expect(await readCart()).toEqual([]);
+    const pid = await browserProcess();
+    const { last, readBack } = await page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      const carts = Array.from({ length: 30 }, (_, index) => [storageTest.testCartLine(index + 1)]);
+      const saving = carts.map((lines) => storageTest.saveCart(database, lines));
+      // อ่านทันทีโดยไม่รอการบันทึก เหมือนออกจากหน้าขายแล้วกลับเข้ามา
+      const readBack = await storageTest.readCart(database);
+      await Promise.all(saving);
+      return { last: carts.at(-1), readBack };
+    });
+    expect(readBack).toEqual(last);
+    const closed = context.waitForEvent('close');
+    process.kill(pid, 'SIGKILL');
+    await closed;
+    await openBrowser();
+    expect(await readCart()).toEqual(last);
+    expect(await pendingSeqs()).toEqual([]);
+  });
+
+  it('เปลี่ยนเครื่องแล้ว ฐานเดิมไม่รับบิลที่ทำอยู่ และเครื่องใหม่เริ่มด้วยบิลว่าง', async () => {
+    const result = await page.evaluate(async () => {
+      const { enrollDevice, openCurrentDevice, readCart, saveCart, testCartLine } = storageTest;
+      const old = await openCurrentDevice();
+      if (!old) return null;
+      await saveCart(old, [testCartLine(1)]);
+      const next = await enrollDevice(storageTest.testDevice(2));
+      const code = await saveCart(old, [testCartLine(2)]).catch((error) => error.code);
+      return { code, next: await readCart(next) };
+    });
+    expect(result).toEqual({ code: 'device_replaced', next: [] });
+  });
 
   it('ผิดพลาดกลางชุดแล้วไม่เหลือข้อมูลครึ่งเดียว', async () => {
     const result = await page.evaluate(async () => {

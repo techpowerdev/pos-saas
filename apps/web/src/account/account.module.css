@@ -203,6 +203,25 @@
   gap: 16px;
 }
 
+.page[data-full-screen] {
+  gap: 4px;
+  max-width: none;
+  height: 100dvh;
+  padding: 8px 0 0;
+  overflow: hidden;
+}
+
+.page[data-full-screen] > :not(main) {
+  margin: 0 12px;
+}
+
+.page[data-full-screen] > main {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
 .item {
   display: flex;
   flex-wrap: wrap;

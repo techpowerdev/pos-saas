@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "sale-test": "vite --open /sale-test.html",
     "storage-test": "vite build --mode storage-test && vite preview --mode storage-test --open /storage-test.html"
   },
   "dependencies": {

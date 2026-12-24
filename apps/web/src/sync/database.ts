@@ -47,6 +47,16 @@ export type DeviceAccess = {
   pinAttempts: Record<string, PinAttempts>;
 };
 
+/** หนึ่งแถวในบิลที่ทำอยู่ เก็บชื่อและราคาตอนใส่บิล การแก้สินค้าระหว่างนั้นจึงไม่เปลี่ยนยอดที่บอกลูกค้าแล้ว */
+export type CartLine = Pick<Row<'products'>, 'name' | 'sellBy' | 'unitName' | 'taxCategory'> & {
+  id: number;
+  productId: string;
+  unitPriceSatang: number;
+  modifiersSatang: number;
+  /** หน่วย 1/1000 เช่น 1 ชิ้นคือ 1000 */
+  qtyMilli: number;
+};
+
 type State = {
   device: EnrolledDevice;
   /** เบราว์เซอร์นี้เปลี่ยนไปใช้เครื่องอื่นแล้ว ฐานนี้จึงรับงานใหม่ไม่ได้ */
@@ -56,6 +66,8 @@ type State = {
   pull: { cursor: number; complete: boolean };
   context: PullResponse['context'] & Pick<PullResponse, 'serverTime'>;
   access: DeviceAccess;
+  /** บิลที่ทำอยู่ งานปิดบิลต้องล้างใน transaction เดียวกับที่บันทึกบิล ไม่งั้นบิลที่จ่ายแล้วกลับมาให้ขายซ้ำ */
+  cart: readonly CartLine[];
 };
 type StateRow = { [Key in keyof State]: { key: Key; value: State[Key] } }[keyof State];
 

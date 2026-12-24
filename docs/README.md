@@ -35,6 +35,12 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | ADR | [service worker ที่เขียนเอง](adr/sync/A3-02-offline-app-shell.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [บันทึกในเครื่องแบบ strict](adr/sync/T4-04-strict-durability.md) | ยอมรับ |
 
+## ขายและรับเงิน (selling)
+
+| ชนิด | เรื่อง | สถานะ |
+|---|---|---|
+| spec | [B2 หน้าขายและตะกร้า](specs/selling/B2-sale-screen.md) | รอตรวจ |
+
 ## ใบเสร็จและภาษี (receipt-tax)
 
 | ชนิด | เรื่อง | สถานะ |
