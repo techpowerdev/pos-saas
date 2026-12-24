@@ -18,7 +18,11 @@ const operation: PushedOperation = {
   occurredAt: at,
   payload: {},
 };
-const request = (operations: object[]) => ({ pendingCount: operations.length, operations });
+const request = (operations: object[]) => ({
+  deviceId: id(9),
+  pendingCount: operations.length,
+  operations,
+});
 
 const { lines, ...totals } = calculateBill({
   vatRateBp: 700,

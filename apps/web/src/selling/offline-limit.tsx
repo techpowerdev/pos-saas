@@ -1,0 +1,69 @@
+import { useState } from 'react';
+import { Button, Card, Notice } from '../platform/index.ts';
+import { type SyncStatus, syncNow } from '../sync/index.ts';
+import styles from './sale.module.css';
+
+const FAILED = 'ยังต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่';
+
+/** สำเร็จแล้วสถานะในเครื่องเปลี่ยนเอง ปุ่มและคำเตือนจึงหายไปทั้งชุด */
+function useRetry() {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const retry = async () => {
+    setBusy(true);
+    setFailed(!(await syncNow()));
+    setBusy(false);
+  };
+  return { busy, failed, retry };
+}
+
+const waitingText = (pending: number) =>
+  pending > 0 ? ` มี ${pending.toLocaleString('en')} รายการรอส่ง` : '';
+
+type OfflineProps = { status: SyncStatus };
+
+/** เหนือหน้าขาย ตั้งแต่ใกล้ครบกำหนดจนกว่าจะต่อเน็ต */
+export function OfflineNotice({ status: { offline, pending } }: OfflineProps) {
+  const { busy, failed, retry } = useRetry();
+  const limit =
+    offline.level === 'blocked'
+      ? 'ปิดบิลนี้ได้ แต่เปิดบิลใหม่ไม่ได้จนกว่าจะต่อเน็ต'
+      : `เหลืออีก ${offline.daysLeft} วัน ถ้าครบ 14 วันจะเปิดบิลใหม่ไม่ได้`;
+  return (
+    <section className={styles.offline} aria-label="ไม่ได้ต่อเน็ตนาน">
+      <Notice tone="error" icon="cloud">
+        <strong>ไม่ได้ต่อเน็ตมา {offline.days} วัน</strong> {limit}
+        {waitingText(pending)}
+        {failed && !busy && <p>{FAILED}</p>}
+      </Notice>
+      <Button variant="next" size="small" disabled={busy} onClick={retry}>
+        {busy ? 'กำลังส่ง' : 'ลองส่งอีกครั้ง'}
+      </Button>
+    </section>
+  );
+}
+
+/** แทนหน้าขายเมื่อครบกำหนดและไม่มีบิลที่ทำค้าง */
+export function OfflineLock({ status: { offline, pending } }: OfflineProps) {
+  const { busy, failed, retry } = useRetry();
+  return (
+    <div className={styles.message}>
+      <Card>
+        <div className={styles.lock}>
+          <h1>ต่อเน็ตก่อนเปิดบิลใหม่</h1>
+          <p>เครื่องนี้ไม่ได้ติดต่อระบบมา {offline.days} วัน ต่อ Wi-Fi หรือฮอตสปอตสักครู่ แล้วขายต่อได้ทันที</p>
+          {pending > 0 && (
+            <Notice icon="cloud">
+              มี {pending.toLocaleString('en')} รายการรอส่ง อยู่ในเครื่องนี้ที่เดียว
+              อย่าลบแอปหรือล้างข้อมูลเบราว์เซอร์
+            </Notice>
+          )}
+          {failed && !busy && <Notice tone="error">{FAILED}</Notice>}
+          <Button variant="next" disabled={busy} onClick={retry}>
+            {busy ? 'กำลังเชื่อมต่อ' : 'ลองเชื่อมต่ออีกครั้ง'}
+          </Button>
+        </div>
+      </Card>
+    </div>
+  );
+}

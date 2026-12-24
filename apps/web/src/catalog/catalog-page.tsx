@@ -1,7 +1,7 @@
 import type { Catalog, CatalogProduct } from '@pos/core';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Notice, Snackbar } from '../platform/index.ts';
-import type { DeviceDatabase } from '../sync/index.ts';
+import { type DeviceDatabase, syncNow } from '../sync/index.ts';
 import styles from './catalog.module.css';
 import { CategoryPage } from './category-page.tsx';
 import { type Connection, codeOf, createClient } from './connection.ts';
@@ -45,6 +45,8 @@ export function CatalogPage(props: CatalogPageProps) {
           try {
             const result = await connection.request(...args);
             setOffline(false);
+            // หน้าขายในเครื่องนี้ได้ข้อมูลใหม่เลย ถ้าดึงไม่สำเร็จรอบถัดไปดึงเอง
+            if (args[1] !== 'GET') void syncNow();
             return result;
           } catch (caught) {
             setOffline(codeOf(caught) === 'offline');

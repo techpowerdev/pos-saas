@@ -1,4 +1,5 @@
 import { type PullResponse, pullResponseSchema } from '@pos/core';
+import { liveQuery } from 'dexie';
 import type { DeviceDatabase } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 
@@ -146,4 +147,29 @@ export function readShop(database: DeviceDatabase) {
       context: await database.readState('context'),
     })),
   );
+}
+
+/**
+ * เรียก `onChange` ทันทีหนึ่งครั้ง และทุกครั้งที่ข้อมูลร้านในเครื่องเปลี่ยน รวมถึงจากแท็บอื่น
+ * การดึงที่ไม่มีอะไรใหม่ไม่นับ คืนฟังก์ชันสำหรับหยุด
+ */
+export function watchShopData(
+  database: DeviceDatabase,
+  onChange: () => void,
+  onError: () => void,
+): () => void {
+  let known: string | undefined;
+  const watching = liveQuery(async () => {
+    const pull = await database.readState('pull');
+    const context = await database.readState('context');
+    return JSON.stringify([pull, context?.vatRates]);
+  }).subscribe({
+    next: (version) => {
+      if (version === known) return;
+      known = version;
+      onChange();
+    },
+    error: onError,
+  });
+  return () => watching.unsubscribe();
 }

@@ -572,9 +572,12 @@ describe('ไม่มีเน็ตและสิทธิ์หมดอา�
     await button('ปิด').click();
     expect(await field('ราคาขาย (รวม VAT)').inputValue()).toBe('70');
     await save();
+    api.syncCalls.length = 0;
     await field('PIN 6 หลักของ เจ้าของสมมติ').fill('482915');
     await button('ยืนยัน').click();
     await page.getByText('บันทึก ลาเต้เย็น แล้ว').waitFor();
+    // เครื่องนี้ดึงสินค้าที่เพิ่งแก้ทันที หน้าขายจึงไม่ต้องรอ
+    await expect.poll(() => api.syncCalls).toContain('GET /v1/sync/pull');
     expect(saved('ลาเต้เย็น')?.priceSatang).toBe(7000);
   });
 

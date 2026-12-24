@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Notice } from '../platform/index.ts';
 import {
   type CartLine,
@@ -6,6 +6,8 @@ import {
   readCatalog,
   readPullProgress,
   readShop,
+  syncNow,
+  watchShopData,
 } from '../sync/index.ts';
 import { buildCatalog, type Catalog } from './catalog.ts';
 import styles from './sale.module.css';
@@ -41,12 +43,32 @@ export function SaleScreen({ database }: { database: DeviceDatabase }) {
 
 function LoadedSale({ database }: { database: DeviceDatabase }) {
   const [state, setState] = useState<State>({ name: 'loading' });
-  const start = useCallback(async () => {
-    setState(await load(database).catch((): State => ({ name: 'failed' })));
-  }, [database]);
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: กดลองใหม่คือเริ่มอ่านใหม่ทั้งหมด
   useEffect(() => {
-    void start();
-  }, [start]);
+    let latest = 0;
+    const fail = () => setState((now) => (now.name === 'ready' ? now : { name: 'failed' }));
+    const reload = async () => {
+      latest += 1;
+      const mine = latest;
+      const loaded = await load(database).catch((): State => ({ name: 'failed' }));
+      if (mine !== latest) return;
+      setState((now) => {
+        if (now.name !== 'ready') return loaded;
+        // ขายอยู่แล้วรับสินค้าและภาษีชุดใหม่ ส่วนบิลที่ทำอยู่คงราคาเดิม
+        return loaded.name === 'ready' ? { ...loaded, savedLines: now.savedLines } : now;
+      });
+    };
+    const stop = watchShopData(database, reload, fail);
+    return () => {
+      latest += 1;
+      stop();
+    };
+  }, [database, attempt]);
+  const retry = () => {
+    void syncNow();
+    setAttempt((now) => now + 1);
+  };
 
   if (state.name === 'ready') {
     const { catalog, tax, savedLines } = state;
@@ -56,14 +78,16 @@ function LoadedSale({ database }: { database: DeviceDatabase }) {
   return (
     <div className={styles.message}>
       {state.name === 'not-ready' ? (
-        <Notice icon="cloud">ยังไม่พร้อมขาย เครื่องนี้ยังรับข้อมูลร้านไม่ครบ ต่อเน็ตไว้แล้วลองใหม่</Notice>
+        <Notice icon="cloud">
+          ยังไม่พร้อมขาย เครื่องนี้ยังรับข้อมูลร้านไม่ครบ ต่อเน็ตไว้ ได้ครบแล้วหน้าขายจะเปิดเอง
+        </Notice>
       ) : (
         <Notice tone="error">
           เปิดหน้าขายไม่สำเร็จ เพราะอ่านข้อมูลในเครื่องไม่ได้ อย่าลบแอปหรือล้างข้อมูล บิลที่ปิดแล้วยังอยู่ในเครื่อง
           ลองใหม่อีกครั้ง
         </Notice>
       )}
-      <Button onClick={start}>ลองใหม่</Button>
+      <Button onClick={retry}>ลองใหม่</Button>
     </div>
   );
 }

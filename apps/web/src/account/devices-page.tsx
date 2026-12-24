@@ -6,6 +6,7 @@ import { api } from './api.ts';
 import { useOwnerTask } from './owner-task.tsx';
 import { Form } from './screen.tsx';
 import { clockText, lastSeenText, pendingText } from './texts.ts';
+import { UnsentBeforePairing } from './unsent-notice.tsx';
 
 type Open =
   | { type: 'replace' | 'revoke'; register: Register; device: NonNullable<Register['device']> }
@@ -43,6 +44,7 @@ export function DevicesPage({ currentDeviceId, onEnded, onEnrolled }: DevicesPag
       <h1>เครื่องขาย</h1>
       <p className={styles.lead}>จุดคิดเงินหนึ่งจุดใช้ได้ทีละหนึ่งเครื่อง</p>
       {error && <Notice tone="error">{error}</Notice>}
+      {currentDeviceId === null && <UnsentBeforePairing />}
       {registers?.map((register) => {
         const { device } = register;
         return (

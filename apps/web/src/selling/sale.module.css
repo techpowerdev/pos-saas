@@ -16,10 +16,35 @@
   white-space: nowrap;
 }
 
+.lock {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.frame {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.offline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 12px 0;
+}
+
+.offline > :first-child {
+  flex: 1 1 260px;
+}
+
 .sale {
   position: relative;
   display: flex;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
 }
 
