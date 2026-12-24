@@ -385,7 +385,7 @@ describe('ไม่ต่อเน็ตนาน', () => {
     await page.getByText('ไม่ได้ต่อเน็ตมา 11 วัน').waitFor();
     await page.getByText('เหลืออีก 3 วัน').waitFor();
     await page.getByText('มี 3 รายการรอส่ง').waitFor();
-    await expectAccessible(page, 'fieldset');
+    await expectAccessible(page);
     await page.screenshot({ path: `test-results/ui/offline-${width}-warning.png` });
     await button(/โซดา/).click();
 
