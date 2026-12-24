@@ -1,5 +1,6 @@
 import { type PullResponse, pullResponseSchema } from '@pos/core';
 import { liveQuery } from 'dexie';
+import { readRecord } from './contact.ts';
 import type { DeviceDatabase } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 
@@ -91,6 +92,10 @@ export function applyPull(database: DeviceDatabase, response: unknown): Promise<
         await database.writeState('context', { ...page.context, serverTime: page.serverTime });
       }
       await database.writeState('pull', next);
+      const record = await readRecord(database, Date.now());
+      if (page.quarantined !== undefined && page.quarantined !== record.quarantined) {
+        await database.writeState('sync', { ...record, quarantined: page.quarantined });
+      }
       return next;
     });
   });

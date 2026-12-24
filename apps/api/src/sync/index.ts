@@ -1,10 +1,18 @@
-import { pushRequestSchema } from '@pos/core';
-import type { FastifyInstance } from 'fastify';
+import {
+  acceptRevokedSchema,
+  pushRequestSchema,
+  quarantineQuerySchema,
+  resolveQuarantineSchema,
+} from '@pos/core';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { anyDeviceOf, deviceOf, parse } from '../account/index.ts';
+import { anyDeviceOf, deviceOf, ownerOf, parse, parseQuery } from '../account/index.ts';
 import type { Database } from '../platform/index.ts';
 import { pull } from './pull.ts';
 import { push } from './push.ts';
+import { listQuarantine, readDetail } from './quarantine-list.ts';
+import { acceptRevoked, resolveQuarantined } from './quarantine-resolve.ts';
+import type { OnInternalError } from './receive.ts';
 
 /** คำขอที่ใหญ่กว่านี้เครื่องต้องแบ่งส่ง */
 const PUSH_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
@@ -13,19 +21,61 @@ const pullQuerySchema = z.object({
   from: z.string().regex(/^\d+$/).transform(Number).pipe(z.int()),
 });
 
+const idParamsSchema = z.object({ id: z.uuid() });
+
+const reportInternalError =
+  (request: FastifyRequest): OnInternalError =>
+  (error, { opId, type }) =>
+    request.log.error({ err: error, opId, type }, 'operation quarantined');
+
 export function registerSync(app: FastifyInstance, database: Database): void {
   app.post(
     '/v1/sync/push',
     { config: { access: 'device-any' }, bodyLimit: PUSH_BODY_LIMIT_BYTES },
     async (request) =>
       push(database, anyDeviceOf(request), parse(pushRequestSchema, request.body), {
-        onInternalError: (error, { opId, type }) =>
-          request.log.error({ err: error, opId, type }, 'operation quarantined'),
+        onInternalError: reportInternalError(request),
         onInterrupted: (error) => request.log.error({ err: error }, 'push interrupted'),
       }),
   );
 
   app.get('/v1/sync/pull', { config: { access: 'device' } }, async (request) =>
     pull(database, deviceOf(request), parse(pullQuerySchema, request.query).from),
+  );
+
+  registerQuarantine(app, database);
+}
+
+/** เจ้าของดูและจัดการงานที่ตรวจไม่ผ่าน */
+function registerQuarantine(app: FastifyInstance, database: Database): void {
+  const access = { config: { access: 'owner' } } as const;
+  const contextOf = (request: FastifyRequest) => ({
+    database,
+    owner: ownerOf(request),
+    onInternalError: reportInternalError(request),
+  });
+
+  app.get('/v1/sync/quarantine', access, async (request) =>
+    listQuarantine(
+      database,
+      ownerOf(request).shopId,
+      parseQuery(quarantineQuerySchema, request.query),
+    ),
+  );
+
+  app.get('/v1/sync/quarantine/:id', access, async (request) =>
+    readDetail(database, ownerOf(request).shopId, parse(idParamsSchema, request.params).id),
+  );
+
+  app.post('/v1/sync/quarantine/:id/resolve', access, async (request) =>
+    resolveQuarantined(
+      contextOf(request),
+      parse(idParamsSchema, request.params).id,
+      parse(resolveQuarantineSchema, request.body),
+    ),
+  );
+
+  app.post('/v1/sync/quarantine/accept-revoked', access, async (request) =>
+    acceptRevoked(contextOf(request), parse(acceptRevokedSchema, request.body)),
   );
 }

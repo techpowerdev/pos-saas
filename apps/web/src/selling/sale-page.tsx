@@ -22,6 +22,7 @@ import { addToCart, piecesInCart, quantityByProduct, removeLine, setQuantity } f
 import { type Catalog, findByBarcode, listProducts, type Product } from './catalog.ts';
 import { OfflineLock, OfflineNotice } from './offline-limit.tsx';
 import { ProductGrid } from './product-grid.tsx';
+import { QuarantineNotice } from './quarantine-notice.tsx';
 import styles from './sale.module.css';
 import type { CameraMode } from './scan.ts';
 import { useSavedCart } from './use-saved-cart.ts';
@@ -192,6 +193,7 @@ export function SalePage({ catalog, tax, savedLines, database }: SalePageProps) 
   return (
     <div className={styles.frame}>
       {status && status.offline.level !== 'ok' && <OfflineNotice status={status} />}
+      {status && <QuarantineNotice status={status} />}
       <div className={styles.sale} data-view={view}>
         {view === 'scan' ? (
           <section className={styles.scan} aria-label="สแกนด้วยกล้อง">

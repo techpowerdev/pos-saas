@@ -29,13 +29,13 @@ export async function receiveOperation(
   onInternalError: OnInternalError,
 ): Promise<OperationResult> {
   const { opId, ...content } = pushed;
-  const operation: ReceivedOperation = { ...pushed, payloadHash: hashContent(content) };
+  const operation: ReceivedOperation = { ...pushed, payloadHash: hashContent(content), waived: [] };
   return database.withShop(sender.shopId, async (tx) => {
     const reserved = await reserve(tx, sender, operation);
     if (!reserved) return repeated(tx, sender, operation);
     const rejected = reserved.revoked
       ? new Rejected('device_revoked')
-      : await apply(tx, sender, operation, onInternalError);
+      : await applyOperation(tx, sender, operation, onInternalError);
     if (!rejected) return { opId, status: 'applied', errorCode: null };
     await quarantine(tx, sender.shopId, operation, rejected);
     return { opId, status: 'quarantined', errorCode: rejected.code };
@@ -61,7 +61,7 @@ async function reserve(
 }
 
 /** คืนสาเหตุถ้าไม่รับ โดยย้อนสิ่งที่ตัวรับบันทึกไปแล้วทั้งหมด */
-async function apply(
+export async function applyOperation(
   tx: ShopTransaction,
   sender: Sender,
   operation: ReceivedOperation,

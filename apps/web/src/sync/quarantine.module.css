@@ -1,0 +1,114 @@
+.page,
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.heading > button {
+  flex: none;
+  padding: 6px 12px 6px 0;
+}
+
+.heading > h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-2xl);
+}
+
+.group > h2 {
+  font-size: var(--text-xl);
+}
+
+.detail {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.code {
+  min-height: 1.5em;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+
+.items {
+  margin: -8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.items > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.items button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 72px;
+  padding: 12px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.items strong {
+  font-size: var(--text-lg);
+}
+
+.itemText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.reason {
+  color: var(--bad);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+}
+
+.lines > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.lines dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lines dd {
+  flex: none;
+  max-width: 60%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.lines > [data-strong] {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-weight: 700;
+}
