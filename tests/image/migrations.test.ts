@@ -1,0 +1,101 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { migrate } from '../../apps/api/src/platform/index.ts';
+import { compose } from './compose.ts';
+import { databaseUrl, queryAs } from './database.ts';
+
+const database = 'migration_probe';
+const url = databaseUrl('pos_owner', database);
+let directory: string;
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'pos-migrations-'));
+  await queryAs('pos', 'postgres', `DROP DATABASE IF EXISTS ${database}`);
+  await queryAs('pos', 'postgres', `CREATE DATABASE ${database} OWNER pos_owner`);
+});
+afterEach(() => rm(directory, { recursive: true }));
+
+const write = (name: string, sql: string) => writeFile(join(directory, name), sql);
+const tables = async () =>
+  (
+    await queryAs<{ name: string }>(
+      'pos_owner',
+      database,
+      `SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY 1`,
+    )
+  ).map(({ name }) => name);
+
+it('image จริงรันซ้ำแล้วไม่มีอะไรเปลี่ยน', async () => {
+  expect(await compose('run', '--rm', '-T', 'migrate')).toBe('ไม่มี migration ใหม่');
+});
+
+it('image จริงสร้างฐานจากศูนย์ได้ และสร้างฐานที่สองบนเซิร์ฟเวอร์เดิมได้', async () => {
+  const inside = url.replace(/@.*\//, '@db:5432/');
+  const run = () =>
+    compose('run', '--rm', '-T', '-e', `MIGRATION_DATABASE_URL=${inside}`, 'migrate');
+  expect(await run()).toBe('รันแล้ว: 0001-initial.sql');
+  expect(await run()).toBe('ไม่มี migration ใหม่');
+});
+
+it('รันตามลำดับและรันเฉพาะไฟล์ใหม่', async () => {
+  await write('0002-b.sql', 'ALTER TABLE a ADD COLUMN b integer;');
+  await write('0001-a.sql', 'CREATE TABLE a (id integer);');
+  expect(await migrate(url, directory)).toEqual(['0001-a.sql', '0002-b.sql']);
+  await write('0003-c.sql', 'CREATE TABLE c (id integer);');
+  expect(await migrate(url, directory)).toEqual(['0003-c.sql']);
+});
+
+it('ไฟล์ที่ล้มเหลวกลางทางถูกยกเลิกทั้งไฟล์ แล้วรันต่อได้หลังแก้', async () => {
+  await write('0001-a.sql', 'CREATE TABLE a (id integer);');
+  await write('0002-b.sql', 'CREATE TABLE b (id integer); SELECT 1/0;');
+  await expect(migrate(url, directory)).rejects.toThrow('0002-b.sql');
+  expect(await tables()).toEqual(['a']);
+  await write('0002-b.sql', 'CREATE TABLE b (id integer);');
+  expect(await migrate(url, directory)).toEqual(['0002-b.sql']);
+});
+
+it('สั่งพร้อมกันแล้วรันครั้งเดียว', async () => {
+  await write('0001-a.sql', 'SELECT pg_sleep(0.5); CREATE TABLE a (id integer);');
+  const results = await Promise.all([migrate(url, directory), migrate(url, directory)]);
+  expect(results.flat()).toEqual(['0001-a.sql']);
+});
+
+it('ไม่ยอมรันถ้าไฟล์เก่าถูกแก้ แต่ไม่สนตัวขึ้นบรรทัดของ Windows', async () => {
+  await write('0001-a.sql', 'CREATE TABLE a (\nid integer);');
+  await migrate(url, directory);
+  await write('0001-a.sql', 'CREATE TABLE a (\r\nid integer);');
+  expect(await migrate(url, directory)).toEqual([]);
+  await write('0001-a.sql', 'CREATE TABLE a (\nid bigint);');
+  await expect(migrate(url, directory)).rejects.toThrow('ถูกแก้');
+});
+
+it('เลิกรอเมื่อตารางถูกใช้งานอยู่ เพื่อไม่ให้การรับบิลค้าง', async () => {
+  await write('0001-a.sql', 'CREATE TABLE a (id integer);');
+  await migrate(url, directory);
+  const busy = queryAs('pos_owner', database, 'BEGIN; LOCK TABLE a; SELECT pg_sleep(8); COMMIT');
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await write('0002-b.sql', 'ALTER TABLE a ADD COLUMN b integer;');
+  await expect(migrate(url, directory)).rejects.toThrow('lock timeout');
+  await busy;
+});
+
+it.each(['COMMIT', 'select 1; rollback', '-- ข้อความ\nBEGIN'])(
+  'ไม่รับไฟล์ที่คุม transaction เอง: %s',
+  async (sql) => {
+    await write('0001-a.sql', `CREATE TABLE a (id integer);\n${sql};`);
+    await expect(migrate(url, directory)).rejects.toThrow('ห้ามคุม transaction');
+    expect(await tables()).toEqual([]);
+  },
+);
+
+it('ไม่รับเลขซ้ำหรือเลขย้อนหลัง', async () => {
+  await write('0002-b.sql', 'CREATE TABLE b (id integer);');
+  await migrate(url, directory);
+  await write('0001-late.sql', 'CREATE TABLE late (id integer);');
+  await expect(migrate(url, directory)).rejects.toThrow('0001-late.sql');
+  await rm(join(directory, '0001-late.sql'));
+  await write('0002-c.sql', 'CREATE TABLE c (id integer);');
+  await expect(migrate(url, directory)).rejects.toThrow('เลขซ้ำ');
+});

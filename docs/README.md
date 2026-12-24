@@ -7,8 +7,11 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 
 | ชนิด | เรื่อง | สถานะ |
 |---|---|---|
+| spec | [A2 ฐานข้อมูลที่แยกแต่ละร้าน](specs/platform/A2-tenant-database.md) | รอตรวจ |
 | spec | [T4 วางโครงโปรเจกต์](specs/platform/T4-project-setup.md) | รอตรวจ |
 | spec | [T5 ชิ้นส่วนหน้าจอกลาง](specs/platform/T5-ui-kit.md) | รอตรวจ |
+| ADR | [กั้นข้อมูลร้านในฐานข้อมูล](adr/platform/A2-01-tenant-isolation.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
+| ADR | [แก้โครงฐานข้อมูลด้วยไฟล์ SQL](adr/platform/A2-02-sql-migrations.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [เริ่มด้วย PWA](adr/platform/T4-01-pwa-first.md) | ยอมรับ |
 | ADR | [เทคโนโลยีหลัก](adr/platform/T4-02-core-stack.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [image เดียวและแบ่งโค้ดตามกลุ่ม](adr/platform/T4-03-single-image.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |

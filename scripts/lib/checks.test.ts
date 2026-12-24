@@ -36,6 +36,12 @@ describe('ขอบเขตของกลุ่ม', () => {
     expect(checkBoundaries('packages/core/src/selling/vat.ts', source)).toHaveLength(1);
   });
 
+  it('มีแค่ platform ที่ใช้ pg โดยตรงได้', () => {
+    const source = "import { Pool } from 'pg';";
+    expect(checkBoundaries(file, source).join()).toContain('withShop');
+    expect(checkBoundaries('apps/api/src/platform/database.ts', source)).toEqual([]);
+  });
+
   it('ไม่รับกลุ่มที่ไม่ได้ตกลงไว้', () => {
     expect(checkBoundaries('apps/api/src/helpers/x.ts', '')).toHaveLength(1);
   });

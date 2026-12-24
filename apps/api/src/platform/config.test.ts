@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { loadConfig } from './config.ts';
+import { loadConfig, loadMigrationConfig } from './config.ts';
 
 const DATABASE_URL = 'postgres://user:hunter2@db/pos';
 
@@ -15,4 +15,10 @@ it('ไม่พิมพ์ค่าที่ผิด เพราะอาจ
   const load = () => loadConfig({ DATABASE_URL: 'mysql://user:hunter2@db/pos', PORT: 'abc' });
   expect(load).toThrow('DATABASE_URL, PORT');
   expect(load).not.toThrow('hunter2');
+});
+
+it('migration ใช้ตัวแปรของตัวเอง ไม่ยืมของ API', () => {
+  expect(() => loadMigrationConfig({ DATABASE_URL })).toThrow(
+    'MIGRATION_DATABASE_URL, MIGRATIONS_DIR',
+  );
 });

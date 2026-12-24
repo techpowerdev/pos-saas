@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';
 import type { Database } from './platform/index.ts';
 
-const healthy = { query: async () => ({ rows: [] }) } as unknown as Database;
+const healthy = { ping: async () => {} } as unknown as Database;
 const broken = {
-  query: async () => {
+  ping: async () => {
     throw new Error('connection refused');
   },
 } as unknown as Database;

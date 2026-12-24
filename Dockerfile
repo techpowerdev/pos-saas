@@ -9,9 +9,10 @@ COPY . .
 RUN npm run build
 
 FROM node:26-slim
-ENV NODE_ENV=production WEB_DIR=/app/web
+ENV NODE_ENV=production WEB_DIR=/app/web MIGRATIONS_DIR=/app/migrations
 WORKDIR /app
 COPY --from=build /app/apps/api/dist/ ./
+COPY --from=build /app/apps/api/migrations/ ./migrations/
 COPY --from=build /app/apps/web/dist/ ./web/
 USER node
 EXPOSE 3000
