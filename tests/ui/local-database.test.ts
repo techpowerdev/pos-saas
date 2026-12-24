@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type BrowserContext, chromium, type Page } from 'playwright';
 import { build, type PreviewServer, preview } from 'vite';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StorageTestApi } from '../../apps/web/src/storage-test.tsx';
 
 declare global {
@@ -122,9 +122,12 @@ const upTo = (count: number) => Array.from({ length: count }, (_, index) => inde
 
 beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), 'pos-storage-'));
+  // ใช้ React แบบที่ปล่อยจริง แบบตอนพัฒนาจับคู่เครื่องสองรอบ และรอบหลังอาจเขียนระหว่างทดสอบ
+  vi.stubEnv('NODE_ENV', 'production');
   await buildRelease('one');
   await buildRelease('two');
   await buildRelease('three');
+  vi.unstubAllEnvs();
 });
 
 afterAll(async () => {
