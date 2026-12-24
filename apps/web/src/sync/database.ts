@@ -1,0 +1,127 @@
+import type { PullResponse } from '@pos/core';
+import { Dexie, type EntityTable, type Table } from 'dexie';
+import { LocalError } from './local-error.ts';
+
+type Row<Name extends keyof PullResponse> = PullResponse[Name] extends (infer Item)[]
+  ? Item
+  : never;
+
+export type JsonValue =
+  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+/** เครื่องที่จับคู่แล้ว */
+export type EnrolledDevice = {
+  deviceId: string;
+  shopId: string;
+  branchId: string;
+  registerId: string;
+};
+
+export type NewOperation = {
+  /** UUIDv7 ที่ผู้สร้างงานกำหนด สั่งซ้ำด้วยรหัสเดิมได้งานเดียว */
+  opId: string;
+  /** ชนิดงาน เช่น `order.create` */
+  type: string;
+  /** รหัสของสิ่งที่งานนี้สร้าง เช่น รหัสบิล */
+  entityId: string;
+  /** เวลาที่เกิดในเครื่อง แบบ ISO 8601 */
+  occurredAt: string;
+  payload: JsonValue;
+};
+
+export type Operation = NewOperation & {
+  /** ลำดับงานของเครื่องนี้ เริ่มที่ 1 และไม่ข้าม */
+  seq: number;
+  /** มีค่าเท่า `seq` จนกว่าจะส่งสำเร็จ แล้วจึงถูกลบ ดัชนีนี้จึงมีเฉพาะงานที่ยังไม่ส่ง */
+  pendingSeq?: number;
+};
+
+type State = {
+  device: EnrolledDevice;
+  /** เบราว์เซอร์นี้เปลี่ยนไปใช้เครื่องอื่นแล้ว ฐานนี้จึงรับงานใหม่ไม่ได้ */
+  replacedBy: string;
+  lastSeq: number;
+  /** ข้อมูลร้านที่ได้รับแล้ว `complete` เป็นจริงเมื่อเคยได้ครบทุกชุด */
+  pull: { cursor: number; complete: boolean };
+  context: PullResponse['context'] & Pick<PullResponse, 'serverTime'>;
+};
+type StateRow = { [Key in keyof State]: { key: Key; value: State[Key] } }[keyof State];
+
+/** strict: ถือว่าบันทึกแล้วต่อเมื่อเบราว์เซอร์สั่งเขียนลงดิสก์แล้ว (ADR T4-04) */
+const options = { chromeTransactionDurability: 'strict', cache: 'disabled' } as const;
+
+export const databaseName = (deviceId: string) => `pos-${deviceId}`;
+
+/**
+ * ฐานข้อมูลของเครื่องที่จับคู่หนึ่งครั้ง (ADR A3-01)
+ * แก้โครงได้ด้วยการเพิ่ม version ใหม่เท่านั้น ห้ามแก้หรือลบของเดิม เพราะต้องย้อนรุ่นแอปได้
+ */
+export class DeviceDatabase extends Dexie {
+  declare state: Table<StateRow, keyof State>;
+  declare shops: EntityTable<Row<'shops'>, 'id'>;
+  declare taxProfiles: EntityTable<Row<'taxProfiles'>, 'id'>;
+  declare branches: EntityTable<Row<'branches'>, 'id'>;
+  declare registers: EntityTable<Row<'registers'>, 'id'>;
+  declare staff: EntityTable<Row<'staff'>, 'id'>;
+  declare categories: EntityTable<Row<'categories'>, 'id'>;
+  declare products: EntityTable<Row<'products'>, 'id'>;
+  declare productBarcodes: EntityTable<Row<'productBarcodes'>, 'id'>;
+  declare modifierGroups: EntityTable<Row<'modifierGroups'>, 'id'>;
+  declare modifiers: EntityTable<Row<'modifiers'>, 'id'>;
+  declare productModifierGroups: Table<Row<'productModifierGroups'>, [string, string]>;
+  declare operations: Table<Operation, number>;
+
+  constructor(deviceId: string) {
+    super(databaseName(deviceId), options);
+    this.version(1).stores({
+      state: 'key',
+      shops: 'id',
+      taxProfiles: 'id',
+      branches: 'id',
+      registers: 'id',
+      staff: 'id',
+      categories: 'id',
+      products: 'id',
+      productBarcodes: 'id',
+      modifierGroups: 'id',
+      modifiers: 'id',
+      productModifierGroups: '[productId+groupId]',
+      operations: 'seq, &opId, entityId, pendingSeq',
+    });
+  }
+
+  async readState<Key extends keyof State>(key: Key): Promise<State[Key] | undefined> {
+    return (await this.state.get(key))?.value as State[Key] | undefined;
+  }
+
+  async writeState<Key extends keyof State>(key: Key, value: State[Key]): Promise<void> {
+    await this.state.put({ key, value } as StateRow);
+  }
+
+  /**
+   * เรียกใน transaction ก่อนอ่านทุกครั้ง เพราะถ้าผู้ใช้ล้างข้อมูลขณะแอปเปิดอยู่
+   * Dexie จะสร้างฐานเปล่าให้ใหม่เอง และจะดูเหมือนไม่มีงานค้าง
+   */
+  async requireDevice(): Promise<EnrolledDevice> {
+    const device = await this.readState('device');
+    if (!device) throw new LocalError('not_enrolled');
+    return device;
+  }
+
+  /** เรียกใน transaction ก่อนเขียนทุกครั้ง อีกแท็บอาจจับคู่เครื่องใหม่ไปแล้ว */
+  async requireActiveDevice(): Promise<EnrolledDevice> {
+    const device = await this.requireDevice();
+    if (await this.readState('replacedBy')) throw new LocalError('device_replaced');
+    return device;
+  }
+}
+
+/** จำว่าเบราว์เซอร์นี้ใช้เครื่องไหนอยู่ */
+export class AppDatabase extends Dexie {
+  declare current: Table<{ key: 'device'; deviceId: string }, 'device'>;
+
+  constructor() {
+    super('pos-app', options);
+    this.version(1).stores({ current: 'key' });
+  }
+}

@@ -33,6 +33,9 @@ export function checkBoundaries(path: string, source: string): string[] {
       if (specifier === 'pg' && from.group !== 'platform') {
         problems.push(`${path}: เข้าถึงข้อมูลร้านผ่าน withShop ของ platform เท่านั้น ไม่ใช่ pg โดยตรง`);
       }
+      if (specifier === 'dexie' && from.group !== 'sync') {
+        problems.push(`${path}: เข้าถึงข้อมูลในเครื่องผ่านกลุ่ม sync เท่านั้น ไม่ใช่ dexie โดยตรง`);
+      }
       const isTest = /\.test\.tsx?$/.test(path);
       if (from.part === 'packages/core' && !isTest && specifier !== 'zod') {
         problems.push(`${path}: core ใช้ได้เฉพาะ zod ไม่ใช่ ${specifier}`);

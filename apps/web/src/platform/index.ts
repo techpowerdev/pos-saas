@@ -1,5 +1,6 @@
 import './ui/theme.css';
 
+export { type ApplyUpdate, startOfflineApp } from './offline/offline-app.ts';
 export { SystemStatus } from './system-status.tsx';
 export { AppShell, type NavItem } from './ui/app-shell.tsx';
 export { Button, ChoiceButton, IconButton } from './ui/button.tsx';

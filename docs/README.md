@@ -21,6 +21,9 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 
 | ชนิด | เรื่อง | สถานะ |
 |---|---|---|
+| spec | [A3 ฐานข้อมูลในเครื่อง](specs/sync/A3-local-database.md) | รอตรวจ |
+| ADR | [แยกฐานข้อมูลตามเครื่องและเก็บงานเป็นลำดับ](adr/sync/A3-01-local-data-layout.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
+| ADR | [service worker ที่เขียนเอง](adr/sync/A3-02-offline-app-shell.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [บันทึกในเครื่องแบบ strict](adr/sync/T4-04-strict-durability.md) | ยอมรับ |
 
 ## ใบเสร็จและภาษี (receipt-tax)
