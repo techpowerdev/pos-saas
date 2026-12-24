@@ -59,11 +59,11 @@ export function CatalogPage(props: CatalogPageProps) {
 
   /** จำนวนครั้งที่แก้รายการบนจอ */
   const edits = useRef(0);
-  /** ลำดับการโหลด คำตอบของการโหลดที่เริ่มก่อนอาจเก่ากว่า จึงใช้เฉพาะครั้งล่าสุด */
-  const loads = useRef(0);
+  /** ลำดับการโหลดที่เริ่มล่าสุด และที่แสดงอยู่ คำตอบของครั้งที่เริ่มก่อนครั้งที่แสดงอยู่เก่ากว่า จึงไม่ใช้ */
+  const loads = useRef({ started: 0, shown: 0 });
   const load = useCallback(async () => {
-    loads.current += 1;
-    const started = loads.current;
+    loads.current.started += 1;
+    const { started } = loads.current;
     try {
       let seen: number;
       let catalog: Catalog;
@@ -72,7 +72,8 @@ export function CatalogPage(props: CatalogPageProps) {
         seen = edits.current;
         catalog = await client.catalog();
       } while (seen !== edits.current);
-      if (started !== loads.current) return;
+      if (started < loads.current.shown) return;
+      loads.current.shown = started;
       setLoaded({ catalog, source: 'server' });
       setError(null);
     } catch (caught) {
