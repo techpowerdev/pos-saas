@@ -6,12 +6,14 @@ import { isTransient, toRejected } from './database-error.ts';
 import { type OperationHandler, type ReceivedOperation, Rejected, type Sender } from './handler.ts';
 import { createOrder } from './order-create.ts';
 import { openShift } from './shift-open.ts';
+import { moveStock } from './stock-move.ts';
 
 /** ตัวรับตามชนิดงาน งานชนิดใหม่เพิ่มที่นี่ที่เดียว */
 const HANDLERS: ReadonlyMap<string, OperationHandler> = new Map([
   ['shift.open', openShift],
   ['order.create', createOrder],
   ['audit.append', appendAudit],
+  ['stock.move', moveStock],
 ]);
 
 export type OperationResult = PushResponse['results'][number];

@@ -7,6 +7,7 @@ import {
   createCategorySchema,
   createModifierGroupSchema,
   createProductSchema,
+  createStockMovementSchema,
   type DeviceProfile,
   fromJsonNames,
   hashPin,
@@ -20,6 +21,10 @@ import {
   type QuarantineResult,
   type Register,
   type Staff,
+  type StockHistory,
+  type StockKind,
+  stockDelta,
+  stockMoveSchema,
   toJsonNames,
   updateCategorySchema,
   updateModifierGroupSchema,
@@ -70,6 +75,10 @@ export class FakeApi {
   slowReply: { to: string; until: Promise<void> } | null = null;
   catalog: Catalog = { vatRegistered: false, categories: [], products: [], modifierGroups: [] };
   private rev = 0;
+  /** ยอดบนเซิร์ฟเวอร์ ใช้ร่วมกันทั้งเครื่องขายและมือถือเจ้าของ */
+  readonly onHand = new Map<string, number>();
+  readonly movements: (StockHistory['movements'][number] & { productId: string })[] = [];
+  private lastSeq = 0;
   shopName = 'ร้านสมมติ';
   registers: Register[] = [{ id: id(1), code: '01', name: 'จุดคิดเงิน 1', device: null }];
   /** คนที่เลิกใช้แล้ว */
@@ -132,7 +141,7 @@ export class FakeApi {
       if (refused) return reply(refused);
       const results = body.operations.map((operation): PushResponse['results'][number] => {
         const isDuplicate = this.received.has(operation.opId);
-        if (!isDuplicate) this.received.set(operation.opId, operation);
+        if (!isDuplicate) this.receive(operation);
         if (isDuplicate) return { opId: operation.opId, status: 'duplicate', errorCode: null };
         return device.status === 'revoked'
           ? { opId: operation.opId, status: 'quarantined', errorCode: 'device_revoked' }
@@ -147,6 +156,15 @@ export class FakeApi {
     }
     if (device.status === 'revoked') {
       return reply(FakeApi.refuse(401, 'device_revoked', 'เครื่องนี้ถูกถอดออกจากร้านแล้ว'));
+    }
+    if (path === 'GET /v1/sync/stock') {
+      const balances = [...this.onHand].map(([productId, onHandMilli]) => ({
+        productId,
+        onHandMilli,
+      }));
+      const { deviceId } = device;
+      const serverTime = new Date().toISOString();
+      return reply({ json: { deviceId, serverTime, lastSeq: this.lastSeq, balances } });
     }
     if (!this.shopData) return reply(FakeApi.refuse(500, 'internal', 'ระบบขัดข้อง'));
     const from = Number(query.get('from'));
@@ -222,6 +240,47 @@ export class FakeApi {
     return { json: { status, item: null, released: 0 } satisfies QuarantineResult };
   }
 
+  private receive(operation: PushedOperation): void {
+    this.received.set(operation.opId, operation);
+    this.lastSeq = Math.max(this.lastSeq, operation.seq);
+    const { type, entityId, occurredAt, payload } = operation;
+    if (type !== 'stock.move') return;
+    const { staffId, ...move } = stockMoveSchema.parse(payload);
+    this.moveStock({ ...move, id: entityId, occurredAt, staffId });
+  }
+
+  private moveStock(move: {
+    id: string;
+    kind: StockKind;
+    productId: string;
+    qtyMilli: number;
+    occurredAt: string;
+    staffId: string;
+  }): void {
+    const { id, kind, productId, qtyMilli, occurredAt, staffId } = move;
+    if (this.movements.some((item) => item.id === id)) return;
+    const before = this.onHand.get(productId) ?? 0;
+    const deltaMilli = stockDelta(move) ?? qtyMilli - before;
+    this.onHand.set(productId, before + deltaMilli);
+    const staffName = this.staff.find((person) => person.id === staffId)?.name ?? null;
+    this.movements.unshift({ id, productId, reason: kind, deltaMilli, staffName, occurredAt });
+  }
+
+  /** `null` คือไม่ใช่เส้นทางของสต๊อก */
+  private handleStock({ path, body }: Call): Reply | null {
+    const productId = /^GET \/v1\/products\/([^/]+)\/stock-movements$/.exec(path)?.[1];
+    if (productId) {
+      const movements = this.movements.filter((item) => item.productId === productId);
+      return { json: { onHandMilli: this.onHand.get(productId) ?? 0, movements } };
+    }
+    if (path !== 'POST /v1/stock-movements') return null;
+    if (!this.me.owner) return FakeApi.refuse(401, 'owner_required', 'กรุณาเข้าใช้ใหม่');
+    const move = createStockMovementSchema.parse(body);
+    this.moveStock({ ...move, occurredAt: new Date().toISOString(), staffId: id(11) });
+    const onHandMilli = this.onHand.get(move.productId);
+    return { status: 201, json: { onHandMilli, superseded: false } };
+  }
+
   static refuse(status: number, code: string, message: string): Reply {
     return { status, json: { code, message, requestId: 'req-1' } };
   }
@@ -285,9 +344,11 @@ export class FakeApi {
   addProduct(values: Partial<CatalogProduct> & Pick<CatalogProduct, 'name'>): CatalogProduct {
     const product = {
       ...createProductSchema.parse({ id: id(++this.last), priceSatang: 100, name: values.name }),
+      onHandMilli: 0,
       ...values,
       rev: ++this.rev,
     };
+    this.onHand.set(product.id, product.onHandMilli);
     this.catalog.products.push(product);
     return product;
   }
@@ -370,7 +431,13 @@ export class FakeApi {
   private handleCatalog({ path, query, body }: Call): Reply | null {
     const { categories, products } = this.catalog;
     const target = path.split('/').at(-1);
-    if (path === 'GET /v1/catalog') return { json: this.catalog };
+    if (path === 'GET /v1/catalog') {
+      const withStock = products.map((product) => ({
+        ...product,
+        onHandMilli: this.onHand.get(product.id) ?? 0,
+      }));
+      return { json: { ...this.catalog, products: withStock } };
+    }
     if (path.includes(' /v1/modifier-groups'))
       return this.handleModifierGroups({ path, query, body });
     const groupIds = path.includes(' /v1/products') ? body.modifierGroupIds : [];
@@ -478,6 +545,8 @@ export class FakeApi {
           ? FakeApi.refuse(400, 'code_wrong', 'รหัสไม่ถูกต้องหรือหมดอายุ')
           : this.enrollDevice();
     }
+    const stockReply = this.handleStock({ path, query, body });
+    if (stockReply) return stockReply;
     if (!this.me.owner) return FakeApi.refuse(401, 'owner_required', 'กรุณาเข้าใช้ใหม่');
     const catalogReply = this.handleCatalog({ path, query, body });
     if (catalogReply) return catalogReply;

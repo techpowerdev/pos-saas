@@ -1,5 +1,5 @@
 import type { CatalogCategory, CatalogModifierGroup } from '@pos/core';
-import { Button, Dialog, formatBaht } from '../platform/index.ts';
+import { Button, Dialog, formatBaht, formatQuantity } from '../platform/index.ts';
 import styles from './catalog.module.css';
 import { differentFields, type FormValues } from './draft.ts';
 
@@ -21,6 +21,7 @@ const LABELS: Record<keyof FormValues, string> = {
   unitName: 'หน่วย',
   taxCategory: 'VAT',
   trackStock: 'ตัดสต๊อก',
+  lowStockMilli: 'เตือนเมื่อเหลือไม่เกิน',
   barcodes: 'บาร์โค้ด',
   modifierGroupIds: 'ตัวเลือก',
 };
@@ -55,6 +56,8 @@ export function productConflicts(
         return values.taxCategory === 'vat' ? 'มี VAT' : 'ยกเว้น';
       case 'trackStock':
         return values.trackStock ? 'ตัด' : 'ไม่ตัด';
+      case 'lowStockMilli':
+        return values.lowStockMilli === null ? 'ไม่เตือน' : formatQuantity(values.lowStockMilli);
       case 'barcodes':
         return values.barcodes.join(', ') || 'ไม่มี';
       case 'modifierGroupIds':

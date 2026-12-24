@@ -926,7 +926,7 @@ describe('ไม่มีเน็ตและสิทธิ์หมดอา�
     await heading('เครื่องนี้ถูกถอดออกจากร้านแล้ว').waitFor();
   });
 
-  it('คนขายไม่มีเมนูสินค้า', async () => {
+  it('คนขายดูสินค้าได้แต่ไม่มีทางแก้ และไม่ถามรายการของเจ้าของ', async () => {
     api.staff.push({
       id: '00000000-0000-4000-8000-000000000012',
       name: 'ฝน',
@@ -937,7 +937,11 @@ describe('ไม่มีเน็ตและสิทธิ์หมดอา�
     await button(/^ฝน/).click();
     await typePin('7316');
     await page.getByText('จุดคิดเงิน 1: ฝน (คนขาย)').waitFor();
-    expect(await button('สินค้า').count()).toBe(0);
+    await button('สินค้า').click();
+    await heading('สินค้า').waitFor();
+    for (const name of ['เพิ่มสินค้า', 'จัดการหมวด', 'ตัวเลือกเมนู']) {
+      expect(await button(name).count(), name).toBe(0);
+    }
     expect(api.calls).not.toContain('GET /v1/catalog');
   });
 });

@@ -603,9 +603,10 @@ describe('สิทธิ์', () => {
     }
     await device.post('/v1/auth/pin', { staffId: shop.ownerId, pin: ownerPin });
     expect((await edit(product, { priceSatang: 1 }, device)).status).toBe(200);
-    const rows = await admin('SELECT device_id FROM pos.audit_logs WHERE entity_id = $1', [
-      product.id,
-    ]);
+    const rows = await admin(
+      'SELECT device_id FROM pos.audit_logs WHERE entity_id = $1 ORDER BY id',
+      [product.id],
+    );
     expect(rows.map((row) => row.device_id)).toEqual([null, deviceId]);
   });
 

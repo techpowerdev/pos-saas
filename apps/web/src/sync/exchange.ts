@@ -3,6 +3,7 @@ import { fetchJson } from '../platform/index.ts';
 import type { DeviceDatabase } from './database.ts';
 import { type Batch, deleteOldSent, readBatch, saveResults, saveStuck } from './queue.ts';
 import { applyPull, readPullProgress } from './shop-data.ts';
+import { applyStock, readStockTime } from './stock.ts';
 
 const TIMEOUT_MS = 60_000;
 
@@ -131,4 +132,22 @@ export async function pullAll(
     if ((result as { hasMore?: unknown }).hasMore !== true) return;
     if (next.cursor <= cursor) throw new NotFinished('ดึงแล้วไม่คืบหน้า');
   }
+}
+
+/** ดึงยอดคงเหลือที่เปลี่ยน หรือทั้งหมดเมื่อ `isFull` โยนข้อผิดพลาดเมื่อต้องลองใหม่ */
+export async function pullStock(
+  database: DeviceDatabase,
+  isFull: boolean,
+  onRevoked: () => Promise<void>,
+): Promise<void> {
+  const since = isFull ? null : await readStockTime(database);
+  const query = since === null ? '' : `?since=${encodeURIComponent(since)}`;
+  const { ok, status, result } = await fetchJson('GET', `/v1/sync/stock${query}`, {
+    timeoutMs: TIMEOUT_MS,
+  });
+  if (!ok) {
+    if (errorCode(result) === 'device_revoked') await onRevoked();
+    throw new NotFinished(`stock ${status}`);
+  }
+  await applyStock(database, result, since === null);
 }

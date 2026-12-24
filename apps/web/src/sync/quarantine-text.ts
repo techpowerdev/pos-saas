@@ -26,6 +26,7 @@ const TYPE_NAMES: Record<string, string> = {
   'order.create': 'บิล',
   'shift.open': 'เปิดกะ',
   'audit.append': 'ลบบิลที่พักไว้',
+  'stock.move': 'ปรับสต๊อก',
 };
 
 /** เลขใบเสร็จ หรือชื่อเรื่องถ้าไม่ใช่บิล แอปรุ่นเก่าอาจเจอชนิดงานใหม่ */

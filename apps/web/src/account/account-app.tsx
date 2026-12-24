@@ -5,8 +5,9 @@ import { SaleScreen } from '../selling/index.ts';
 import { SyncPill, startSync } from '../sync/index.ts';
 import styles from './account.module.css';
 import { ApiError, api, messageOf } from './api.ts';
-import { CatalogTab, type OwnerSignIn } from './catalog-tab.tsx';
+import { CatalogTab, type OwnerSignIn, StockTab } from './catalog-tab.tsx';
 import { CreateShopSteps } from './create-shop.tsx';
+import { DatabaseOpening } from './database-opening.tsx';
 import { deviceStore } from './device-store.ts';
 import { DevicesPage } from './devices-page.tsx';
 import { ChooseDevice, PairDevice, RevokedDevice } from './enroll.tsx';
@@ -250,14 +251,46 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
     );
   }
   return (
-    <Page
+    <CashierPages
       title={profile.shop.name}
       detail={detail}
+      sellerId={seller.id}
+      onExit={lock}
+      onRevoked={onRevoked}
+    />
+  );
+}
+
+type CashierPagesProps = {
+  title: string;
+  detail: string;
+  sellerId: string;
+  onExit: () => void;
+  onRevoked: () => void;
+};
+
+function CashierPages({ title, detail, sellerId, onExit, onRevoked }: CashierPagesProps) {
+  const [tab, setTab] = useState<'sale' | 'catalog'>('sale');
+  return (
+    <Page
+      title={title}
+      detail={detail}
       status={<DeviceSyncPill />}
-      exit={<Button onClick={lock}>เปลี่ยนคนขาย</Button>}
-      fullScreen
+      exit={<Button onClick={onExit}>เปลี่ยนคนขาย</Button>}
+      fullScreen={tab === 'sale'}
+      nav={
+        <Tabs
+          label="เมนูคนขาย"
+          tabs={[
+            ['sale', 'ขาย'],
+            ['catalog', 'สินค้า'],
+          ]}
+          current={tab}
+          onSelect={setTab}
+        />
+      }
     >
-      <DeviceSale />
+      {tab === 'sale' ? <DeviceSale /> : <StockTab sellerId={sellerId} onRevoked={onRevoked} />}
     </Page>
   );
 }
@@ -271,13 +304,7 @@ function DeviceSyncPill() {
 function DeviceSale() {
   const { database, failed, retry } = useDeviceDatabase();
   if (database) return <SaleScreen database={database} />;
-  if (!failed) return <p role="status">กำลังเปิดหน้าขาย</p>;
-  return (
-    <>
-      <Notice tone="error">เปิดข้อมูลในเครื่องไม่ได้ ลองใหม่อีกครั้ง อย่าลบแอปหรือล้างข้อมูล</Notice>
-      <Button onClick={retry}>ลองใหม่</Button>
-    </>
-  );
+  return <DatabaseOpening failed={failed} onRetry={retry} what="หน้าขาย" />;
 }
 
 type OwnerPagesProps = {
@@ -324,20 +351,12 @@ function OwnerPages(props: OwnerPagesProps) {
           {!online && tab === 'sale' && (
             <Notice icon="cloud">ตอนนี้ไม่มีเน็ต จัดการเครื่องและพนักงานได้เมื่อต่อเน็ตแล้วใส่ PIN อีกครั้ง</Notice>
           )}
-          <nav className={styles.tabs} aria-label="เมนูเจ้าของ">
-            {tabs.map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                aria-current={tab === id ? 'page' : undefined}
-                onClick={() => {
-                  if (id !== tab) leave(() => setTab(id));
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </nav>
+          <Tabs
+            label="เมนูเจ้าของ"
+            tabs={tabs}
+            current={tab}
+            onSelect={(id) => leave(() => setTab(id))}
+          />
         </>
       }
     >
@@ -357,6 +376,32 @@ function OwnerPages(props: OwnerPagesProps) {
       {tab === 'quarantine' && <QuarantineTab onEnded={onEnded} onCount={setCount} />}
       {leaveDialog}
     </Page>
+  );
+}
+
+type TabsProps<Id extends string> = {
+  label: string;
+  tabs: readonly (readonly [Id, string])[];
+  current: Id;
+  onSelect: (id: Id) => void;
+};
+
+function Tabs<Id extends string>({ label, tabs, current, onSelect }: TabsProps<Id>) {
+  return (
+    <nav className={styles.tabs} aria-label={label}>
+      {tabs.map(([id, name]) => (
+        <button
+          key={id}
+          type="button"
+          aria-current={id === current ? 'page' : undefined}
+          onClick={() => {
+            if (id !== current) onSelect(id);
+          }}
+        >
+          {name}
+        </button>
+      ))}
+    </nav>
   );
 }
 

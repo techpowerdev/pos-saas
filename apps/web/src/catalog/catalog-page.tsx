@@ -1,7 +1,7 @@
 import type { Catalog, CatalogModifierGroup, CatalogProduct } from '@pos/core';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, type LeaveState, Notice, Snackbar } from '../platform/index.ts';
-import { type DeviceDatabase, syncNow } from '../sync/index.ts';
+import { type DeviceDatabase, syncNow, useLocalStock } from '../sync/index.ts';
 import styles from './catalog.module.css';
 import { CategoryPage } from './category-page.tsx';
 import { type Connection, codeOf, createClient } from './connection.ts';
@@ -9,11 +9,14 @@ import { readLocalCatalog } from './local-catalog.ts';
 import { countUses, ModifierGroupPage } from './modifier-group-page.tsx';
 import { ProductForm } from './product-form.tsx';
 import { ProductList } from './product-list.tsx';
+import { onHandFrom, type StockSource, type StockWorker } from './stock-worker.ts';
 
 type CatalogPageProps = {
   connection: Connection;
   /** ฐานข้อมูลของเครื่องขาย ได้ `null` ถ้าเครื่องนี้ไม่ได้จับคู่ */
   openDatabase: () => Promise<DeviceDatabase | null>;
+  /** คนที่ใช้เครื่องขายอยู่ `null` คือมือถือที่ไม่ได้จับคู่ */
+  worker: StockWorker | null;
   /** บอกว่าออกจากหน้านี้ตอนนี้แล้วมีอะไรหายหรือไม่ */
   onLeaveStateChange: (state: LeaveState) => void;
   /** ทำ `action` หลังถามผู้ใช้แล้วว่าทิ้งค่าที่ยังไม่บันทึกได้ */
@@ -30,12 +33,20 @@ const RETRY_MS = 10_000;
 const MESSAGE_MS = 5000;
 
 export function CatalogPage(props: CatalogPageProps) {
-  const { connection, openDatabase, onLeaveStateChange, leave } = props;
+  const { connection, openDatabase, worker, onLeaveStateChange, leave } = props;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [offline, setOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<View>({ name: 'list' });
   const [message, setMessage] = useState<string | null>(null);
+
+  const [database, setDatabase] = useState<DeviceDatabase | null>(null);
+  useEffect(() => {
+    if (worker) openDatabase().then(setDatabase, () => {});
+  }, [worker, openDatabase]);
+  const stock = useLocalStock(database);
+  let stockSource: StockSource | null = worker ? null : { type: 'server' };
+  if (worker && database) stockSource = { type: 'device', database, stock, worker };
 
   // ทุกคำขอบอกได้ว่าตอนนี้ไปถึงเซิร์ฟเวอร์หรือไม่
   const client = useMemo(
@@ -171,6 +182,7 @@ export function CatalogPage(props: CatalogPageProps) {
           offline={offline}
           // ข้อมูลในเครื่องไม่มีต้นทุน จึงแก้ต่อไม่ได้จนกว่าจะโหลดจากเซิร์ฟเวอร์
           stale={source === 'device'}
+          onHandOf={(product) => onHandFrom(stockSource, product)}
           loadError={offline ? null : error}
           client={client}
           messageOf={connection.messageOf}
@@ -216,6 +228,8 @@ export function CatalogPage(props: CatalogPageProps) {
           groupUses={countUses(catalog.products)}
           onGroupChanged={replaceGroup}
           vatRegistered={catalog.vatRegistered}
+          stockSource={stockSource}
+          onHandChanged={(product, onHandMilli) => replace(product.id, { ...product, onHandMilli })}
           offline={offline}
           stale={source === 'device'}
           client={client}

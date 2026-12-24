@@ -814,6 +814,16 @@ describe('ใครเรียก API ไหนได้', () => {
       '/v1/sync/quarantine/accept-revoked',
       { deviceId: shop.deviceId, lastId: shop.quarantineId },
     ],
+    'GET /v1/sync/stock': (shop) => [
+      `/v1/sync/stock?shop_id=${shop.shopId}&device_id=${shop.deviceId}`,
+    ],
+    'GET /v1/products/:id/stock-movements': (shop) => [
+      `/v1/products/${shop.productId}/stock-movements`,
+    ],
+    'POST /v1/stock-movements': (shop) => [
+      '/v1/stock-movements',
+      { id: randomUUID(), kind: 'receive', productId: shop.productId, qtyMilli: 1000 },
+    ],
     'PATCH /v1/staff/:id': (shop) => [`/v1/staff/${shop.cashierId}`, { name: 'ถูกแก้' }],
     'GET /v1/catalog': (shop) => [`/v1/catalog?shopId=${shop.shopId}`],
     'GET /v1/products/:id': (shop) => [`/v1/products/${shop.productId}`],
@@ -862,6 +872,7 @@ describe('ใครเรียก API ไหนได้', () => {
             'products',
             'categories',
             'product_barcodes',
+            'stock_movements',
           ].map((table) => `${table} WHERE shop_id`),
           'shops WHERE id',
           'sync_quarantine WHERE shop_id',
@@ -900,6 +911,7 @@ describe('ใครเรียก API ไหนได้', () => {
       account: ['otp'],
       device: ['device', 'pin'],
       'device-any': ['device', 'pin'],
+      'device-or-owner': ['device', 'pin', 'otp'],
       owner: ['pin', 'otp'],
       'owner-otp': ['otp'],
     };

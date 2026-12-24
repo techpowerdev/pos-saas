@@ -2,7 +2,7 @@ import { liveQuery } from 'dexie';
 import { noteClock } from './contact.ts';
 import type { DeviceDatabase } from './database.ts';
 import { markDeviceRevoked, readDeviceAccess } from './device-access.ts';
-import { pullAll, pushAll } from './exchange.ts';
+import { pullAll, pullStock, pushAll } from './exchange.ts';
 import { LocalError } from './local-error.ts';
 import { countPending } from './operations.ts';
 import { repeat } from './repeat.ts';
@@ -49,6 +49,8 @@ export function startSync(database: DeviceDatabase, { onRevoked }: SyncOptions):
     onRevoked();
   };
 
+  /** เปิดแอปแล้วดึงยอดทั้งหมดหนึ่งครั้ง จากนั้นดึงเฉพาะที่เปลี่ยน */
+  let hasAllStock = false;
   const pulling = repeat({
     lockName: `pos-sync-pull-${database.name}`,
     intervalMs: INTERVAL_MS,
@@ -56,6 +58,8 @@ export function startSync(database: DeviceDatabase, { onRevoked }: SyncOptions):
       // เครื่องที่ถูกถอดส่งงานค้างได้อย่างเดียว (ADR A4-02) อีกแท็บอาจเป็นคนรู้ก่อน จึงบอกแท็บนี้ด้วย
       if ((await readDeviceAccess(database)).revoked) return onRevoked();
       await pullAll(database, noteRevoked);
+      await pullStock(database, !hasAllStock, noteRevoked);
+      hasAllStock = true;
     }),
   });
   const pushing = repeat({
