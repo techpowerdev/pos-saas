@@ -163,6 +163,7 @@ export function CategoryPage(props: CategoryPageProps) {
               label="ชื่อหมวด"
               maxLength={60}
               autoComplete="off"
+              disabled={busy}
               value={name}
               onChange={(event) => setName(event.target.value)}
             />

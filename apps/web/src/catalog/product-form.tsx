@@ -13,6 +13,7 @@ import {
 import { scanCharacter } from '../selling/index.ts';
 import { BackHeading } from './back-heading.tsx';
 import styles from './catalog.module.css';
+import type { LeaveState } from './catalog-page.tsx';
 import { ConflictDialog } from './conflict-dialog.tsx';
 import { type CatalogClient, type Connection, codeOf } from './connection.ts';
 import {
@@ -36,9 +37,11 @@ type ProductFormProps = {
   categories: readonly CatalogCategory[];
   vatRegistered: boolean;
   offline: boolean;
+  /** มาจากข้อมูลในเครื่อง ซึ่งไม่มีต้นทุน จึงดูได้อย่างเดียว */
+  stale: boolean;
   client: CatalogClient;
   messageOf: Connection['messageOf'];
-  onUnsavedChange: (unsaved: boolean) => void;
+  onLeaveStateChange: (state: LeaveState) => void;
   onSaved: (product: CatalogProduct) => void;
   onArchived: (product: CatalogProduct) => void;
   /** โหลดรายการและหมวดใหม่ เมื่อรู้ว่าที่มีอยู่เก่าแล้ว */
@@ -51,7 +54,7 @@ const NO_CATEGORY = 'none';
 type Conflict = { mine: FormValues; latest: CatalogProduct };
 
 export function ProductForm(props: ProductFormProps) {
-  const { categories, vatRegistered, offline, client, onUnsavedChange, reload } = props;
+  const { categories, vatRegistered, offline, stale, client, onLeaveStateChange, reload } = props;
   // ค่าตั้งต้นที่ใช้เทียบว่าผู้ใช้แก้ช่องไหน เปลี่ยนเมื่อรับค่าล่าสุดจากคนอื่นเท่านั้น
   const [base, setBase] = useState(props.product);
   const [draft, setDraft] = useState<Draft>(() => startDraft(props.product));
@@ -64,18 +67,24 @@ export function ProductForm(props: ProductFormProps) {
 
   // เปิดมาตอนไม่มีเน็ตดูได้อย่างเดียว แต่ถ้าเน็ตหลุดระหว่างกรอกยังพิมพ์ต่อได้
   const [openedOffline] = useState(offline);
-  const readOnly = offline && openedOffline;
+  const readOnly = stale || (offline && openedOffline);
+  // ค่าบนจอต้องตรงกับค่าที่ส่งไปจนกว่าจะรู้ผล
+  const locked = readOnly || busy;
 
   const unsaved = JSON.stringify(draft) !== JSON.stringify(startDraft(base));
+  const leaveState = busy ? 'saving' : unsaved ? 'edited' : 'clean';
   useEffect(() => {
-    onUnsavedChange(unsaved);
-    return () => onUnsavedChange(false);
-  }, [unsaved, onUnsavedChange]);
+    onLeaveStateChange(leaveState);
+    return () => onLeaveStateChange('clean');
+  }, [leaveState, onLeaveStateChange]);
 
   const set = (change: Partial<Draft>) => setDraft((now) => ({ ...now, ...change }));
 
   const save = () => {
-    const { values, errors: found } = checkDraft(draft, base && valuesOf(base));
+    const hasSavedCost = [base, ...unconfirmed.current].some(
+      (product) => product && product.costSatang !== null,
+    );
+    const { values, errors: found } = checkDraft(draft, hasSavedCost);
     setErrors(found ?? {});
     if (!values) {
       setError('ยังบันทึกไม่ได้ กรุณาแก้ช่องที่มีข้อความสีแดง');
@@ -129,7 +138,7 @@ export function ProductForm(props: ProductFormProps) {
 
   const byWeight = draft.sellBy === 'weight';
   const priceLabel = byWeight ? `ราคาต่อ ${draft.unitName}` : 'ราคาขาย';
-  const canSave = !offline && !busy;
+  const canSave = !offline && !stale && !busy;
 
   return (
     <>
@@ -139,6 +148,14 @@ export function ProductForm(props: ProductFormProps) {
           {readOnly
             ? 'ตอนนี้ไม่มีเน็ต ดูสินค้าได้แต่ยังแก้ไม่ได้ ต่อเน็ตแล้วแก้ได้ทันที การขายยังใช้ได้ตามปกติ'
             : 'เน็ตหลุด ค่าที่กรอกไว้ยังอยู่ กดบันทึกได้เมื่อเน็ตกลับมา อย่าเพิ่งปิดหน้านี้'}
+        </Notice>
+      )}
+      {stale && !offline && (
+        <Notice>
+          ยังไม่ได้ค่าล่าสุดจากเซิร์ฟเวอร์ จึงดูได้อย่างเดียว
+          <Button size="small" onClick={reload}>
+            โหลดค่าล่าสุด
+          </Button>
         </Notice>
       )}
       <form
@@ -155,7 +172,7 @@ export function ProductForm(props: ProductFormProps) {
               <TextField
                 label="ชื่อสินค้า"
                 autoComplete="off"
-                disabled={readOnly}
+                disabled={locked}
                 value={draft.name}
                 error={errors.name}
                 onChange={(event) => set({ name: event.target.value })}
@@ -166,7 +183,7 @@ export function ProductForm(props: ProductFormProps) {
                   inputMode="decimal"
                   autoComplete="off"
                   suffix="บาท"
-                  disabled={readOnly}
+                  disabled={locked}
                   value={draft.price}
                   error={errors.priceSatang}
                   onChange={(event) => set({ price: event.target.value })}
@@ -179,6 +196,7 @@ export function ProductForm(props: ProductFormProps) {
                     inputMode="decimal"
                     autoComplete="off"
                     suffix="บาท"
+                    disabled={locked}
                     value={draft.cost}
                     error={errors.costSatang}
                     onChange={(event) => set({ cost: event.target.value })}
@@ -192,7 +210,7 @@ export function ProductForm(props: ProductFormProps) {
                     { value: NO_CATEGORY, label: 'ไม่มีหมวด' },
                     ...categories.map(({ id, name }) => ({ value: id, label: name })),
                   ]}
-                  disabled={readOnly}
+                  disabled={locked}
                   value={draft.categoryId ?? NO_CATEGORY}
                   error={errors.categoryId}
                   onChange={(value) => set({ categoryId: value === NO_CATEGORY ? null : value })}
@@ -200,7 +218,7 @@ export function ProductForm(props: ProductFormProps) {
                 <TextField
                   label="หน่วย"
                   autoComplete="off"
-                  disabled={readOnly || byWeight}
+                  disabled={locked || byWeight}
                   value={draft.unitName}
                   error={errors.unitName}
                   onChange={(event) => set({ unitName: event.target.value })}
@@ -213,13 +231,13 @@ export function ProductForm(props: ProductFormProps) {
               <Barcodes
                 barcodes={draft.barcodes}
                 error={errors.barcodes}
-                disabled={readOnly}
+                disabled={locked}
                 onChange={(barcodes) => set({ barcodes })}
               />
               <TextField
                 label="รหัสสินค้า (ถ้ามี)"
                 autoComplete="off"
-                disabled={readOnly}
+                disabled={locked}
                 value={draft.sku}
                 error={errors.sku}
                 onChange={(event) => set({ sku: event.target.value })}
@@ -228,7 +246,7 @@ export function ProductForm(props: ProductFormProps) {
                 <Switch
                   label="มี VAT"
                   hint="ปิดถ้าเป็นสินค้ายกเว้น เช่น ไข่สด ผักสด"
-                  disabled={readOnly}
+                  disabled={locked}
                   checked={draft.taxCategory === 'vat'}
                   onChange={(checked) => set({ taxCategory: checked ? 'vat' : 'exempt' })}
                 />
@@ -236,14 +254,14 @@ export function ProductForm(props: ProductFormProps) {
               <Switch
                 label="ตัดสต๊อก"
                 hint="ปิดไว้ถ้าทำใหม่ทุกครั้ง หรือเป็นค่าบริการ"
-                disabled={readOnly}
+                disabled={locked}
                 checked={draft.trackStock}
                 onChange={(trackStock) => set({ trackStock })}
               />
               <Switch
                 label="ขายตามน้ำหนัก"
                 hint="ราคาเป็นบาทต่อกิโลกรัม"
-                disabled={readOnly}
+                disabled={locked}
                 checked={byWeight}
                 onChange={(checked) =>
                   set(
@@ -280,6 +298,7 @@ export function ProductForm(props: ProductFormProps) {
       </form>
       {conflict && (
         <ConflictDialog
+          base={base && valuesOf(base)}
           mine={conflict.mine}
           latest={valuesOf(conflict.latest)}
           categories={categories}

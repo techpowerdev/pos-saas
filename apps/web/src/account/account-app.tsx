@@ -282,7 +282,7 @@ type Tab = 'sale' | 'catalog' | 'devices' | 'staff';
 function OwnerPages(props: OwnerPagesProps) {
   const { title, detail, currentDeviceId, onEnded, onStaffChanged, online } = props;
   const [tab, setTab] = useState<Tab>(online ? 'devices' : 'sale');
-  const { leave, onUnsavedChange, leaveDialog } = useLeaveGuard();
+  const { leave, onLeaveStateChange, leaveDialog } = useLeaveGuard();
   const tabs: [Tab, string][] = [
     // เครื่องของเจ้าของที่ไม่ได้จับคู่ไม่มีฐานข้อมูลให้ขาย
     ...(currentDeviceId ? [['sale', 'ขาย'] satisfies [Tab, string]] : []),
@@ -327,7 +327,7 @@ function OwnerPages(props: OwnerPagesProps) {
         <CatalogTab
           signIn={props.signIn}
           onEnded={onEnded}
-          onUnsavedChange={onUnsavedChange}
+          onLeaveStateChange={onLeaveStateChange}
           leave={leave}
         />
       )}

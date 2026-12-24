@@ -9,12 +9,15 @@ import { readLocalCatalog } from './local-catalog.ts';
 import { ProductForm } from './product-form.tsx';
 import { ProductList } from './product-list.tsx';
 
+/** `saving` คือส่งไปแล้วแต่ยังไม่รู้ผล ออกตอนนี้ค่าอาจถูกบันทึกแล้ว */
+export type LeaveState = 'clean' | 'edited' | 'saving';
+
 type CatalogPageProps = {
   connection: Connection;
   /** ฐานข้อมูลของเครื่องขาย ได้ `null` ถ้าเครื่องนี้ไม่ได้จับคู่ */
   openDatabase: () => Promise<DeviceDatabase | null>;
-  /** บอกว่ามีค่าที่กรอกแล้วยังไม่บันทึก */
-  onUnsavedChange: (unsaved: boolean) => void;
+  /** บอกว่าออกจากหน้านี้ตอนนี้แล้วมีอะไรหายหรือไม่ */
+  onLeaveStateChange: (state: LeaveState) => void;
   /** ทำ `action` หลังถามผู้ใช้แล้วว่าทิ้งค่าที่ยังไม่บันทึกได้ */
   leave: (action: () => void) => void;
 };
@@ -27,7 +30,7 @@ const RETRY_MS = 10_000;
 const MESSAGE_MS = 5000;
 
 export function CatalogPage(props: CatalogPageProps) {
-  const { connection, openDatabase, onUnsavedChange, leave } = props;
+  const { connection, openDatabase, onLeaveStateChange, leave } = props;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [offline, setOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,7 +103,8 @@ export function CatalogPage(props: CatalogPageProps) {
     setMessage(null);
     setView(next);
   };
-  const close = () => setView({ name: 'list' });
+  // คำตอบที่มาช้าต้องไม่ปิดหน้าอื่นที่เปิดหลังจากนั้น
+  const close = () => setView((now) => (now === view ? { name: 'list' } : now));
 
   if (!loaded) {
     return (
@@ -170,9 +174,10 @@ export function CatalogPage(props: CatalogPageProps) {
           categories={catalog.categories}
           vatRegistered={catalog.vatRegistered}
           offline={offline}
+          stale={source === 'device'}
           client={client}
           messageOf={connection.messageOf}
-          onUnsavedChange={onUnsavedChange}
+          onLeaveStateChange={onLeaveStateChange}
           onSaved={(product) => {
             replace(product.id, product);
             close();

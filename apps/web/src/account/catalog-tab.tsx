@@ -1,6 +1,6 @@
 import type { DeviceProfile } from '@pos/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CatalogPage, type Connection } from '../catalog/index.ts';
+import { CatalogPage, type Connection, type LeaveState } from '../catalog/index.ts';
 import { Dialog, TextField } from '../platform/index.ts';
 import { ApiError, api, messageOf } from './api.ts';
 import { deviceStore } from './device-store.ts';
@@ -16,12 +16,12 @@ export type OwnerSignIn =
 type CatalogTabProps = {
   signIn: OwnerSignIn;
   onEnded: () => void;
-  onUnsavedChange: (unsaved: boolean) => void;
+  onLeaveStateChange: (state: LeaveState) => void;
   leave: (action: () => void) => void;
 };
 
 /** หน้าสินค้า พร้อมขอ PIN หรือ SMS ใหม่ในหน้าเดิมเมื่อสิทธิ์หมดอายุ ค่าที่กรอกไว้จึงไม่หาย */
-export function CatalogTab({ signIn, onEnded, onUnsavedChange, leave }: CatalogTabProps) {
+export function CatalogTab({ signIn, onEnded, onLeaveStateChange, leave }: CatalogTabProps) {
   const [asking, setAsking] = useState(false);
   /** คำขอที่รอการยืนยันอยู่ ยืนยันครั้งเดียวทำต่อได้ทุกคำขอ */
   const waiting = useRef<((ok: boolean) => void)[]>([]);
@@ -30,26 +30,53 @@ export function CatalogTab({ signIn, onEnded, onUnsavedChange, leave }: CatalogT
     latest.current = onEnded;
   });
 
+  // เครื่องขายผูกกับร้านอยู่แล้ว ส่วนมือถืออาจยืนยันด้วยเบอร์ของอีกร้าน
+  const shopId = signIn.method === 'otp' ? signIn.shopId : null;
+  /** มีการยืนยันตัวใหม่ และยังไม่รู้ว่าเป็นร้านเดิม */
+  const shopUnknown = useRef(false);
+
   const connection = useMemo<Connection>(() => {
     const ask = () =>
       new Promise<boolean>((resolve) => {
         waiting.current.push(resolve);
         setAsking(true);
       });
+    /** ตรวจก่อนส่งทุกคำขอจนกว่าจะรู้ผล ค่าที่กรอกค้างไว้จึงไม่ลงร้านอื่นแม้เน็ตสะดุดกลางทาง */
+    const requireSameShop = async () => {
+      if (!shopUnknown.current || shopId === null) return;
+      const { owner } = await api.me();
+      if (owner && owner.shop?.id !== shopId) {
+        latest.current();
+        throw new ApiError('other_shop', 'เบอร์นี้เป็นของอีกร้าน ค่าที่กรอกไว้ไม่ถูกบันทึก');
+      }
+      if (owner) shopUnknown.current = false;
+    };
+    const send: Connection['request'] = async (...args) => {
+      await requireSameShop();
+      try {
+        return await api.request(...args);
+      } catch (error) {
+        if (!(error instanceof ApiError && error.code === 'owner_required')) throw error;
+        // สิทธิ์เจ้าของหมดเพราะเครื่องถูกถอด การใส่ PIN ใหม่ไม่ช่วย
+        if (shopId === null) await api.device();
+        shopUnknown.current = true;
+        if (!(await ask())) throw error;
+        await requireSameShop();
+        return api.request(...args);
+      }
+    };
     return {
       messageOf,
       request: async (...args) => {
         try {
-          return await api.request(...args);
+          return await send(...args);
         } catch (error) {
-          const code = error instanceof ApiError ? error.code : null;
-          if (code === 'device_revoked') latest.current();
-          if (code !== 'owner_required' || !(await ask())) throw error;
-          return api.request(...args);
+          if (error instanceof ApiError && error.code === 'device_revoked') latest.current();
+          throw error;
         }
       },
     };
-  }, []);
+  }, [shopId]);
 
   const finish = (ok: boolean) => {
     for (const resolve of waiting.current.splice(0)) resolve(ok);
@@ -61,7 +88,7 @@ export function CatalogTab({ signIn, onEnded, onUnsavedChange, leave }: CatalogT
       <CatalogPage
         connection={connection}
         openDatabase={deviceStore.database}
-        onUnsavedChange={onUnsavedChange}
+        onLeaveStateChange={onLeaveStateChange}
         leave={leave}
       />
       {asking && (
@@ -76,14 +103,7 @@ export function CatalogTab({ signIn, onEnded, onUnsavedChange, leave }: CatalogT
               }}
             />
           ) : (
-            <PhoneSignIn
-              onDone={async () => {
-                // เบอร์ของร้านอื่นต้องไม่บันทึกสินค้าที่กรอกค้างไว้ลงร้านนั้น
-                const { owner } = await api.me();
-                if (owner?.shop?.id === signIn.shopId) finish(true);
-                else onEnded();
-              }}
-            />
+            <PhoneSignIn onDone={() => finish(true)} />
           )}
         </Dialog>
       )}

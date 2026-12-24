@@ -3,6 +3,7 @@ import {
   type CatalogProduct,
   createProductSchema,
   MAX_PRODUCTS,
+  otherBarcodeForm,
   type ProductValues,
   updateProductSchema,
 } from '@pos/core';
@@ -83,11 +84,13 @@ async function checkReferences(
     }
   }
   if (barcodes?.length) {
+    // หน้าขายถือว่าสองรูปแบบนี้เป็นเลขเดียวกัน จึงให้คนละสินค้าใช้ไม่ได้
+    const codes = barcodes.flatMap((code) => [code, otherBarcodeForm(code) ?? code]);
     const { rows } = await tx.query<{ barcode: string; name: string }>(
       `SELECT b.barcode, p.name FROM pos.product_barcodes b
        JOIN pos.products p ON p.shop_id = b.shop_id AND p.id = b.product_id
        WHERE b.barcode = ANY($1) AND b.product_id <> $2 AND b.archived_at IS NULL LIMIT 1`,
-      [barcodes, productId],
+      [codes, productId],
     );
     if (rows[0]) {
       const { barcode, name } = rows[0];
@@ -204,8 +207,6 @@ export function registerProducts(app: FastifyInstance, database: Database): void
     const { rev, ...change } = parse(updateProductSchema, request.body);
     return editCatalog(database, request, async (edit) => {
       const { tx, record } = edit;
-      // กันรายการสต๊อกใหม่ระหว่างตรวจว่าเปลี่ยนวิธีขายได้ไหม
-      await tx.query('SELECT 1 FROM pos.products WHERE id = $1 FOR UPDATE', [id]);
       const before = await readProduct(tx, id);
       if (before.rev !== rev) {
         throw new AppError(409, 'product_changed', 'มีคนแก้สินค้านี้ก่อนคุณบันทึก');
@@ -231,6 +232,8 @@ export function registerProducts(app: FastifyInstance, database: Database): void
       );
       if (changed.length === 0) return before;
       if (changed.includes('sellBy')) {
+        // กันรายการสต๊อกใหม่ระหว่างตรวจ ล็อกเฉพาะกรณีนี้เพราะทำให้งานที่อ้างถึงสินค้าต้องรอ
+        await tx.query('SELECT 1 FROM pos.products WHERE id = $1 FOR UPDATE', [id]);
         const moved = await tx.query(
           'SELECT 1 FROM pos.stock_movements WHERE product_id = $1 LIMIT 1',
           [id],

@@ -199,6 +199,11 @@
   font-weight: 700;
 }
 
+.compare td[data-untouched] {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
 @media (min-width: 600px) {
   .tools > div {
     flex: 1 1 240px;

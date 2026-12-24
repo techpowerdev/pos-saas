@@ -1,2 +1,2 @@
-export { CatalogPage } from './catalog-page.tsx';
+export { CatalogPage, type LeaveState } from './catalog-page.tsx';
 export type { Connection } from './connection.ts';

@@ -36,6 +36,8 @@ export class FakeApi {
   online = true;
   /** ทำคำขอถัดไปที่ขึ้นต้นแบบนี้สำเร็จ แต่คำตอบไปไม่ถึงแอป */
   loseReplyTo: string | null = null;
+  /** ทำคำขอที่ขึ้นต้นแบบนี้แล้ว แต่ยังไม่ตอบจนกว่า `until` จะจบ */
+  slowReply: { to: string; until: Promise<void> } | null = null;
   catalog: Catalog = { vatRegistered: false, categories: [], products: [] };
   private rev = 0;
   shopName = 'ร้านสมมติ';
@@ -68,6 +70,7 @@ export class FakeApi {
         query: url.searchParams,
         body: fromJsonNames(request.postDataJSON() ?? {}) as Call['body'],
       }));
+    if (this.slowReply && path.startsWith(this.slowReply.to)) await this.slowReply.until;
     if (this.loseReplyTo && path.startsWith(this.loseReplyTo)) {
       this.loseReplyTo = null;
       return route.abort('connectionreset');

@@ -239,6 +239,13 @@ describe('บาร์โค้ดและรหัสสินค้า', () =
     ).toEqual(['88880001']);
   });
 
+  it('UPC 12 หลักกับ EAN 13 หลักที่เติม 0 เป็นเลขเดียวกัน', async () => {
+    await addProduct({ barcodes: ['012345678905'] });
+    const other = await addProduct();
+    const { body } = await edit(other, { barcodes: ['0012345678905'] });
+    expect(body.code).toBe('barcode_taken');
+  });
+
   it('ใส่เลขเดียวกันให้สินค้าคนละตัวพร้อมกัน ได้คนเดียว', async () => {
     const products = await Promise.all(Array.from({ length: 8 }, () => addProduct()));
     const replies = await Promise.all(

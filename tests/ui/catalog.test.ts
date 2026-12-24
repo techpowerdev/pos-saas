@@ -255,7 +255,7 @@ describe('แก้สินค้า', () => {
     await dialog().getByText('มีคนแก้สินค้านี้ก่อนคุณบันทึก').waitFor();
     const cells = await dialog().getByRole('row').allInnerTexts();
     expect(cells.slice(1).map((text) => text.split(/\s+/))).toEqual([
-      ['หมวด', 'กาแฟ', 'เมนูแนะนำ'],
+      ['หมวด', 'ไม่ได้แก้', 'เมนูแนะนำ'],
       ['ราคาขาย', '70.00', '68.00'],
     ]);
     expect(saved('ลาเต้เย็น')?.priceSatang).toBe(6800);
@@ -265,6 +265,81 @@ describe('แก้สินค้า', () => {
     await save();
     await page.getByText('บันทึก ลาเต้เย็น แล้ว').waitFor();
     expect(saved('ลาเต้เย็น')).toMatchObject({ priceSatang: 7000, categoryId: menu });
+  });
+
+  /** ค้างคำตอบของการแก้ไว้จนกว่าจะเรียกฟังก์ชันที่คืนไป */
+  const holdReply = () => {
+    let release = () => {};
+    const until = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.slowReply = { to: 'PATCH /v1/products', until };
+    return () => {
+      api.slowReply = null;
+      release();
+    };
+  };
+
+  it('ระหว่างรอผลพิมพ์ทับไม่ได้ ค่าบนจอจึงตรงกับที่บันทึก', async () => {
+    fillShop();
+    await openCatalog();
+    await edit('70');
+    const release = holdReply();
+    await save();
+    await button('กำลังบันทึก').waitFor();
+    for (const label of ['ชื่อสินค้า', 'ราคาขาย (รวม VAT)', 'ต้นทุน (คนขายไม่เห็น)', 'หมวด']) {
+      expect(await field(label).isDisabled(), label).toBe(true);
+    }
+    release();
+    await page.getByText('บันทึก ลาเต้เย็น แล้ว').waitFor();
+  });
+
+  it('ออกระหว่างรอผลแล้วกรอกสินค้าอื่น คำตอบที่มาช้าไม่ปิดหน้านั้น', async () => {
+    fillShop();
+    await openCatalog();
+    await edit('70');
+    const release = holdReply();
+    await save();
+    await page.getByRole('main').getByRole('button', { name: 'สินค้า', exact: true }).click();
+    await dialog().getByText('ค่าอาจถูกบันทึกแล้ว').waitFor();
+    await button('ออกโดยไม่รอผล').click();
+    await button(/^ครัวซองต์เนยสด/).click();
+    await field('ราคาขาย (รวม VAT)').fill('80');
+    const answered = page.waitForResponse((response) => response.request().method() === 'PATCH');
+    release();
+    await answered;
+    await page.waitForTimeout(300);
+    expect(await field('ราคาขาย (รวม VAT)').inputValue()).toBe('80');
+    await save();
+    await page.getByText('บันทึก ครัวซองต์เนยสด แล้ว').waitFor();
+    await priceOf('70').waitFor();
+  });
+
+  it('บันทึกเสร็จระหว่างถามว่าจะออก หน้าต่างถามหายไปเอง', async () => {
+    fillShop();
+    await openCatalog();
+    await edit('70');
+    const release = holdReply();
+    await save();
+    await button('พนักงาน').click();
+    await dialog().waitFor();
+    release();
+    await dialog().waitFor({ state: 'detached' });
+    await page.getByText('บันทึก ลาเต้เย็น แล้ว').waitFor();
+  });
+
+  it('คำตอบหายแล้วอีกคนแก้กลับเป็นค่าเดิม ต้องถามก่อนทับ', async () => {
+    const { latte } = fillShop();
+    await openCatalog();
+    await edit('70');
+    api.loseReplyTo = 'PATCH /v1/products';
+    await save();
+    await page.getByText('เน็ตหลุด').waitFor();
+    api.editProduct(latte.id, { priceSatang: 6500 });
+    await page.getByText('เน็ตหลุด').waitFor({ state: 'detached', timeout: 15_000 });
+    await save();
+    await dialog().getByText('มีคนแก้สินค้านี้ก่อนคุณบันทึก').waitFor();
+    expect(saved('ลาเต้เย็น')?.priceSatang).toBe(6500);
   });
 
   it('ทิ้งที่แก้แล้วได้ค่าล่าสุด', async () => {
@@ -418,6 +493,11 @@ describe('ไม่มีเน็ตและสิทธิ์หมดอา�
     });
   };
 
+  const edit70 = async () => {
+    await button(/^ลาเต้เย็น/).click();
+    await field('ราคาขาย (รวม VAT)').fill('70');
+  };
+
   it.each([360, 1280])('จอ %i px เครื่องขายดูสินค้าได้แต่แก้ไม่ได้ ต่อเน็ตแล้วใส่ PIN จึงแก้ได้', async (width) => {
     await page.setViewportSize({ width, height: 800 });
     await openDevice();
@@ -520,6 +600,65 @@ describe('ไม่มีเน็ตและสิทธิ์หมดอา�
     await page.getByText('อีกร้าน').waitFor();
     expect(api.calls.filter((call) => call === 'POST /v1/products')).toHaveLength(1);
     expect(saved('ของร้านแรก')).toBeUndefined();
+  });
+
+  it('ยืนยันด้วยเบอร์อีกร้านแล้วตรวจร้านไม่สำเร็จ ยังไม่ส่งอะไรจนกว่าจะรู้ว่าเป็นร้านไหน', async () => {
+    fillShop();
+    await openCatalog();
+    await edit70();
+    api.me.owner = null;
+    await save();
+    await field('เบอร์โทร').fill('0812345678');
+    await button('ส่งรหัสทาง SMS').click();
+    await field('รหัสจาก SMS').fill(smsCode);
+    api.overrides.set('GET /v1/me', FakeApi.refuse(500, 'internal', 'ระบบขัดข้อง'));
+    const before = patches();
+    await button('ไปต่อ').click();
+    await dialog().waitFor({ state: 'detached' });
+    await page.getByText('เน็ตหลุด ค่าที่กรอกไว้ยังอยู่').waitFor();
+    expect(patches()).toBe(before);
+    expect(await field('ราคาขาย (รวม VAT)').inputValue()).toBe('70');
+
+    const otherShop = { id: '00000000-0000-4000-8000-000000000099', name: 'อีกร้าน' };
+    api.overrides.set('GET /v1/me', {
+      json: {
+        device: null,
+        owner: { method: 'otp', expiresAt: new Date().toISOString(), shop: otherShop },
+      },
+    });
+    await page.getByText('อีกร้าน').waitFor({ timeout: 15_000 });
+    expect(patches()).toBe(before);
+  });
+
+  it('ปิดช่อง PIN หลังต่อเน็ต สินค้าจากในเครื่องยังดูได้อย่างเดียว', async () => {
+    await openDevice();
+    await fillDevice();
+    await setOnline(false);
+    await typePin('482915');
+    await button('สินค้า').click();
+    await button(/^โซดา/).click();
+    await setOnline(true);
+    await dialog().waitFor();
+    await button('ปิด').click();
+    await page.getByText('จึงดูได้อย่างเดียว').waitFor();
+    expect(await field('ราคาขาย (รวม VAT)').isDisabled()).toBe(true);
+    expect(await field('ต้นทุน').inputValue()).toBe('ดูได้เมื่อมีเน็ต');
+    expect(await button('บันทึก').getAttribute('aria-disabled')).toBe('true');
+    await expectAccessible(page);
+    await button('โหลดค่าล่าสุด').click();
+    await field('PIN 6 หลักของ เจ้าของสมมติ').waitFor();
+  });
+
+  it('เครื่องถูกถอดขณะกรอก บอกว่าถูกถอดแทนการขอ PIN', async () => {
+    fillShop();
+    await openDevice();
+    await typePin('482915');
+    await button('สินค้า').click();
+    await edit70();
+    api.me.owner = null;
+    if (api.me.device) api.me.device.status = 'revoked';
+    await save();
+    await heading('เครื่องนี้ถูกถอดออกจากร้านแล้ว').waitFor();
   });
 
   it('คนขายไม่มีเมนูสินค้า', async () => {

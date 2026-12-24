@@ -54,10 +54,10 @@ export type DraftErrors = Partial<Record<keyof FormValues, string>>;
 
 const PRICE_ERROR = 'ใส่เป็นตัวเลขไม่เกิน 1,000,000 เช่น 65 หรือ 19.50';
 
-/** ตรวจทุกช่องและแปลงเป็นค่าที่ส่งได้ `base` คือค่าก่อนแก้ */
+/** ตรวจทุกช่องและแปลงเป็นค่าที่ส่งได้ `hasSavedCost` คือเซิร์ฟเวอร์มีหรืออาจมีต้นทุนของสินค้านี้แล้ว */
 export function checkDraft(
   draft: Draft,
-  base: FormValues | null,
+  hasSavedCost: boolean,
 ): { values: FormValues; errors?: never } | { values?: never; errors: DraftErrors } {
   const { price, cost, sku, barcodes, ...rest } = draft;
   const priceSatang = parsePrice(price);
@@ -65,7 +65,7 @@ export function checkDraft(
   const errors: DraftErrors = {};
   if (priceSatang === null) errors.priceSatang = PRICE_ERROR;
   if (cost.trim() !== '' && costSatang === null) errors.costSatang = PRICE_ERROR;
-  if (cost.trim() === '' && base && base.costSatang !== null) {
+  if (cost.trim() === '' && hasSavedCost) {
     errors.costSatang = 'ลบต้นทุนที่เคยใส่ไม่ได้ ถ้าไม่มีต้นทุนให้ใส่ 0';
   }
   const result = formSchema.safeParse({

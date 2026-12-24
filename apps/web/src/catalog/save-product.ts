@@ -45,7 +45,9 @@ export async function saveProduct(
       const latest = await client.product(id);
       if (isSame(latest, values)) return { status: 'saved', product: latest };
       // อีกคนแค่ตั้งว่าหมด ไม่ได้แตะช่องในหน้านี้
-      const canContinue = isMine(latest) || isSame(latest, valuesOf(current));
+      // แต่ถ้าเคยส่งแล้วไม่รู้ผล ค่าที่เท่าเดิมอาจเป็นอีกคนที่แก้กลับ จึงต้องถาม
+      const isUntouched = unconfirmed.length === 0 && isSame(latest, valuesOf(current));
+      const canContinue = isMine(latest) || isUntouched;
       if (!canContinue || attempt === MAX_ATTEMPTS) return { status: 'conflict', product: latest };
       current = latest;
     }

@@ -27,13 +27,13 @@ describe('ช่องกรอกกับค่าที่ส่ง', () => {
   it('แปลงไปกลับได้ค่าเดิมทุกสตางค์', () => {
     for (const priceSatang of [0, 1, 29, 1999, 123_450, 100_000_000]) {
       const values = { ...base, priceSatang, costSatang: priceSatang };
-      expect(checkDraft(draftOf(values), base)).toEqual({ values });
+      expect(checkDraft(draftOf(values), true)).toEqual({ values });
     }
   });
 
   it('ใส่ชื่อและราคาอย่างเดียวได้ และตัดช่องบาร์โค้ดที่ว่าง', () => {
     const draft: Draft = { ...EMPTY_DRAFT, name: ' โซดา ', price: '1,234.5', barcodes: ['', ' '] };
-    expect(checkDraft(draft, null).values).toMatchObject({
+    expect(checkDraft(draft, false).values).toMatchObject({
       name: 'โซดา',
       priceSatang: 123_450,
       costSatang: null,
@@ -44,7 +44,7 @@ describe('ช่องกรอกกับค่าที่ส่ง', () => {
 
   it('บอกทุกช่องที่ผิดพร้อมกัน', () => {
     const draft: Draft = { ...EMPTY_DRAFT, price: '', cost: 'x', unitName: '', barcodes: ['12'] };
-    expect(Object.keys(checkDraft(draft, null).errors ?? {}).sort()).toEqual([
+    expect(Object.keys(checkDraft(draft, false).errors ?? {}).sort()).toEqual([
       'barcodes',
       'costSatang',
       'name',
@@ -55,8 +55,8 @@ describe('ช่องกรอกกับค่าที่ส่ง', () => {
 
   it('ลบต้นทุนที่เคยใส่ไม่ได้', () => {
     const draft = { ...draftOf(base), cost: '' };
-    expect(checkDraft(draft, base).errors?.costSatang).toContain('ใส่ 0');
-    expect(checkDraft(draft, { ...base, costSatang: null }).values?.costSatang).toBeNull();
+    expect(checkDraft(draft, true).errors?.costSatang).toContain('ใส่ 0');
+    expect(checkDraft(draft, false).values?.costSatang).toBeNull();
   });
 });
 

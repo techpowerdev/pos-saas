@@ -66,6 +66,8 @@ describe('รูปแบบสินค้า', () => {
 
   it.each([
     { name: '' },
+    { name: '\u200b' },
+    { name: 'ลาเต้\u202e' },
     { name: 'ก'.repeat(201) },
     { priceSatang: 19.99 },
     { priceSatang: -1 },
