@@ -147,6 +147,13 @@ export function registerModifierGroups(app: FastifyInstance, database: Database)
            WHERE l.group_id = $1 AND l.archived_at IS NULL AND p.archived_at IS NULL`,
           [id],
         );
+        if (products !== change.affectedProducts) {
+          throw new AppError(
+            409,
+            'modifier_group_uses_changed',
+            `ตอนนี้กลุ่มนี้ใช้กับ ${products} เมนู ตรวจแล้วกดเลิกใช้อีกครั้ง`,
+          );
+        }
         for (const [table, key] of [
           ['product_modifier_groups', 'group_id'],
           ['modifiers', 'group_id'],

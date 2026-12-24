@@ -119,7 +119,11 @@ export function ProductForm(props: ProductFormProps) {
           unconfirmed: unconfirmed.current,
         });
         if (status === 'saved') props.onSaved(saved);
-        else setConflict({ mine: values, latest: saved });
+        else {
+          // ค่าล่าสุดอาจใช้หมวดหรือกลุ่มตัวเลือกที่เพิ่งสร้าง
+          await reload();
+          setConflict({ mine: values, latest: saved });
+        }
       } catch (caught) {
         const code = codeOf(caught);
         if (code === 'offline') unconfirmed.current.push(values);
@@ -139,6 +143,7 @@ export function ProductForm(props: ProductFormProps) {
         if (code !== 'product_not_found') {
           if (code !== 'product_changed') throw caught;
           const latest = await client.product(product.id);
+          await reload();
           rebase(latest, valuesOf(latest));
           setArchiving(false);
           setError('มีคนแก้สินค้านี้ก่อนคุณ ค่าในหน้านี้เป็นค่าล่าสุดแล้ว ตรวจแล้วกดเลิกขายอีกครั้ง');

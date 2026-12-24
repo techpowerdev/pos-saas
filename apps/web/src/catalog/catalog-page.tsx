@@ -55,9 +55,18 @@ export function CatalogPage(props: CatalogPageProps) {
     [connection],
   );
 
+  /** จำนวนครั้งที่แก้รายการบนจอ */
+  const edits = useRef(0);
   const load = useCallback(async () => {
     try {
-      setLoaded({ catalog: await client.catalog(), source: 'server' });
+      let seen: number;
+      let catalog: Catalog;
+      do {
+        // บันทึกเสร็จระหว่างโหลด คำตอบนี้อาจเก่ากว่าที่บันทึก
+        seen = edits.current;
+        catalog = await client.catalog();
+      } while (seen !== edits.current);
+      setLoaded({ catalog, source: 'server' });
       setError(null);
     } catch (caught) {
       setError(connection.messageOf(caught));
@@ -127,8 +136,10 @@ export function CatalogPage(props: CatalogPageProps) {
   }
 
   const { catalog, source } = loaded;
-  const change = (update: (catalog: Catalog) => Catalog) =>
+  const change = (update: (catalog: Catalog) => Catalog) => {
+    edits.current += 1;
     setLoaded((now) => now && { ...now, catalog: update(now.catalog) });
+  };
   const replace = (id: string, product: CatalogProduct | null) =>
     change((now) => ({
       ...now,

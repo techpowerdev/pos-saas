@@ -564,6 +564,12 @@ describe('ตัวเลือกเมนู', () => {
     await button('แก้ ขนาด').click();
     await button('เลิกใช้กลุ่มนี้').click();
     await dialog().getByText('หายจาก 2 เมนู').waitFor();
+    // อีกคนผูกเพิ่มขณะที่หน้ายืนยันเปิดอยู่ ต้องเห็นจำนวนใหม่ก่อน
+    api.addProduct({ name: 'ชาเย็น', modifierGroupIds: [size.id] });
+    await button('เลิกใช้').click();
+    await dialog().getByText('หายจาก 3 เมนู').waitFor();
+    await page.getByRole('alert').getByText('ใช้กับ 3 เมนู').waitFor();
+    expect(group('ขนาด')).toBeDefined();
     await button('เลิกใช้').click();
     await page.getByText('ยังไม่มีกลุ่มตัวเลือก').waitFor();
     expect(api.catalog.products.some((item) => item.modifierGroupIds.includes(size.id))).toBe(
@@ -586,7 +592,7 @@ describe('ตัวเลือกเมนู', () => {
     await page.getByText('มีคนแก้กลุ่มนี้ก่อนคุณบันทึก').waitFor();
     const cells = await dialog().getByRole('row').allInnerTexts();
     expect(cells.slice(1).map((text) => text.split('\t').map((cell) => cell.trim()))).toEqual([
-      ['แก้วเล็ก', 'ไม่ได้แก้', 'แก้วเล็ก +5.00 เลือกไว้ให้'],
+      ['แก้วเล็ก', 'ไม่ได้แก้', 'แก้วเล็ก +5.00'],
       ['แก้วใหญ่', 'แก้วใหญ่ +12.00', 'แก้วใหญ่ +15.00'],
     ]);
     await button('กลับไปตรวจแล้วบันทึก').click();
@@ -594,6 +600,34 @@ describe('ตัวเลือกเมนู', () => {
     await saveGroup();
     await closed();
     expect(group('ขนาด')?.modifiers.map((item) => item.priceSatang)).toEqual([500, 1200]);
+  });
+
+  it('อีกคนสร้างกลุ่มใหม่ให้สินค้าที่กำลังแก้ เห็นชื่อกลุ่มนั้นและบันทึกโดยกลุ่มยังอยู่', async () => {
+    const { latte, size } = fillShop();
+    await openCatalog();
+    await button(/^ลาเต้เย็น/).click();
+    await field('ราคาขาย (รวม VAT)').fill('70');
+    const pearl = api.addModifierGroup('ไข่มุก', [['ใส่', 1000]]);
+    api.editProduct(latte.id, { modifierGroupIds: [size.id, pearl.id] });
+    await save();
+    await dialog().getByText('ขนาด, ไข่มุก').waitFor();
+    await button('กลับไปตรวจแล้วบันทึก').click();
+    await row('ไข่มุก').getByText('ใส่ +10').waitFor();
+    expect(await page.getByText('กลุ่มที่เลิกใช้แล้ว').count()).toBe(0);
+    await save();
+    await page.getByText('บันทึก ลาเต้เย็น แล้ว').waitFor();
+    expect(saved('ลาเต้เย็น')).toMatchObject({
+      priceSatang: 7000,
+      modifierGroupIds: [size.id, pearl.id],
+    });
+  });
+
+  it('เปิดแก้กลุ่มแล้วเห็นจำนวนเมนูล่าสุด', async () => {
+    const { size } = fillShop();
+    await openGroups();
+    api.addProduct({ name: 'ชาเย็น', modifierGroupIds: [size.id] });
+    await button('แก้ ขนาด').click();
+    await dialog().getByText('ใช้กับ 2 เมนู').waitFor();
   });
 
   it('ปิดหน้าต่างก่อนบันทึก ถามก่อนทิ้ง', async () => {

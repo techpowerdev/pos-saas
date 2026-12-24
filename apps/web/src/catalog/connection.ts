@@ -53,8 +53,12 @@ export function createClient({ request }: Pick<Connection, 'request'>) {
       request(modifierGroupSchema, 'POST', '/v1/modifier-groups', values),
     editModifierGroup: ({ id, rev }: Revised, values: ModifierGroupValues) =>
       request(modifierGroupSchema, 'PATCH', modifierGroup(id), { rev, ...values }),
-    archiveModifierGroup: ({ id, rev }: Revised) =>
-      request(modifierGroupSchema, 'PATCH', modifierGroup(id), { rev, archived: true }),
+    archiveModifierGroup: ({ id, rev }: Revised, affectedProducts: number) =>
+      request(modifierGroupSchema, 'PATCH', modifierGroup(id), {
+        rev,
+        archived: true,
+        affectedProducts,
+      }),
   };
 }
 

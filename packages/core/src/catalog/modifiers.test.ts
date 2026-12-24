@@ -39,6 +39,10 @@ describe('กลุ่มตัวเลือก', () => {
     ['ไม่บังคับแต่มีค่าตั้งต้น', { minSelect: 0 }],
     ['ไม่มีตัวเลือก', { minSelect: 0, modifiers: [] }],
     ['ชื่อซ้ำ', { minSelect: 0, modifiers: [1, 2].map((n) => modifier(n, { name: 'ใหญ่' })) }],
+    [
+      'ชื่อต่างกันแค่เว้นวรรค',
+      { minSelect: 0, modifiers: ['แก้ว ใหญ่', 'แก้ว  ใหญ่'].map((name, n) => modifier(n, { name })) },
+    ],
     ['รหัสซ้ำ', { minSelect: 0, modifiers: [modifier(1), modifier(1, { name: 'อื่น' })] }],
     ['ราคาติดลบ', { modifiers: [modifier(1, { isDefault: true, priceSatang: -1 })] }],
     ['บังคับเลือกมากกว่าหนึ่ง', { minSelect: 2, maxSelect: 2 }],
@@ -50,7 +54,9 @@ describe('กลุ่มตัวเลือก', () => {
 
   it('แก้ต้องส่งทั้งกลุ่ม หรือเลิกใช้อย่างเดียว', () => {
     expect(updateModifierGroupSchema.safeParse({ rev: 1, ...size }).success).toBe(true);
-    expect(updateModifierGroupSchema.safeParse({ rev: 1, archived: true }).success).toBe(true);
+    expect(updateModifierGroupSchema.safeParse({ rev: 1, archived: true }).success).toBe(false);
+    const archive = { rev: 1, archived: true, affectedProducts: 2 };
+    expect(updateModifierGroupSchema.safeParse(archive).success).toBe(true);
     expect(updateModifierGroupSchema.safeParse({ rev: 1, name: 'ขนาด' }).success).toBe(false);
   });
 });

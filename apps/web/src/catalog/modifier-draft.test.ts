@@ -48,12 +48,20 @@ describe('ช่องกรอกกับค่าที่ส่ง', () => {
     });
   });
 
+  it('ล้างช่องของตัวที่บันทึกแล้วไม่ใช่การเอาออก', () => {
+    const draft = groupDraftOf(base);
+    draft.modifiers = draft.modifiers.map((item) =>
+      item.id === id(2) ? { ...item, name: '', price: '' } : item,
+    );
+    expect(checkGroup(draft).errors?.names).toEqual({ [id(2)]: 'กรุณาใส่ชื่อตัวเลือก' });
+  });
+
   it('บอกช่องที่ผิดตามตัวเลือก', () => {
     const draft = groupDraftOf(base);
     draft.name = '';
     draft.modifiers = [
-      { id: id(1), name: '', price: '10', isAvailable: true },
-      { id: id(2), name: 'ก', price: '-1', isAvailable: true },
+      { id: id(1), name: '', price: '10', isAvailable: true, isNew: true },
+      { id: id(2), name: 'ก', price: '-1', isAvailable: true, isNew: true },
     ];
     expect(checkGroup(draft).errors).toMatchObject({
       name: 'กรุณาใส่ชื่อกลุ่ม',
@@ -89,6 +97,27 @@ describe('มีคนแก้พร้อมกัน', () => {
     const mine = change({ modifiers: [small, { ...middle, priceSatang: 1 }, added] });
     const latest = change({ modifiers: [small, large, other] });
     expect(idsOf(mergeGroups(base, mine, latest))).toEqual([1, 5, 2, 4].map(id));
+  });
+
+  it('ย้ายค่าตั้งต้นหรือปิดต้องเลือก ไม่ทำให้ตัวที่อีกคนเอาออกกลับมา', () => {
+    const latest = change({ modifiers: [{ ...middle, isDefault: true }, large] });
+    const moved = change({
+      modifiers: [{ ...small, isDefault: false }, middle, { ...large, isDefault: true }],
+    });
+    const merged = mergeGroups(base, moved, latest);
+    expect(idsOf(merged)).toEqual([2, 3].map(id));
+    expect(merged.modifiers.find(({ isDefault }) => isDefault)?.id).toBe(id(3));
+    const optional = change({
+      minSelect: 0,
+      modifiers: [{ ...small, isDefault: false }, middle, large],
+    });
+    expect(idsOf(mergeGroups(base, optional, latest))).toEqual([2, 3].map(id));
+    expect(groupConflicts(base, moved, latest)).toContainEqual({
+      key: id(1),
+      label: 'ตัวเลือก 1',
+      mine: null,
+      latest: 'ไม่มี',
+    });
   });
 
   it('ลำดับและค่าตั้งต้นเป็นของฝ่ายที่แก้ และมีค่าตั้งต้นหนึ่งตัวเสมอ', () => {

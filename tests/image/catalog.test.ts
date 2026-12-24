@@ -393,8 +393,10 @@ async function addGroup(values: object = {}, client = owner): Promise<CatalogMod
 }
 const editGroup = ({ id, ...group }: CatalogModifierGroup, change: object = {}, client = owner) =>
   client.patch(`/v1/modifier-groups/${id}`, { ...group, ...change });
-const archiveGroup = ({ id, rev }: CatalogModifierGroup, client = owner) =>
-  client.patch(`/v1/modifier-groups/${id}`, { rev, archived: true });
+const archiveGroup = (
+  { id, rev }: CatalogModifierGroup,
+  { affectedProducts = 0, client = owner } = {},
+) => client.patch(`/v1/modifier-groups/${id}`, { rev, archived: true, affectedProducts });
 
 describe('กลุ่มตัวเลือก', () => {
   it('ส่งซ้ำพร้อมกันได้กลุ่มเดียว เก็บทุกช่องและลำดับตรงกับที่ส่ง', async () => {
@@ -478,7 +480,13 @@ describe('กลุ่มตัวเลือก', () => {
       ids,
     );
 
-    expect((await archiveGroup(size)).status).toBe(200);
+    const outdated = await archiveGroup(size, { affectedProducts: 1 });
+    expect(outdated).toMatchObject({
+      status: 409,
+      body: { code: 'modifier_group_uses_changed', message: expect.stringContaining('2 เมนู') },
+    });
+    expect((await owner.get(`/v1/modifier-groups/${size.id}`)).status).toBe(200);
+    expect((await archiveGroup(size, { affectedProducts: 2 })).status).toBe(200);
     const { products, modifierGroups } = await catalog();
     const groupsOf = (id: string) => products.find((item) => item.id === id)?.modifierGroupIds;
     expect(groupsOf(latte.id)).toEqual([topping.id]);
@@ -527,7 +535,7 @@ describe('กลุ่มตัวเลือก', () => {
       [shopId],
     );
     expect((await client.post('/v1/modifier-groups', sizeGroup())).body.code).toBe('catalog_full');
-    expect((await archiveGroup(group, client)).status).toBe(200);
+    expect((await archiveGroup(group, { client })).status).toBe(200);
     expect((await client.post('/v1/modifier-groups', sizeGroup())).status).toBe(201);
   });
 
@@ -538,7 +546,7 @@ describe('กลุ่มตัวเลือก', () => {
       await device.get(`/v1/modifier-groups/${group.id}`),
       await device.post('/v1/modifier-groups', sizeGroup()),
       await editGroup(group, { name: 'ก' }, device),
-      await archiveGroup(group, device),
+      await archiveGroup(group, { client: device }),
     ]) {
       expect(reply).toMatchObject({ status: 401, body: { code: 'owner_required' } });
     }
@@ -547,7 +555,7 @@ describe('กลุ่มตัวเลือก', () => {
     for (const reply of [
       await stranger.get(`/v1/modifier-groups/${group.id}`),
       await editGroup(group, { name: 'ก' }, stranger),
-      await archiveGroup(group, stranger),
+      await archiveGroup(group, { client: stranger }),
       await stranger.post('/v1/products', body),
     ]) {
       expect(reply).toMatchObject({ status: 404, body: { code: 'modifier_group_not_found' } });
@@ -572,7 +580,7 @@ describe('กลุ่มตัวเลือก', () => {
     const edited = await pull(to);
     expect(edited.modifiers).toMatchObject([{ id: large.id, priceSatang: 1200, isDefault: false }]);
     expect(edited.modifierGroups).toMatchObject([{ id: group.id }]);
-    await archiveGroup(body);
+    expect((await archiveGroup(body, { affectedProducts: 1 })).status).toBe(200);
     const archived = await pull(edited.to);
     expect(archived.modifiers).toHaveLength(3);
     expect(archived.modifiers.find(({ id }) => id === middle.id)?.isDefault).toBe(true);

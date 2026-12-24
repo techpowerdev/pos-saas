@@ -205,6 +205,14 @@ export class FakeApi {
     const { rev, ...change } = updateModifierGroupSchema.parse(body);
     if (rev !== group.rev) return FakeApi.refuse(409, 'modifier_group_changed', 'มีคนแก้ก่อน');
     if ('archived' in change) {
+      const uses = this.catalog.products.filter((item) => item.modifierGroupIds.includes(group.id));
+      if (uses.length !== change.affectedProducts) {
+        return FakeApi.refuse(
+          409,
+          'modifier_group_uses_changed',
+          `ตอนนี้กลุ่มนี้ใช้กับ ${uses.length} เมนู`,
+        );
+      }
       this.archiveModifierGroup(group.id);
       return { json: group };
     }

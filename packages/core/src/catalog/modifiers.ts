@@ -21,6 +21,14 @@ const modifierSchema = z.strictObject({
   isAvailable: z.boolean(),
 });
 
+/** ชื่อที่ดูเหมือนกันบนจอถือว่าซ้ำ แม้มีอักขระล่องหนหรือเว้นวรรคต่างกัน */
+const visibleName = (name: string) =>
+  name
+    .normalize('NFC')
+    .replace(/\p{Cf}/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 const groupValues = z.strictObject({
   name: textLine(60, 'กรุณาใส่ชื่อกลุ่ม', 'ชื่อกลุ่มยาวเกินไป'),
   /** 1 คือต้องเลือก */
@@ -33,7 +41,7 @@ const groupValues = z.strictObject({
     .max(MAX_MODIFIERS, `มีตัวเลือกได้ไม่เกิน ${MAX_MODIFIERS} ตัวต่อกลุ่ม`)
     .refine((items) => new Set(items.map((item) => item.id)).size === items.length)
     .refine(
-      (items) => new Set(items.map((item) => item.name)).size === items.length,
+      (items) => new Set(items.map((item) => visibleName(item.name))).size === items.length,
       'มีตัวเลือกชื่อซ้ำกันในกลุ่มนี้',
     ),
 });
@@ -52,7 +60,12 @@ export const createModifierGroupSchema = groupValues
 
 /** ส่งทั้งกลุ่มทุกครั้ง ตัวเลือกที่ไม่อยู่ในรายการคือเลิกใช้ */
 export const updateModifierGroupSchema = z.union([
-  z.strictObject({ rev, archived: z.literal(true) }),
+  z.strictObject({
+    rev,
+    archived: z.literal(true),
+    /** จำนวนเมนูที่ผู้ใช้เห็นตอนยืนยัน การผูกกับเมนูไม่เปลี่ยน `rev` ของกลุ่ม */
+    affectedProducts: z.int().nonnegative(),
+  }),
   groupValues.extend({ rev }).refine(hasRightDefault, DEFAULT_ERROR),
 ]);
 

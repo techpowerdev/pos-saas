@@ -11,7 +11,14 @@ import { PRICE_ERROR } from './draft.ts';
 
 type Modifier = ModifierGroupValues['modifiers'][number];
 
-export type ModifierDraft = { id: string; name: string; price: string; isAvailable: boolean };
+export type ModifierDraft = {
+  id: string;
+  name: string;
+  price: string;
+  isAvailable: boolean;
+  /** เพิ่งกดเพิ่มในหน้านี้ */
+  isNew: boolean;
+};
 /** ข้อความในช่องกรอก */
 export type GroupDraft = {
   name: string;
@@ -27,6 +34,7 @@ export const newModifier = (): ModifierDraft => ({
   name: '',
   price: '',
   isAvailable: true,
+  isNew: true,
 });
 export const newGroupDraft = (): GroupDraft => ({
   name: '',
@@ -53,11 +61,13 @@ export const groupDraftOf = (group: ModifierGroupValues): GroupDraft => ({
     name,
     price: formatBaht(priceSatang),
     isAvailable,
+    isNew: false,
   })),
 });
 
-const isBlank = ({ name, price }: ModifierDraft) => name.trim() === '' && price.trim() === '';
-/** ช่องที่ยังไม่ได้กรอกไม่นับเป็นตัวเลือก */
+const isBlank = ({ isNew, name, price }: ModifierDraft) =>
+  isNew && name.trim() === '' && price.trim() === '';
+/** ช่องใหม่ที่ยังไม่ได้กรอกไม่นับเป็นตัวเลือก ส่วนตัวที่บันทึกแล้วต้องกดเอาออกเอง */
 export const filledModifiers = (draft: GroupDraft) =>
   draft.modifiers.filter((item) => !isBlank(item));
 /** ค่าตั้งต้นที่ใช้จริง ถ้าตัวที่เลือกไว้ถูกเอาออกจะเป็นตัวแรก */
@@ -133,7 +143,7 @@ export function mergeGroups(
   const merge = (id: string): Modifier[] => {
     const [old, my, now] = [find(base, id), find(mine, id), find(latest, id)];
     if (!my) return old || !now ? [] : [now];
-    if (!now) return old && isSameModifier(old, my) ? [] : [my];
+    if (!now) return old && !isEdited(old, my) ? [] : [my];
     if (!old) return [my];
     return [
       {
@@ -171,8 +181,9 @@ export function mergeGroups(
   };
 }
 
-const isSameModifier = (a: Modifier, b: Modifier) =>
-  JSON.stringify(comparableModifier(a)) === JSON.stringify(comparableModifier(b));
+/** ค่าตั้งต้นเป็นเรื่องของทั้งกลุ่ม การย้ายไปตัวอื่นจึงไม่นับว่าแก้ตัวนี้ */
+const isEdited = (old: Modifier, my: Modifier) =>
+  old.name !== my.name || old.priceSatang !== my.priceSatang || old.isAvailable !== my.isAvailable;
 
 const NONE = 'ไม่มี';
 function describe(group: ModifierGroupValues): Map<string, { label: string; text: string }> {
@@ -180,9 +191,15 @@ function describe(group: ModifierGroupValues): Map<string, { label: string; text
     ['name', { label: 'ชื่อกลุ่ม', text: group.name }],
     ['minSelect', { label: 'ต้องเลือก', text: group.minSelect === 1 ? 'ต้อง' : 'ไม่บังคับ' }],
     ['maxSelect', { label: 'จำนวนที่เลือกได้', text: maxText(group.maxSelect) }],
-    ...group.modifiers.map(({ id, name, priceSatang, isDefault, isAvailable }) => {
-      const marks = [isDefault && 'เลือกไว้ให้', !isAvailable && 'หมด'].filter(Boolean);
-      const text = [`${name} +${formatBaht(priceSatang)}`, ...marks].join(' ');
+    [
+      'default',
+      {
+        label: 'หน้าขายเลือกไว้ให้',
+        text: group.modifiers.find(({ isDefault }) => isDefault)?.name ?? NONE,
+      },
+    ],
+    ...group.modifiers.map(({ id, name, priceSatang, isAvailable }) => {
+      const text = `${name} +${formatBaht(priceSatang)}${isAvailable ? '' : ' หมด'}`;
       return [id, { label: name, text }] as const;
     }),
     ['order', { label: 'ลำดับ', text: group.modifiers.map(({ name }) => name).join(', ') }],

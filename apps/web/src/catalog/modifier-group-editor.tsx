@@ -85,6 +85,11 @@ export function ModifierGroupEditor(props: ModifierGroupEditorProps) {
     };
   }, []);
 
+  // การผูกกับเมนูอื่นอาจเปลี่ยนหลังโหลดรายการ จำนวนเมนูบนจอจึงต้องโหลดใหม่ตอนเปิด
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
   const set = (change: Partial<typeof draft>) => setDraft((now) => ({ ...now, ...change }));
   const setModifier = (id: string, change: Partial<ModifierDraft>) =>
     set({
@@ -130,13 +135,15 @@ export function ModifierGroupEditor(props: ModifierGroupEditorProps) {
   const archive = (group: CatalogModifierGroup) =>
     run(async () => {
       try {
-        await client.archiveModifierGroup(group);
+        await client.archiveModifierGroup(group, usedBy);
       } catch (caught) {
         const code = codeOf(caught);
         // เลิกใช้ไปแล้ว อาจเป็นคำสั่งก่อนหน้าที่คำตอบไม่กลับมา
         if (code !== 'modifier_group_not_found') {
+          if (code === 'modifier_group_uses_changed') await reload();
           if (code !== 'modifier_group_changed') throw caught;
           const latest = await client.modifierGroup(group.id);
+          await reload();
           rebase(latest, groupValuesOf(latest));
           setArchiving(false);
           setError('มีคนแก้กลุ่มนี้ก่อนคุณ ค่าในหน้านี้เป็นค่าล่าสุดแล้ว ตรวจแล้วกดเลิกใช้อีกครั้ง');
