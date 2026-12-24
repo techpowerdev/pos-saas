@@ -1,6 +1,9 @@
 export const roleNames = { owner: 'เจ้าของ', cashier: 'คนขาย' };
 export const WRONG_PIN_TEXT = 'PIN ไม่ถูกต้อง ลองใหม่อีกครั้ง';
 
+export const OUTDATED_BROWSER_TEXT =
+  'เบราว์เซอร์ในเครื่องนี้เก่าเกินไป อาจทำให้บิลที่ยังไม่ส่งหาย กรุณาอัปเดต Chrome เป็นรุ่นล่าสุด แล้วเปิดแอปนี้ใน Chrome อีกครั้ง ถ้าอัปเดตไม่ได้ ให้ใช้เครื่องที่เป็น Android 10 ขึ้นไป';
+
 const timeFormat = new Intl.DateTimeFormat('th-TH', {
   dateStyle: 'medium',
   timeStyle: 'short',

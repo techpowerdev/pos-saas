@@ -4,6 +4,7 @@ import {
   type DeviceDatabase,
   enrollDevice,
   forgetDeviceAccess,
+  isBrowserSafe,
   LocalError,
   markDeviceRevoked,
   openCurrentDevice,
@@ -80,7 +81,8 @@ export const deviceStore = {
     ),
 
   /** ตรวจก่อนใช้รหัสจับคู่ เพราะรหัสใช้ได้ครั้งเดียวและเครื่องเดิมจะถูกถอดทันที */
-  async requireSpace(): Promise<void> {
+  async requireReady(): Promise<void> {
+    if (!isBrowserSafe()) throw new LocalError('browser_outdated');
     await open();
     const { usageBytes, quotaBytes } = await storageStatus();
     if (quotaBytes !== undefined && quotaBytes - (usageBytes ?? 0) < minimumFreeBytes) {

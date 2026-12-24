@@ -786,6 +786,61 @@ describe('เครื่องกับเซิร์ฟเวอร์รู�
     expect(api.calls).not.toContain('POST /v1/devices/enroll');
   });
 
+  describe('เบราว์เซอร์รุ่นที่ทำบิลหายได้', () => {
+    const useChrome = (version: number) =>
+      page.addInitScript((major) => {
+        const userAgent = navigator.userAgent.replace(/Chrome\/\d+/, `Chrome/${major}`);
+        Object.defineProperty(navigator, 'userAgent', { get: () => userAgent });
+      }, version);
+
+    it('Chrome 158 จับคู่ไม่ได้ บอกให้อัปเดต และยังเข้าเป็นเจ้าของได้', async () => {
+      await useChrome(158);
+      await open();
+      await button('จับคู่เครื่องนี้กับร้าน').click();
+      await heading('อัปเดต Chrome ก่อนจับคู่เครื่องนี้').waitFor();
+      await page.getByText('กรุณาอัปเดต Chrome เป็นรุ่นล่าสุด').waitFor();
+      expect(await field('รหัสจับคู่ 8 หลัก').count()).toBe(0);
+      await expectAccessible(page);
+      await button('ฉันเป็นเจ้าของ เข้าด้วยเบอร์โทร').click();
+      await field('เบอร์โทร').waitFor();
+      expect(api.calls).not.toContain('POST /v1/devices/enroll');
+    });
+
+    it('สร้างร้านด้วย Chrome 158 แล้วเลือกขายด้วยเครื่องนี้ไม่ได้ แต่ไปหน้าเครื่องขายได้', async () => {
+      await useChrome(158);
+      api.signInAs('otp', false);
+      await open();
+      await field('ชื่อร้าน').fill('ร้านสมมติ');
+      await button('ไปต่อ').click();
+      await button('ไปต่อ').click();
+      await field('ชื่อของคุณ').fill('เจ้าของสมมติ');
+      await fillNewPin(6, '482915');
+      await button('สร้างร้าน').click();
+      await heading('ร้านพร้อมแล้ว จะขายด้วยเครื่องไหน').waitFor();
+      await page.getByText('กรุณาอัปเดต Chrome เป็นรุ่นล่าสุด').waitFor();
+      expect(await button('ขายด้วยเครื่องนี้').count()).toBe(0);
+      await button('ขายด้วยเครื่องอื่น').click();
+      await heading('เครื่องขาย').waitFor();
+      await button('ขายด้วยเครื่องนี้').click();
+      await alert().getByText('กรุณาอัปเดต Chrome เป็นรุ่นล่าสุด').waitFor();
+      expect(api.calls).not.toContain('POST /v1/devices/enroll');
+    });
+
+    it('ข้อมูลในเครื่องหายใน Chrome 158 บอกทั้งให้อัปเดตและให้ถอดเครื่อง', async () => {
+      await useChrome(158);
+      api.enrollDevice();
+      await open();
+      await heading('อัปเดต Chrome ก่อนจับคู่เครื่องนี้').waitFor();
+      await alert().getByText('กรุณาอัปเดต Chrome เป็นรุ่นล่าสุด').waitFor();
+      await alert().getByText('ข้อมูลร้านในเครื่องนี้หายไป').waitFor();
+    });
+
+    it('Chrome 159 จับคู่ได้', async () => {
+      await useChrome(159);
+      await openEnrolled();
+    });
+  });
+
   it('อีกแท็บจับคู่ใหม่แล้ว แท็บเดิมเปลี่ยนไปใช้ร้านใหม่เอง', async () => {
     await openEnrolled();
     const other = await context.newPage();
