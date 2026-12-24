@@ -12,6 +12,11 @@ afterAll(server.close);
 
 const admin = <Row extends object>(sql: string, values: unknown[] = []) =>
   queryAs<Row & Record<string, unknown>>('pos', 'pos', sql, values);
+/** ตัด uuid และเวลาออก เพราะเลขสุ่มในนั้นอาจบังเอิญตรงกับ PIN หรือรหัส */
+const withoutRandomDigits = (text: string) =>
+  text
+    .replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '')
+    .replace(/"(?:time|responseTime|occurred_at|received_at)":[^,}]+/g, '');
 const wrongCode = (code: string) => (code === '000000' ? '111111' : '000000');
 
 describe('สมัครและสร้างร้าน', () => {
@@ -323,7 +328,8 @@ describe('โควตารหัส SMS ทนการแกล้ง', () =>
     await expireCooldowns();
     expect((await signIn(device, phone)).status).toBe(200);
     await expireCooldowns();
-    expect((await signIn(otherDevice, phone)).status, 'เครื่องของร้านอื่น').toBe(429);
+    const fromOther = await otherDevice.post('/v1/auth/otp', { phone });
+    expect(fromOther.body.code, 'เครื่องของร้านอื่น').toBe('otp_limit');
   });
 });
 
@@ -642,7 +648,7 @@ it('ทุกการเปลี่ยนพนักงาน PIN เคร�
     'device.revoke',
   ]);
   expect(logs.every((entry) => entry.actor_staff_id === ownerId)).toBe(true);
-  const text = JSON.stringify(logs);
+  const text = withoutRandomDigits(JSON.stringify(logs));
   for (const secret of ['4829', '7316', 'pbkdf2']) expect(text).not.toContain(secret);
 });
 
@@ -810,7 +816,7 @@ it('ฐานข้อมูลและ log ไม่มีเบอร์ ร�
   const tokens = [...owner.cookies.values(), ...device.cookies.values()];
   expect(tokens).toHaveLength(4);
 
-  const log = server.log.join('');
+  const log = withoutRandomDigits(server.log.join(''));
   expect(log).toContain('/v1/auth/otp');
   const international = `+66${phone.slice(1)}`;
   for (const secret of [phone, international, `"${otp}"`, code, ownerPin, ...tokens]) {
