@@ -239,10 +239,12 @@ export function SalePage(props: SalePageProps) {
 
   const { lastAdded } = sale;
   const lastOnHand = lastAdded ? oversold.get(lastAdded.id) : undefined;
-  const message =
-    lastAdded && lastOnHand !== undefined
-      ? `${sale.message ?? lastAdded.name} ${oversoldText(lastOnHand)}`
-      : sale.message;
+  let { message } = sale;
+  if (lastAdded && lastOnHand !== undefined) {
+    const warning = oversoldText(lastOnHand);
+    // ตอนแตะเอาคำเตือนขึ้นก่อน เพราะมือถือแสดงบรรทัดเดียวและตัดท้ายชื่อที่ยาว
+    message = message ? `${message} ${warning}` : `${warning}: ${lastAdded.name}`;
+  }
   const snack: Snack | null =
     message === null ? null : { message, ...(sale.beforeRemove && { onUndo: undo }) };
   const openBill = lines.length > 0 && (
@@ -257,7 +259,11 @@ export function SalePage(props: SalePageProps) {
   );
   const warning = warningText && <Notice tone="error">{warningText}</Notice>;
   const phoneSnack = (
-    <div className={styles.phoneOnly}>
+    <div
+      className={`${styles.phoneOnly} ${styles.phoneSnack}`}
+      data-reserved={lines.length > 0 ? '' : undefined}
+      data-one-line={lastAdded && sale.message === null ? '' : undefined}
+    >
       {warning}
       <Snackbar message={snack?.message ?? null} onUndo={snack?.onUndo} />
     </div>

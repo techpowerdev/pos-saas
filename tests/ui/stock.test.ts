@@ -314,7 +314,7 @@ describe('หน้าขาย', () => {
     expect(await bill().getByText('แต่ขายต่อได้').count(), 'ใส่เท่าที่เหลือพอดี').toBe(0);
     await tile('โซดา').click();
     await billRow('โซดา').getByText('เหลือในสต๊อก 3 แต่ขายต่อได้').waitFor();
-    await bill().getByRole('status').getByText('โซดา เหลือในสต๊อก 3 แต่ขายต่อได้').waitFor();
+    await bill().getByRole('status').getByText('เหลือในสต๊อก 3 แต่ขายต่อได้: โซดา').waitFor();
     await tile('โซดา').click();
     await button('รับเงิน 60.00').click();
     await dialog('ยังรับเงินไม่ได้').waitFor();
@@ -389,12 +389,50 @@ describe('หน้าขาย', () => {
       page.getByRole('region', { name: 'สินค้า' }).getByRole('status').getByText(text);
     await tile('น้ำดื่ม').click();
     await tile('น้ำดื่ม').click();
-    await said('น้ำดื่ม 600 มล. เหลือในสต๊อก 1 แต่ขายต่อได้').waitFor();
+    await said('เหลือในสต๊อก 1 แต่ขายต่อได้: น้ำดื่ม 600 มล.').waitFor();
     await page.keyboard.type('8850000000013');
     await page.keyboard.press('Enter');
     await said('สแกนแล้ว: น้ำดื่ม 600 มล. เหลือในสต๊อก 1 แต่ขายต่อได้').waitFor();
     await tile('โซดา').click();
     await said('แต่ขายต่อได้').waitFor({ state: 'detached' });
+  });
+
+  it.each([
+    [360, 640, 'normal'],
+    [360, 800, 'large'],
+    [600, 960, 'normal'],
+  ])('จอ %i×%i ตัวหนังสือ %s แตะแถวล่างสุดรัว ๆ จนเกิน ได้ครบทุกครั้ง', async (width, height, size) => {
+    // คำเตือนจึงโผล่ตอนแตะครั้งที่ 4
+    for (let item = 1; item <= 14; item += 1) {
+      api.onHand.set(WATER.slice(0, -2) + item.toString(16).padStart(2, '0'), 3000);
+    }
+    await page.setViewportSize({ width, height });
+    await openSale();
+    await page.evaluate((value) => {
+      document.documentElement.dataset.textSize = value;
+    }, size);
+    // ปุ่มดูบิลขึ้นแล้ว รายการสินค้าจึงสูงเท่าตอนขายจริง
+    await tile('น้ำดื่ม').click();
+    const area = await page.locator('[class*="gridScroll"]').boundingBox();
+    if (!area) throw new Error('ไม่เห็นรายการสินค้า');
+    const bottom = area.y + area.height;
+    const boxes = await Promise.all(
+      (
+        await tile('')
+          .filter({ hasNotText: /หมด$|\/กก\.|\/เมตร/ })
+          .all()
+      ).map((item) => item.boundingBox()),
+    );
+    const lowest = boxes.findLast((box) => box && box.y + 12 < bottom);
+    if (!lowest) throw new Error('ไม่เห็นสินค้าแถวล่างสุด');
+    const y = Math.min(lowest.y + lowest.height, bottom) - 6;
+    for (let count = 0; count < 8; count += 1) {
+      await page.mouse.click(lowest.x + 40, y);
+      await page.waitForTimeout(100);
+    }
+    await button(/^ดูบิล 9 รายการ/).waitFor();
+    await page.getByRole('status').getByText('เหลือในสต๊อก 3 แต่ขายต่อได้').first().waitFor();
+    expect(await page.locator('[class*="gridScroll"]').boundingBox()).toEqual(area);
   });
 });
 
