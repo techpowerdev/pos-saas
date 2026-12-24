@@ -270,6 +270,80 @@ describe('ตรวจอีกครั้ง', () => {
     ]);
   });
 
+  it('รับบิลก่อนกะ แล้วรับกะ บิลผ่านตามโดยไม่ต้องกดรับซ้ำ', async () => {
+    const till = await openTill();
+    const shiftId = randomUUID();
+    const shift = shiftOpen({ ...till, shiftId });
+    shift.payload = { ...(shift.payload as object), openedAt: daysFromNow(3) };
+    const [seen, unseen] = [
+      sale(till, { shiftId, soldAt: daysFromNow(3) }),
+      sale(till, { shiftId, soldAt: daysFromNow(3) }, { vatRateBp: 700 }),
+    ];
+    await send(till, [shift, seen, unseen]);
+    const accept = { action: 'accept', errorCode: 'wrong_time' } as const;
+    for (const { opId } of [seen, unseen]) {
+      expect(await settle(till, opId, accept)).toMatchObject({
+        item: { errorCode: 'missing_reference' },
+      });
+    }
+    // การตรวจซ้ำระหว่างนั้นไม่ทำให้ลืมเรื่องที่รับแล้ว
+    await settle(till, seen.opId, { action: 'retry' });
+    expect(await settle(till, shift.opId, accept)).toMatchObject({ released: 1 });
+    // เรื่องที่เจ้าของยังไม่เห็นไม่ถูกข้าม
+    const { items } = await list(till);
+    expect(items.map(({ id, errorCode }) => [id, errorCode])).toEqual([
+      [unseen.opId, 'vat_rate_mismatch'],
+    ]);
+  });
+
+  it('งานเก่าที่ไม่มีวันผ่านจำนวนมาก ไม่บังบิลในกะที่เพิ่งรับ', async () => {
+    const till = await openTill();
+    const lost = orphanSale(till);
+    await sendOne(till, lost);
+    // คัดลอกบิลเดิมลงฐานตรง ๆ เพราะส่งทีละใบช้าเกินไป
+    await admin(
+      `WITH ops AS (
+         INSERT INTO pos.sync_ops
+           (shop_id, op_id, device_id, device_seq, op_type, payload_hash, status, received_at)
+         SELECT o.shop_id, gen_random_uuid(), o.device_id, -n, o.op_type, 'x' || n, o.status,
+                o.received_at - interval '1 hour'
+         FROM pos.sync_ops o, generate_series(1, 1500) n WHERE o.op_id = $1
+         RETURNING shop_id, op_id)
+       INSERT INTO pos.sync_quarantine
+         (shop_id, op_id, payload, error_code, error_detail, entity_id, occurred_at)
+       SELECT ops.shop_id, ops.op_id, q.payload, q.error_code, q.error_detail, ops.op_id,
+              q.occurred_at
+       FROM ops, pos.sync_quarantine q WHERE q.op_id = $1`,
+      [lost.opId],
+    );
+    const shiftId = randomUUID();
+    const shift = shiftOpen({ ...till, shiftId });
+    shift.payload = { ...(shift.payload as object), openedAt: daysFromNow(3) };
+    const bills = [orphanSale(till, shiftId), orphanSale(till, shiftId)];
+    await send(till, [shift, ...bills]);
+    const startedAt = Date.now();
+    expect(
+      await settle(till, shift.opId, { action: 'accept', errorCode: 'wrong_time' }),
+    ).toMatchObject({ status: 'applied', released: 2 });
+    expect(Date.now() - startedAt).toBeLessThan(4000);
+
+    // ครั้งถัดไปทำต่อจากเดิม ไม่เริ่มที่งานเดิมซ้ำ
+    const checked = async () => {
+      const [row] = await admin<{ count: number }>(
+        `SELECT count(checked_at)::int AS count FROM pos.sync_quarantine
+         WHERE shop_id = $1 AND resolved_at IS NULL`,
+        [till.shopId],
+      );
+      return row?.count ?? 0;
+    };
+    const first = await checked();
+    expect(first).toBeGreaterThan(0);
+    const next = futureSale(till);
+    await sendOne(till, next);
+    await settle(till, next.opId, { action: 'accept', errorCode: 'wrong_time' });
+    expect(await checked()).toBeGreaterThan(first);
+  });
+
   it('แก้ต้นเหตุแล้วผ่าน ยังไม่แก้ก็อยู่ที่เดิมและมีประวัติ', async () => {
     const till = await openTill();
     const shiftId = randomUUID();
@@ -303,6 +377,7 @@ describe('ปิดเรื่องโดยไม่นับ', () => {
       { action: 'dismiss' },
       { action: 'dismiss', reason: 'ไม่รู้' },
       { action: 'dismiss', reason: 'other', note: '  ' },
+      { action: 'dismiss', reason: 'other', note: 'ลอง\0ระบบ' },
     ]) {
       expect((await resolve(till, bill.opId, decision as ResolveQuarantine)).status).toBe(400);
     }

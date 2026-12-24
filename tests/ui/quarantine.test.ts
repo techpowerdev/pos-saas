@@ -161,6 +161,35 @@ describe('บิลที่ต้องตรวจ', () => {
     expect(api.decisions).toEqual([{ action: 'accept', errorCode: 'wrong_time' }]);
   });
 
+  it('ก่อนกดรับ เห็นเวลาขายและวันที่ที่ยอดจะเข้าเสมอ มีปีเมื่อต่างปี', async () => {
+    const wrongDate = add(3, 'wrong_time', { errorDetail: 'businessDate' });
+    (wrongDate.payload as OrderCreate).businessDate = '2020-01-01';
+    const wrongYear = add(2, 'wrong_time', { occurredAt: '2027-12-24T07:20:00.000Z' });
+    Object.assign(wrongYear.payload as OrderCreate, {
+      soldAt: '2027-12-24T07:20:00.000Z',
+      businessDate: '2027-12-24',
+    });
+    add(1, 'device_revoked');
+    await openAsOwner();
+    await button(/^R01A-000002 24 ธ.ค. 2570/).waitFor();
+
+    await button(/^R01A-000003/).click();
+    await page.getByText('วันที่ของยอดขายในบิลไม่ตรงกับเวลาขาย').waitFor();
+    await page.getByText('ยอดจะเข้าวันที่ 1 ม.ค. 2563 และเปลี่ยนทีหลังไม่ได้').waitFor();
+    await shot('wrong-date');
+    await button('กลับ').click();
+
+    await button(/^R01A-000002/).click();
+    await page.getByText(/ในเครื่องเป็น 24 ธ.ค. 2570.* แต่เซิร์ฟเวอร์ได้รับเมื่อ 24 ธ.ค. 2569/).waitFor();
+    await button('กลับ').click();
+
+    await button('ดูทีละรายการ').click();
+    await button(/^R01A-000001/).click();
+    await page.getByText('เวลาขาย', { exact: true }).waitFor();
+    await page.getByText('ยอดเข้าวันที่', { exact: true }).waitFor();
+    await page.getByText('24 ธ.ค. 2569', { exact: true }).waitFor();
+  });
+
   it('บิลที่รับเองไม่ได้ ตรวจอีกครั้งแล้วเห็นสาเหตุล่าสุด และคัดลอกรหัสได้', async () => {
     const row = add(598, 'missing_reference');
     await openAsOwner();

@@ -4,7 +4,7 @@ import { requireRecentTimes } from './time.ts';
 
 export const openShift = defineHandler(shiftOpenSchema, async (tx, sender, operation) => {
   const { payload } = operation;
-  await requireRecentTimes(tx, operation, [payload.openedAt]);
+  await requireRecentTimes(tx, operation, { openedAt: payload.openedAt });
   await tx.query(
     `INSERT INTO pos.shifts
        (shop_id, id, register_id, device_id, opened_by, opened_at, opening_float_satang)

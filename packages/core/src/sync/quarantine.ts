@@ -95,7 +95,13 @@ export const resolveQuarantineSchema = z.discriminatedUnion('action', [
     .strictObject({
       action: z.literal('dismiss'),
       reason: z.enum(DISMISS_REASONS),
-      note: z.string().trim().max(200).default(''),
+      note: z
+        .string()
+        .trim()
+        .max(200)
+        // ฐานข้อมูลเก็บอักขระสองแบบนี้ไม่ได้
+        .refine((text) => !text.includes('\0') && !/\p{Surrogate}/u.test(text), 'มีอักขระที่ใช้ไม่ได้')
+        .default(''),
     })
     .refine(({ reason, note }) => reason !== 'other' || note !== '', 'กรุณาบอกเหตุผล'),
 ]);

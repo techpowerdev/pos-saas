@@ -1,13 +1,26 @@
 import type { QuarantinedItem } from '@pos/core';
 
-const timeFormat = new Intl.DateTimeFormat('th-TH', {
+const TIME_PARTS = {
   day: 'numeric',
   month: 'short',
   hour: '2-digit',
   minute: '2-digit',
   timeZone: 'Asia/Bangkok',
-});
-export const timeText = (iso: string) => timeFormat.format(new Date(iso));
+} as const;
+const timeFormat = new Intl.DateTimeFormat('th-TH', TIME_PARTS);
+const timeWithYearFormat = new Intl.DateTimeFormat('th-TH', { ...TIME_PARTS, year: 'numeric' });
+const yearFormat = new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Bangkok' });
+const dateFormat = new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeZone: 'UTC' });
+
+/** มีปีเมื่ออยู่คนละปีกับ `comparedTo` นาฬิกาที่ผิดไปหนึ่งปีพอดีจึงไม่ดูเหมือนถูก */
+export function timeText(iso: string, comparedTo: string): string {
+  const [time, other] = [new Date(iso), new Date(comparedTo)];
+  const isSameYear = yearFormat.format(time) === yearFormat.format(other);
+  return (isSameYear ? timeFormat : timeWithYearFormat).format(time);
+}
+
+/** วันที่แบบ `2026-12-24` มีปีเสมอ */
+export const dateText = (date: string) => dateFormat.format(new Date(date));
 
 const TYPE_NAMES: Record<string, string> = {
   'order.create': 'บิล',
@@ -26,7 +39,11 @@ export const itemTitle = ({ type, receiptNo }: QuarantinedItem): string =>
 
 type Reason = {
   title: string;
-  explain: (item: QuarantinedItem, existingSoldAt: string | null) => string;
+  explain: (
+    item: QuarantinedItem,
+    /** `claimedAt` คือเวลาที่เกิดตามเนื้อหาที่เครื่องส่งมา */
+    times: { claimedAt: string | null; existingSoldAt: string | null },
+  ) => string;
 };
 
 const REASONS: Record<string, Reason> = {
@@ -37,8 +54,15 @@ const REASONS: Record<string, Reason> = {
   },
   wrong_time: {
     title: 'วันที่ในเครื่องผิด',
-    explain: ({ occurredAt, receivedAt }) =>
-      `${occurredAt ? `ในเครื่องเป็น ${timeText(occurredAt)} แต่` : ''}เซิร์ฟเวอร์ได้รับเมื่อ ${timeText(receivedAt)}`,
+    explain: ({ errorDetail, receivedAt }, { claimedAt }) => {
+      if (errorDetail === 'businessDate') return 'วันที่ของยอดขายในบิลไม่ตรงกับเวลาขาย';
+      const received = `เซิร์ฟเวอร์ได้รับเมื่อ ${timeText(receivedAt, claimedAt ?? receivedAt)}`;
+      // เวลาขายถูก แต่เวลาอื่นในบิลผิด
+      if (errorDetail && /^(document|payments)\./.test(errorDetail)) {
+        return `เวลาออกใบเสร็จหรือเวลารับเงินในบิลไม่ถูกต้อง ${received}`;
+      }
+      return `${claimedAt ? `ในเครื่องเป็น ${timeText(claimedAt, receivedAt)} แต่` : ''}${received}`;
+    },
   },
   vat_rate_mismatch: {
     title: 'VAT ในบิลไม่ตรงกับร้าน',
@@ -46,9 +70,9 @@ const REASONS: Record<string, Reason> = {
   },
   already_exists: {
     title: 'เลขใบเสร็จซ้ำ',
-    explain: (_, existingSoldAt) =>
+    explain: ({ receivedAt }, { existingSoldAt }) =>
       existingSoldAt
-        ? `เลขนี้มีบิลอื่นใช้แล้วเมื่อ ${timeText(existingSoldAt)} จึงรับเข้าระบบยังไม่ได้`
+        ? `เลขนี้มีบิลอื่นใช้แล้วเมื่อ ${timeText(existingSoldAt, receivedAt)} จึงรับเข้าระบบยังไม่ได้`
         : 'มีรายการอื่นใช้เลขหรือรหัสนี้แล้ว จึงรับเข้าระบบยังไม่ได้',
   },
   amount_mismatch: {

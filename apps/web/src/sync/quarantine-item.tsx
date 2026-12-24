@@ -4,7 +4,9 @@ import {
   type OrderCreate,
   orderCreateSchema,
   type QuarantineDetail,
+  type QuarantinedItem,
   type ResolveQuarantine,
+  shiftOpenSchema,
   waivedCodes,
 } from '@pos/core';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
@@ -19,7 +21,7 @@ import {
 } from '../platform/index.ts';
 import styles from './quarantine.module.css';
 import type { OwnerConnection, QuarantineClient } from './quarantine-client.ts';
-import { itemTitle, reasonOf } from './quarantine-text.ts';
+import { dateText, itemTitle, reasonOf, timeText } from './quarantine-text.ts';
 
 export function BackHeading({ children, onBack }: { children: ReactNode; onBack: () => void }) {
   return (
@@ -148,16 +150,18 @@ export function QuarantineItem(props: QuarantineItemProps) {
   const canAccept = waivedCodes(item.errorCode).length > 0;
   const isBill = item.type === 'order.create';
   const order = isBill ? orderCreateSchema.safeParse(payload).data : undefined;
+  const shift = item.type === 'shift.open' ? shiftOpenSchema.safeParse(payload).data : undefined;
+  const claimedAt = order?.soldAt ?? shift?.openedAt ?? item.occurredAt;
   return (
     <div className={styles.page}>
       <BackHeading onBack={onBack}>{title}</BackHeading>
       {error && <Notice tone="error">{error}</Notice>}
       <Notice tone="error">
         <strong>{reason.title}</strong>
-        <p>{reason.explain(item, existingSoldAt)}</p>
+        <p>{reason.explain(item, { claimedAt, existingSoldAt })}</p>
       </Notice>
       {order ? (
-        <Bill order={order} staffName={item.staffName} />
+        <Bill order={order} item={item} />
       ) : (
         <Card>
           <dl className={styles.lines}>
@@ -165,6 +169,12 @@ export function QuarantineItem(props: QuarantineItemProps) {
               <Line label="ยอดรวม" value={formatBaht(item.totalSatang)} isStrong />
             )}
             {item.staffName && <Line label="พนักงาน" value={item.staffName} />}
+            {claimedAt && (
+              <Line
+                label={shift ? 'เวลาเปิดกะ' : 'เวลาในเครื่อง'}
+                value={timeText(claimedAt, item.receivedAt)}
+              />
+            )}
             <Line label="เครื่อง" value={item.deviceLabel} />
             <Line label="จุดคิดเงิน" value={item.registerName} />
           </dl>
@@ -173,7 +183,7 @@ export function QuarantineItem(props: QuarantineItemProps) {
       <p className={styles.detail}>
         {canAccept
           ? isBill
-            ? 'ลูกค้าได้ใบเสร็จใบนี้ไปแล้ว ถ้าขายจริงให้รับบิล ยอดจะเข้าวันที่ตามที่พิมพ์ในใบ'
+            ? `ลูกค้าได้ใบเสร็จใบนี้ไปแล้ว ถ้าขายจริงให้รับบิล${order ? ` ยอดจะเข้าวันที่ ${dateText(order.businessDate)} และเปลี่ยนทีหลังไม่ได้` : ''}`
             : 'ถ้าเกิดขึ้นจริงให้รับรายการนี้ บิลที่รอรายการนี้จะถูกตรวจตามให้เอง'
           : 'ไม่ต้องขายซ้ำ ถ้าไม่รู้ว่าต้องแก้อะไร คัดลอกรหัสนี้ส่งให้ทีมช่วยเหลือ แก้แล้วกดตรวจอีกครั้ง'}
       </p>
@@ -202,7 +212,13 @@ export function QuarantineItem(props: QuarantineItemProps) {
 
 const METHOD_NAMES = { cash: 'เงินสด', promptpay: 'พร้อมเพย์', transfer: 'โอน', card: 'บัตร' };
 
-function Bill({ order, staffName }: { order: OrderCreate; staffName: string | null }) {
+function Bill({ order, item }: { order: OrderCreate; item: QuarantinedItem }) {
+  const timeOf = (iso: string) => timeText(iso, item.receivedAt);
+  const soldAt = timeOf(order.soldAt);
+  const issuedAt = timeOf(order.document.issuedAt);
+  // ปกติเท่ากับเวลาขาย ถ้าต่างกันเจ้าของควรเห็น
+  const paidTimes = new Set(order.payments.map(({ paidAt }) => timeOf(paidAt)));
+  paidTimes.delete(soldAt);
   const discountSatang = order.lines.reduce(
     (total, line) => total + line.lineDiscountSatang,
     order.billDiscountSatang,
@@ -231,7 +247,13 @@ function Bill({ order, staffName }: { order: OrderCreate; staffName: string | nu
             value={formatBaht(payment.amountSatang)}
           />
         ))}
-        {staffName && <Line label="คนขาย" value={staffName} />}
+        {item.staffName && <Line label="คนขาย" value={item.staffName} />}
+        <Line label="เวลาขาย" value={soldAt} />
+        {issuedAt !== soldAt && <Line label="เวลาออกใบเสร็จ" value={issuedAt} />}
+        {[...paidTimes].map((time) => (
+          <Line key={time} label="เวลารับเงิน" value={time} />
+        ))}
+        <Line label="ยอดเข้าวันที่" value={dateText(order.businessDate)} isStrong />
       </dl>
     </Card>
   );

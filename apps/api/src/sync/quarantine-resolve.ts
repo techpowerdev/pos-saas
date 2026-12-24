@@ -20,6 +20,8 @@ type Context = { database: Database; owner: Owner; onInternalError: OnInternalEr
 
 /** เวลาที่ใช้กับงานหลายรายการในหนึ่งคำขอ ที่เหลือทำต่อในคำขอถัดไป */
 const TIME_LIMIT_MS = 8_000;
+/** เวลาที่ใช้กับงานที่รอแต่ไม่ได้อ้างถึงสิ่งที่เพิ่งผ่าน เจ้าของจึงไม่ต้องรองานที่อาจไม่มีวันผ่าน */
+const OTHERS_TIME_LIMIT_MS = 1_000;
 
 const alreadyResolved = () => new AppError(409, 'quarantine_resolved', 'รายการนี้มีคนจัดการไปแล้ว');
 
@@ -29,9 +31,9 @@ export async function resolveQuarantined(
   id: string,
   decision: Decision,
 ): Promise<QuarantineResult> {
-  const result = await settle(context, id, decision);
+  const { appliedId, ...result } = await settle(context, id, decision);
   const released =
-    result.status === 'applied' ? await releaseWaiting(context, Date.now() + TIME_LIMIT_MS) : 0;
+    appliedId === null ? 0 : await releaseWaiting(context, [appliedId], Date.now() + TIME_LIMIT_MS);
   return { ...result, released };
 }
 
@@ -53,7 +55,7 @@ export async function acceptRevoked(
     ),
   );
   let done = 0;
-  let accepted = 0;
+  const accepted: string[] = [];
   let failed = 0;
   for (const { op_id: id } of rows) {
     if (Date.now() > deadline) break;
@@ -62,27 +64,40 @@ export async function acceptRevoked(
       errorCode: 'device_revoked',
     });
     done += 1;
-    if (result?.status === 'applied') accepted += 1;
+    if (result?.appliedId) accepted.push(result.appliedId);
     if (result?.status === 'quarantined') failed += 1;
   }
-  const released = accepted > 0 ? await releaseWaiting(context, deadline) : 0;
-  return { accepted, failed, remaining: rows.length - done, released };
+  const released = accepted.length > 0 ? await releaseWaiting(context, accepted, deadline) : 0;
+  return { accepted: accepted.length, failed, remaining: rows.length - done, released };
 }
 
-/** ตรวจงานที่อ้างถึงสิ่งที่ยังไม่มีอีกครั้งตามลำดับ เช่น บิลที่รอกะซึ่งเพิ่งรับไป คืนจำนวนที่ผ่าน */
-async function releaseWaiting(context: Context, deadline: number): Promise<number> {
+/**
+ * ตรวจงานที่อ้างถึงสิ่งที่ยังไม่มีอีกครั้ง คืนจำนวนที่ผ่าน
+ * เริ่มจากงานที่อ้างถึงสิ่งที่เพิ่งผ่าน เช่น บิลในกะที่เพิ่งรับ แล้วจึงงานอื่นที่ไม่ได้ตรวจนานที่สุด
+ */
+async function releaseWaiting(
+  context: Context,
+  appliedIds: readonly string[],
+  deadline: number,
+): Promise<number> {
   const { database, owner } = context;
   const { rows } = await database.withShop(owner.shopId, (tx) =>
-    tx.query<{ op_id: string }>(
-      `SELECT o.op_id FROM pos.sync_quarantine q JOIN pos.sync_ops o USING (shop_id, op_id)
+    tx.query<{ op_id: string; is_related: boolean }>(
+      `SELECT o.op_id, EXISTS (
+         SELECT 1 FROM regexp_matches(lower(q.payload::text),
+           '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', 'g') AS found (id)
+         WHERE found.id[1]::uuid = ANY ($2::uuid[])) AS is_related
+       FROM pos.sync_quarantine q JOIN pos.sync_ops o USING (shop_id, op_id)
        WHERE q.shop_id = $1 AND q.resolved_at IS NULL AND q.error_code = 'missing_reference'
-       ORDER BY o.received_at, o.op_id`,
-      [owner.shopId],
+       ORDER BY is_related DESC, q.checked_at NULLS FIRST, o.received_at, o.op_id`,
+      [owner.shopId, appliedIds],
     ),
   );
   let released = 0;
-  for (const { op_id: id } of rows) {
-    if (Date.now() > deadline) break;
+  let othersDeadline: number | undefined;
+  for (const { op_id: id, is_related: isRelated } of rows) {
+    if (!isRelated) othersDeadline ??= Math.min(deadline, Date.now() + OTHERS_TIME_LIMIT_MS);
+    if (Date.now() > (othersDeadline ?? deadline)) break;
     const result = await settleIfOpen(context, id, { action: 'retry', isAutomatic: true });
     if (result?.status === 'applied') released += 1;
   }
@@ -99,10 +114,15 @@ async function settleIfOpen(...args: Parameters<typeof settle>) {
   }
 }
 
-type Settled = Omit<QuarantineResult, 'released'>;
+type Settled = Omit<QuarantineResult, 'released'> & {
+  /** รหัสของสิ่งที่เพิ่งบันทึก เช่น กะ */
+  appliedId: string | null;
+};
 type Kept = {
   id: string;
   errorCode: string;
+  /** เรื่องที่เจ้าของรับไปก่อนหน้านี้ */
+  acceptedCode: string | null;
   receivedAfterRevoked: boolean;
   sender: Sender;
   operation: Omit<ReceivedOperation, 'waived'>;
@@ -137,29 +157,33 @@ function settle(
     if (decision.action === 'dismiss') {
       await close(tx, owner.shopId, id, 'dismissed');
       await record('dismissed', { reason: decision.reason, note: decision.note });
-      return { status: 'dismissed', item: null };
+      return { status: 'dismissed', item: null, appliedId: null };
     }
-    const waived = decision.action === 'accept' ? requireAcceptable(item, decision.errorCode) : [];
     const kept = await readKept(tx, owner.shopId, id);
+    const isAccepted = decision.action === 'accept';
+    const waived = isAccepted
+      ? requireAcceptable(item, decision.errorCode)
+      : waivedCodes(kept.acceptedCode ?? '');
     const rejected = await recheck(tx, kept, waived, onInternalError);
     if (rejected) {
       const { code, detail } = rejected;
       await tx.query(
-        `UPDATE pos.sync_quarantine SET error_code = $3, error_detail = $4
+        `UPDATE pos.sync_quarantine
+         SET error_code = $3, error_detail = $4, accepted_code = $5, checked_at = clock_timestamp()
          WHERE shop_id = $1 AND op_id = $2`,
-        [owner.shopId, id, code, detail],
+        [owner.shopId, id, code, detail, waived.at(-1) ?? null],
       );
       // งานที่ตรวจตามเองแล้วยังไม่ผ่าน เจ้าของไม่ได้กด จึงไม่มีอะไรให้บันทึก
       if (!('isAutomatic' in decision)) await record(code);
-      return { status: 'quarantined', item: await readItem(tx, owner.shopId, id) };
+      return { status: 'quarantined', item: await readItem(tx, owner.shopId, id), appliedId: null };
     }
     await tx.query(`UPDATE pos.sync_ops SET status = 'applied' WHERE shop_id = $1 AND op_id = $2`, [
       owner.shopId,
       id,
     ]);
-    await close(tx, owner.shopId, id, decision.action === 'accept' ? 'accepted' : 'retried');
+    await close(tx, owner.shopId, id, isAccepted ? 'accepted' : 'retried');
     await record('applied', 'isAutomatic' in decision ? { automatic: true } : {});
-    return { status: 'applied', item: null };
+    return { status: 'applied', item: null, appliedId: kept.operation.entityId };
   });
 }
 
@@ -243,6 +267,7 @@ async function readKept(tx: ShopTransaction, shopId: string, id: string): Promis
     payload_hash: string;
     payload: unknown;
     error_code: string;
+    accepted_code: string | null;
     entity_id: string | null;
     occurred_at: Date | null;
     received_at: Date;
@@ -251,7 +276,7 @@ async function readKept(tx: ShopTransaction, shopId: string, id: string): Promis
     register_id: string;
     after_revoked: boolean;
   }>(
-    `SELECT o.op_type, o.payload_hash, q.payload, q.error_code, q.entity_id, q.occurred_at,
+    `SELECT o.op_type, o.payload_hash, q.payload, q.error_code, q.accepted_code, q.entity_id, q.occurred_at,
             o.received_at, o.device_id, d.register_id,
             coalesce(o.received_at > d.revoked_at, false) AS after_revoked,
             coalesce((SELECT c.device_seq FROM pos.sync_conflicts c
@@ -269,6 +294,7 @@ async function readKept(tx: ShopTransaction, shopId: string, id: string): Promis
   return {
     id,
     errorCode: row.error_code,
+    acceptedCode: row.accepted_code,
     receivedAfterRevoked: row.after_revoked,
     sender: { shopId, deviceId: row.device_id, registerId: row.register_id },
     operation: {

@@ -202,7 +202,7 @@ function Items({ items, onOpen }: ItemsProps) {
               <span className={styles.itemText}>
                 <strong>{itemTitle(item)}</strong>
                 <span className={styles.detail}>
-                  {timeText(item.occurredAt ?? item.receivedAt)}
+                  {timeText(item.occurredAt ?? item.receivedAt, item.receivedAt)}
                   {item.staffName && ` ${item.staffName}`}
                 </span>
                 <span className={styles.reason}>{reasonOf(item.errorCode).title}</span>

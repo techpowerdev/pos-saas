@@ -21,5 +21,8 @@ it('เหตุผลอื่นต้องมีข้อความ', () =
   expect(dismiss('other')).toBe(false);
   expect(dismiss('other', '  ')).toBe(false);
   expect(dismiss('other', 'ลองระบบ')).toBe(true);
+  expect(dismiss('other', 'ลอง\0ระบบ')).toBe(false);
+  expect(dismiss('other', 'ลอง\ud800')).toBe(false);
+  expect(dismiss('other', 'ลอง 🙂')).toBe(true);
   expect(dismiss('added_later', 'ลองระบบ')).toBe(false);
 });
