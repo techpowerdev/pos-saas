@@ -1,10 +1,6 @@
-import type { Bill } from './bill.ts';
+import { type DiscountedBill, discountTotals } from './discount-total.ts';
 import { assertInteger, FULL_RATE_BP, multiplyDivide, sum } from './integer.ts';
 import { MoneyError } from './money-error.ts';
-
-type DiscountedBill = Pick<Bill, 'billDiscountSatang'> & {
-  lines: readonly Pick<Bill['lines'][number], 'grossSatang' | 'lineDiscountSatang'>[];
-};
 
 /**
  * ส่วนลดของบิลนี้เกินเพดานที่คนขายลดเองได้หรือไม่ `capBp` ใช้หน่วย 1/10000
@@ -22,14 +18,14 @@ export function exceedsDiscountCap(bill: DiscountedBill, capBp: number): boolean
   }
 
   const allowed = (satang: number) => multiplyDivide(satang, capBp, FULL_RATE_BP);
-  const { lines, billDiscountSatang } = bill;
+  const { lines } = bill;
+  const { grossSatang, discountSatang } = discountTotals(bill);
   if (lines.some((line) => line.lineDiscountSatang > allowed(line.grossSatang))) return true;
 
   // ลดทุกรายการเท่าเพดานพอดีแล้วผลรวมที่ปัดเศษทีละรายการอาจมากกว่าที่ปัดครั้งเดียว
   const allowedTotal = Math.max(
-    allowed(sum(lines.map((line) => line.grossSatang))),
+    allowed(grossSatang),
     sum(lines.map((line) => allowed(line.grossSatang))),
   );
-  const discounts = [...lines.map((line) => line.lineDiscountSatang), billDiscountSatang];
-  return sum(discounts) > allowedTotal;
+  return discountSatang > allowedTotal;
 }

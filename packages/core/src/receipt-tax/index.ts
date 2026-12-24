@@ -10,6 +10,7 @@ export {
 } from './bill.ts';
 export { calendarDate } from './calendar-date.ts';
 export { exceedsDiscountCap } from './discount-cap.ts';
+export { type DiscountTotals, discountTotals } from './discount-total.ts';
 export {
   DOC_TYPE_LETTERS,
   type DocType,

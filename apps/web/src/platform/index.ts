@@ -11,6 +11,7 @@ export { Icon, type IconName } from './ui/icon.tsx';
 export { Keypad, type KeypadKey } from './ui/keypad.tsx';
 export { type LeaveState, useLeaveGuard } from './ui/leave-guard.tsx';
 export { QuantityStepper } from './ui/quantity-stepper.tsx';
+export { ignoreRepeatTap } from './ui/repeat-tap.ts';
 export { SelectField } from './ui/select-field.tsx';
 export { Card, Notice, Snackbar, SyncStatus } from './ui/surface.tsx';
 export { Switch } from './ui/switch.tsx';

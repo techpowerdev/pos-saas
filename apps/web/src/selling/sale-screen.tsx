@@ -12,6 +12,7 @@ import {
   watchShopData,
 } from '../sync/index.ts';
 import { buildCatalog, type Catalog } from './catalog.ts';
+import type { AskOwner, Seller } from './discount.ts';
 import styles from './sale.module.css';
 import { SalePage, type TaxInfo } from './sale-page.tsx';
 import { forgetUnsavedCart, loadCart } from './use-saved-cart.ts';
@@ -41,20 +42,27 @@ async function load(database: DeviceDatabase): Promise<State> {
   };
 }
 
+type SaleScreenProps = {
+  database: DeviceDatabase;
+  /** คนที่กำลังขาย เปลี่ยนได้ทั้งที่บิลเดิมค้างอยู่ */
+  seller: Seller;
+  askOwner: AskOwner;
+};
+
 /** หน้าขาย อ่านข้อมูลจากในเครื่องเท่านั้น จึงใช้ได้ตอนไม่มีเน็ต */
-export function SaleScreen({ database }: { database: DeviceDatabase }) {
+export function SaleScreen(props: SaleScreenProps) {
   // เปลี่ยนเครื่องแล้วเริ่มหน้าใหม่ บิลของเครื่องเดิมจึงไม่ตามไปอยู่ในฐานของเครื่องใหม่
-  return <SaleTab key={database.name} database={database} />;
+  return <SaleTab key={props.database.name} {...props} />;
 }
 
 /** ขายได้ทีละแท็บ เพื่อไม่ให้รับเงินบิลเดียวกันสองครั้ง (ADR A5-02) */
-function SaleTab({ database }: { database: DeviceDatabase }) {
-  const { state, takeOver, restart } = useSaleTab(database);
+function SaleTab(props: SaleScreenProps) {
+  const { state, takeOver, restart } = useSaleTab(props.database);
   switch (state.name) {
     case 'opening':
       return <Opening />;
     case 'selling':
-      return <LoadedSale database={database} isResumed={state.isResumed} onTabReplaced={restart} />;
+      return <LoadedSale {...props} isResumed={state.isResumed} onTabReplaced={restart} />;
     case 'elsewhere':
       return (
         <div className={styles.message}>
@@ -91,13 +99,13 @@ function OpenFailed({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-type LoadedSaleProps = {
-  database: DeviceDatabase;
+type LoadedSaleProps = SaleScreenProps & {
   isResumed: boolean;
   onTabReplaced: () => void;
 };
 
-function LoadedSale({ database, isResumed, onTabReplaced }: LoadedSaleProps) {
+function LoadedSale(props: LoadedSaleProps) {
+  const { database, isResumed, onTabReplaced, ...person } = props;
   const [state, setState] = useState<State>({ name: 'loading' });
   const [attempt, setAttempt] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: กดลองใหม่คือเริ่มอ่านใหม่ทั้งหมด
@@ -129,7 +137,7 @@ function LoadedSale({ database, isResumed, onTabReplaced }: LoadedSaleProps) {
 
   if (state.name === 'ready') {
     const { name: _name, ...shop } = state;
-    return <SalePage {...shop} database={database} onTabReplaced={onTabReplaced} />;
+    return <SalePage {...shop} {...person} database={database} onTabReplaced={onTabReplaced} />;
   }
   if (state.name === 'loading') return <Opening />;
   if (state.name === 'failed') return <OpenFailed onRetry={retry} />;

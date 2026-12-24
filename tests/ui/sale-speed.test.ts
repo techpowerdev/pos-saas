@@ -47,6 +47,13 @@ it('ร้านมีสินค้า 2,000 รายการ แตะแ�
   const grid = page.locator('[class*="gridScroll"]');
   const addable = grid.getByRole('button').filter({ hasNotText: /หมด$|\/กก\.|\/เมตร/ });
   for (let index = 10; index < 20; index += 1) await addable.nth(index).click();
+  // บิลที่มีทั้งส่วนลดรายการและส่วนลดทั้งบิลคิดเงินมากที่สุด
+  for (const name of [/^ลดราคา/, /^ส่วนลด/]) {
+    await page.getByRole('button', { name }).first().click();
+    await page.getByRole('button', { name: '5 %', exact: true }).click();
+    await page.getByRole('button', { name: /^ลด .* เหลือ/ }).click();
+    await page.waitForTimeout(500);
+  }
   // รอให้บิลลงเครื่อง แล้วเปิดใหม่ การแตะครั้งแรกหลังเปิดแอปจึงถูกวัดด้วย
   await page.waitForTimeout(500);
   await page.reload();

@@ -1,5 +1,5 @@
-import { calculateBill, findVatRate, MoneyError } from '@pos/core';
-import { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
+import { discountTotals, findVatRate, MoneyError } from '@pos/core';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Dialog,
@@ -21,7 +21,14 @@ import {
 } from '../sync/index.ts';
 import { BillPanel, type Snack, type Totals } from './bill-panel.tsx';
 import { CameraPanel } from './camera-panel.tsx';
-import { addToCart, piecesInCart, quantityByProduct, removeLine, setQuantity } from './cart.ts';
+import {
+  addToCart,
+  piecesInCart,
+  quantityByProduct,
+  removeLine,
+  replaceLines,
+  setQuantity,
+} from './cart.ts';
 import {
   type Catalog,
   findByBarcode,
@@ -29,6 +36,8 @@ import {
   type ModifierGroup,
   type Product,
 } from './catalog.ts';
+import { type AskOwner, calculateCart, needsApproval, type Seller } from './discount.ts';
+import { DiscountDialog } from './discount-dialog.tsx';
 import { OfflineLock, OfflineNotice } from './offline-limit.tsx';
 import { OptionsDialog } from './options-dialog.tsx';
 import { ProductGrid } from './product-grid.tsx';
@@ -52,6 +61,8 @@ type SalePageProps = {
   database: DeviceDatabase;
   /** แท็บอื่นขายแทนแล้ว บิลบนจอนี้จึงใช้ต่อไม่ได้ */
   onTabReplaced: () => void;
+  seller: Seller;
+  askOwner: AskOwner;
 };
 
 /** จอกว้างเห็นสินค้ากับบิลพร้อมกัน ส่วนมือถือเห็นทีละส่วน */
@@ -60,6 +71,10 @@ type Popup =
   | { name: 'weight'; product: Product; scanRejected: boolean }
   // เก็บกลุ่มตอนเปิดไว้ ข้อมูลร้านที่มาระหว่างเลือกจึงไม่เปลี่ยนชื่อและราคาที่เห็นอยู่
   | { name: 'options'; product: Product; groups: readonly ModifierGroup[]; scanRejected: boolean }
+  /** `lineId` เป็น `null` คือลดทั้งบิล */
+  | { name: 'discount'; lineId: number | null; scanRejected: boolean }
+  /** หน้าใส่ PIN เจ้าของเปิดอยู่ก่อนรับเงิน */
+  | { name: 'approval' }
   | { name: 'unknown-code'; code: string }
   | { name: 'payment' };
 
@@ -73,12 +88,6 @@ type Sale = {
 };
 
 const NO_PRODUCTS: OnHandByProduct = new Map();
-
-/** ลบจนบิลว่างคือเริ่มบิลใหม่ จึงกลับไปที่กลับบ้าน */
-function removeFromCart({ lines, channel }: Cart, line: CartLine): Cart {
-  const rest = removeLine(lines, line.id);
-  return { lines: rest, channel: rest.length === 0 ? 'takeaway' : channel };
-}
 
 const HOUR_MS = 3_600_000;
 
@@ -103,7 +112,7 @@ function saveWarning(problem: LocalErrorCode | null): string | null {
 }
 
 export function SalePage(props: SalePageProps) {
-  const { catalog, tax, hasChannel, savedCart, database, onTabReplaced } = props;
+  const { catalog, tax, hasChannel, savedCart, database, seller, askOwner, onTabReplaced } = props;
   const [sale, setSale] = useState<Sale>({
     cart: savedCart,
     message: null,
@@ -117,7 +126,7 @@ export function SalePage(props: SalePageProps) {
   const search = useRef<HTMLInputElement>(null);
 
   const { cart } = sale;
-  const { lines, channel } = cart;
+  const { lines, channel, discount } = cart;
   const warningText = saveWarning(useSavedCart(database, cart, savedCart, onTabReplaced));
   const status = useSyncStatus(database);
   const isBlocked = status?.offline.level === 'blocked';
@@ -130,13 +139,19 @@ export function SalePage(props: SalePageProps) {
     if (lines.length === 0) return { status: 'empty' };
     if (vatRateBp === undefined) return { status: 'failed', reason: 'no-vat-rate' };
     try {
-      return { status: 'ok', bill: calculateBill({ lines, vatRateBp }) };
+      return { status: 'ok', bill: calculateCart({ lines, discount }, vatRateBp) };
     } catch (error) {
       // บิลที่เก็บไว้อาจมาจากแอปรุ่นที่ใหม่กว่า ถ้าปล่อยให้ล้ม หน้าขายจะเปิดไม่ได้อีกเลย
-      if (error instanceof MoneyError) return { status: 'failed', reason: 'bad-line' };
+      if (error instanceof MoneyError) {
+        return {
+          status: 'failed',
+          reason: error.field === 'discount' ? 'bad-discount' : 'bad-line',
+        };
+      }
       throw error;
     }
-  }, [lines, vatRateBp]);
+  }, [lines, discount, vatRateBp]);
+  const isApprovalMissing = totals.status === 'ok' && needsApproval(cart, totals.bill, seller);
   const quantities = useMemo(() => quantityByProduct(lines), [lines]);
   const stock = useLocalStock(database);
   const lowStock = useMemo(
@@ -159,7 +174,7 @@ export function SalePage(props: SalePageProps) {
   const change = useCallback(
     (update: (lines: Lines) => Lines) =>
       setSale((now) => ({
-        cart: { ...now.cart, lines: update(now.cart.lines) },
+        cart: replaceLines(now.cart, update(now.cart.lines)),
         message: null,
         beforeRemove: null,
         lastAdded: null,
@@ -172,8 +187,8 @@ export function SalePage(props: SalePageProps) {
       qtyMilli: number,
       { modifiers, message = null }: { modifiers?: CartModifier[]; message?: string | null } = {},
     ) =>
-      setSale(({ cart: { lines, channel } }) => ({
-        cart: { lines: addToCart(lines, product, qtyMilli, modifiers), channel },
+      setSale(({ cart }) => ({
+        cart: replaceLines(cart, addToCart(cart.lines, product, qtyMilli, modifiers)),
         message,
         beforeRemove: null,
         lastAdded: product,
@@ -189,6 +204,39 @@ export function SalePage(props: SalePageProps) {
         : now,
     );
 
+  // แท็บอื่นขายแทนแล้ว หน้าใส่ PIN ของบิลนี้ต้องปิดตาม
+  const asking = useRef<AbortController | null>(null);
+  useEffect(() => () => asking.current?.abort(), []);
+  /** ได้บิลที่มีการอนุมัติของเจ้าของ หรือบิลเดิมถ้าไม่ต้องขอ `null` คือไม่อนุมัติ */
+  const approve = async (wanted: Cart): Promise<Cart | null> => {
+    if (vatRateBp === undefined) return null;
+    const bill = calculateCart(wanted, vatRateBp);
+    if (!needsApproval(wanted, bill, seller)) return wanted;
+    const totals = discountTotals(bill);
+    asking.current?.abort();
+    asking.current = new AbortController();
+    const approval = await askOwner({
+      title: `ส่วนลดรวมของบิลนี้ จาก ${formatBaht(totals.grossSatang)} เหลือ ${formatBaht(bill.totalSatang)}`,
+      amountSatang: totals.discountSatang,
+      touchOnly: true,
+      signal: asking.current.signal,
+    });
+    return approval && { ...wanted, approval: { ...totals, ...approval } };
+  };
+  const applyDiscount = async (wanted: Cart) => {
+    const approved = await approve(wanted);
+    if (!approved) return;
+    setPopup(null);
+    setSale({ cart: approved, message: null, beforeRemove: null, lastAdded: null });
+  };
+  const startPayment = async () => {
+    if (!isApprovalMissing) return setPopup({ name: 'payment' });
+    setPopup({ name: 'approval' });
+    const approved = await approve(cart);
+    if (approved) setSale((now) => ({ ...now, cart: approved }));
+    setPopup(approved && { name: 'payment' });
+  };
+
   const pick = useCallback(
     (product: Product) => {
       if (product.sellBy === 'weight') {
@@ -202,9 +250,16 @@ export function SalePage(props: SalePageProps) {
   );
 
   /** สแกนระหว่างนี้จะทิ้งค่าที่ใส่ไว้ จึงไม่รับ */
-  const isFilling = popup?.name === 'weight' || popup?.name === 'options';
+  const isFilling =
+    popup?.name === 'weight' || popup?.name === 'options' || popup?.name === 'discount';
+  const isApproving = popup?.name === 'approval';
+  /** `null` คือลดทั้งบิล `undefined` คือแถวนั้นไม่อยู่ในบิลแล้ว */
+  const discountedLine =
+    popup?.name === 'discount' && popup.lineId !== null
+      ? lines.find(({ id }) => id === popup.lineId)
+      : null;
   const scan = (code: string) => {
-    if (isLocked) return;
+    if (isLocked || isApproving) return;
     if (isFilling) return setPopup({ ...popup, scanRejected: true });
     const product = findByBarcode(catalog, code);
     if (!product) return setPopup({ name: 'unknown-code', code });
@@ -214,7 +269,7 @@ export function SalePage(props: SalePageProps) {
     add(product, 1000, { message: `สแกนแล้ว: ${product.name}` });
   };
   const askToScanAgain = () => {
-    if (isLocked) return;
+    if (isLocked || isApproving) return;
     if (isFilling) return setPopup({ ...popup, scanRejected: true });
     setPopup(null);
     // บิลไม่เปลี่ยน รายการที่เพิ่งลบจึงยังย้อนกลับได้
@@ -226,7 +281,7 @@ export function SalePage(props: SalePageProps) {
   };
   useScanner({ onScan: scan, onIncomplete: askToScanAgain });
   let cameraMode: CameraMode = 'normal';
-  if (popup) cameraMode = isFilling ? 'paused' : 'after-current';
+  if (popup) cameraMode = isFilling || isApproving ? 'paused' : 'after-current';
 
   const clearSearch = () => {
     setQuery('');
@@ -351,14 +406,33 @@ export function SalePage(props: SalePageProps) {
           onQuantity={(id, qtyMilli) => change((now) => setQuantity(now, id, qtyMilli))}
           onRemove={(line) =>
             setSale((now) => ({
-              cart: removeFromCart(now.cart, line),
+              cart: replaceLines(now.cart, removeLine(now.cart.lines, line.id)),
               message: `ลบ ${line.name} แล้ว`,
               beforeRemove: now.cart,
               lastAdded: null,
             }))
           }
-          onPay={() => setPopup({ name: 'payment' })}
+          discount={discount}
+          isApprovalMissing={isApprovalMissing}
+          onDiscount={(line) =>
+            setPopup({ name: 'discount', lineId: line?.id ?? null, scanRejected: false })
+          }
+          onClearDiscount={() =>
+            setSale((now) => ({ ...now, cart: { ...now.cart, discount: null, approval: null } }))
+          }
+          onPay={startPayment}
         />
+        {popup?.name === 'discount' && discountedLine !== undefined && vatRateBp !== undefined && (
+          <DiscountDialog
+            cart={cart}
+            line={discountedLine}
+            vatRateBp={vatRateBp}
+            seller={seller}
+            scanRejected={popup.scanRejected}
+            onApply={applyDiscount}
+            onClose={() => setPopup(null)}
+          />
+        )}
         {popup?.name === 'weight' && (
           <WeightDialog
             product={popup.product}
