@@ -9,14 +9,14 @@ type BarcodeDetectorClass = {
 
 export type CameraProblem = 'unsupported' | 'denied' | 'unavailable';
 
-const productFormats = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf'];
-const scanEveryMs = 150;
+const PRODUCT_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf'];
+const SCAN_EVERY_MS = 150;
 
 async function createDetector(): Promise<BarcodeDetector | null> {
   const Detector = (globalThis as { BarcodeDetector?: BarcodeDetectorClass }).BarcodeDetector;
   if (!Detector || !navigator.mediaDevices) return null;
   const supported = await Detector.getSupportedFormats();
-  const formats = productFormats.filter((format) => supported.includes(format));
+  const formats = PRODUCT_FORMATS.filter((format) => supported.includes(format));
   return formats.length > 0 ? new Detector({ formats }) : null;
 }
 
@@ -74,7 +74,7 @@ export function startCamera(
       const codes = found.map(({ rawValue }) => rawValue);
       const code = nextCode(codes, performance.now(), mode());
       if (code !== null) onCode(code);
-      timer = setTimeout(scan, scanEveryMs);
+      timer = setTimeout(scan, SCAN_EVERY_MS);
     };
     void scan();
   };

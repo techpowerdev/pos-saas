@@ -72,7 +72,7 @@ type State = {
 type StateRow = { [Key in keyof State]: { key: Key; value: State[Key] } }[keyof State];
 
 /** strict: ถือว่าบันทึกแล้วต่อเมื่อเบราว์เซอร์สั่งเขียนลงดิสก์แล้ว (ADR T4-04) */
-const options = { chromeTransactionDurability: 'strict', cache: 'disabled' } as const;
+const DATABASE_OPTIONS = { chromeTransactionDurability: 'strict', cache: 'disabled' } as const;
 
 export const databaseName = (deviceId: string) => `pos-${deviceId}`;
 
@@ -96,7 +96,7 @@ export class DeviceDatabase extends Dexie {
   declare operations: Table<Operation, number>;
 
   constructor(deviceId: string) {
-    super(databaseName(deviceId), options);
+    super(databaseName(deviceId), DATABASE_OPTIONS);
     this.version(1).stores({
       state: 'key',
       shops: 'id',
@@ -145,7 +145,7 @@ export class AppDatabase extends Dexie {
   declare current: Table<{ key: 'device'; deviceId: string }, 'device'>;
 
   constructor() {
-    super('pos-app', options);
+    super('pos-app', DATABASE_OPTIONS);
     this.version(1).stores({ current: 'key' });
   }
 }

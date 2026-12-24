@@ -1,0 +1,15 @@
+// ค่าตายตัวระดับไฟล์ต้องเป็น UPPER_SNAKE_CASE ดู docs/naming.md
+language js
+
+or {
+  `const $name = $value`,
+  `const $name: $type = $value`
+} as $declaration where {
+  $declaration <: not within or {
+    JsFunctionBody(),
+    JsBlockStatement()
+  },
+  $name <: r"^[a-z].*",
+  $value <: r"^(?:[0-9A-Z_ *+.\-/()]+|'[^']*'|`(?:[^`$]|\$[^{])*`|/[^\n]+/[a-z]*)$",
+  register_diagnostic(span=$name, message="ค่าคงที่ระดับไฟล์ต้องเป็น UPPER_SNAKE_CASE ดู docs/naming.md", severity="error")
+}

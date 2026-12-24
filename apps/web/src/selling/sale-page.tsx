@@ -43,24 +43,24 @@ type Popup =
 type Lines = readonly CartLine[];
 type Sale = { lines: Lines; message: string | null; beforeRemove: Lines | null };
 
-const hourMs = 3_600_000;
+const HOUR_MS = 3_600_000;
 
 /** `undefined` คือไม่รู้อัตราของวันนี้ */
 function currentVatRate(hour: number, tax: TaxInfo): number | null | undefined {
   try {
-    return findVatRate({ soldAt: new Date(hour * hourMs), ...tax });
+    return findVatRate({ soldAt: new Date(hour * HOUR_MS), ...tax });
   } catch (error) {
     if (error instanceof MoneyError) return undefined;
     throw error;
   }
 }
 
-const deviceChanged = 'เครื่องนี้ถูกเปลี่ยนการจับคู่แล้ว บิลนี้จึงเก็บต่อไม่ได้ โหลดหน้านี้ใหม่';
+const DEVICE_CHANGED_TEXT = 'เครื่องนี้ถูกเปลี่ยนการจับคู่แล้ว บิลนี้จึงเก็บต่อไม่ได้ โหลดหน้านี้ใหม่';
 
 /** `null` คือไม่ต้องบอกอะไร */
 function saveWarning(problem: LocalErrorCode | null): string | null {
   if (!problem) return null;
-  if (problem === 'device_replaced' || problem === 'not_enrolled') return deviceChanged;
+  if (problem === 'device_replaced' || problem === 'not_enrolled') return DEVICE_CHANGED_TEXT;
   const advice = problem === 'storage_full' ? ' ลบไฟล์ที่ไม่ใช้เพื่อเพิ่มที่ว่างในเครื่อง' : '';
   return `เก็บบิลนี้ลงเครื่องไม่ได้ ขายต่อได้ แต่ถ้าปิดแอปตอนนี้รายการจะหาย${advice}`;
 }
@@ -80,7 +80,7 @@ export function SalePage({ catalog, tax, savedLines, database }: SalePageProps) 
   const { lines } = sale;
   const warningText = saveWarning(useSavedCart(database, lines, savedLines));
   // อัตราเปลี่ยนตอนเที่ยงคืนของร้านเท่านั้น จึงหาใหม่ชั่วโมงละครั้งแทนทุกครั้งที่แตะ
-  const hour = Math.floor(Date.now() / hourMs);
+  const hour = Math.floor(Date.now() / HOUR_MS);
   const vatRateBp = useMemo(() => currentVatRate(hour, tax), [hour, tax]);
   const totals = useMemo((): Totals => {
     if (lines.length === 0) return { status: 'empty' };

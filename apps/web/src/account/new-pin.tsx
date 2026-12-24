@@ -1,4 +1,4 @@
-import { pinLengths, pinSchema, type StaffRole } from '@pos/core';
+import { PIN_LENGTHS, pinSchema, type StaffRole } from '@pos/core';
 import { useState } from 'react';
 import { TextField } from '../platform/index.ts';
 import { fieldErrors, onlyDigits } from './screen.tsx';
@@ -10,7 +10,7 @@ export function useNewPin(role: StaffRole) {
   const [errors, setErrors] = useState<{ pin?: string | undefined; again?: string | undefined }>(
     {},
   );
-  const length = pinLengths[role];
+  const length = PIN_LENGTHS[role];
 
   const check = (): string | null => {
     const invalid = fieldErrors(pinSchema(role).safeParse(pin))[''];

@@ -1,11 +1,11 @@
-import { pinLengths, type Staff } from '@pos/core';
+import { PIN_LENGTHS, type Staff } from '@pos/core';
 import { useCallback, useEffect, useReducer, useState } from 'react';
 import { Keypad, type KeypadKey, Notice } from '../platform/index.ts';
 import type { PinAttempts } from '../sync/index.ts';
 import styles from './account.module.css';
 import { messageOf } from './api.ts';
 import { deviceStore } from './device-store.ts';
-import { noAttempts, pauseSeconds } from './pin-attempts.ts';
+import { NO_ATTEMPTS, pauseSeconds } from './pin-attempts.ts';
 
 type PinEntryOptions = {
   person: Pick<Staff, 'id' | 'role'> | undefined;
@@ -21,7 +21,7 @@ export function usePinEntry({ person, keyboard = true, onPin }: PinEntryOptions)
   const [checking, setChecking] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const pause = usePause(person?.id);
-  const length = pinLengths[person?.role ?? 'cashier'];
+  const length = PIN_LENGTHS[person?.role ?? 'cashier'];
 
   const check = async (entered: string) => {
     setChecking(true);
@@ -113,6 +113,6 @@ function usePause(staffId: string | undefined) {
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [refresh]);
-  const seconds = pauseSeconds((staffId && attempts[staffId]) || noAttempts, Date.now());
+  const seconds = pauseSeconds((staffId && attempts[staffId]) || NO_ATTEMPTS, Date.now());
   return { seconds, refresh };
 }

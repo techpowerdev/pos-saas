@@ -4,7 +4,7 @@ import type { Product } from './catalog.ts';
 import styles from './sale.module.css';
 
 /** วาดเพิ่มครั้งละเท่านี้เมื่อเลื่อนใกล้ถึงท้าย ร้านที่มีสินค้าหลายพันจึงไม่ต้องวาดทั้งหมดทุกครั้ง */
-const pageSize = 60;
+const PAGE_SIZE = 60;
 
 /** พยัญชนะตัวแรกของชื่อ เพราะสระหน้าอย่าง "เ" ตัวเดียวอ่านไม่รู้เรื่อง */
 const initialOf = (name: string) => /[ก-ฮA-Za-z0-9]/.exec(name)?.[0].toUpperCase() ?? '';
@@ -56,7 +56,7 @@ type GridProps = {
 
 /** ใส่ `key` ใหม่เมื่อเปลี่ยนหมวดหรือคำค้น เพื่อเริ่มจากบนสุด */
 export function ProductGrid({ products, quantities, onPick, onClearSearch }: GridProps) {
-  const [limit, setLimit] = useState(pageSize);
+  const [limit, setLimit] = useState(PAGE_SIZE);
   const scroller = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const hasMore = limit < products.length;
@@ -67,7 +67,7 @@ export function ProductGrid({ products, quantities, onPick, onClearSearch }: Gri
     if (!hasMore || !end.current) return;
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry?.isIntersecting) setLimit((now) => now + pageSize);
+        if (entry?.isIntersecting) setLimit((now) => now + PAGE_SIZE);
       },
       { root: scroller.current, rootMargin: '800px' },
     );

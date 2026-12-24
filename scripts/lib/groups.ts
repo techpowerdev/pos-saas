@@ -1,5 +1,5 @@
 /** กลุ่มฟีเจอร์ ใช้ชื่อเดียวกันทั้งโฟลเดอร์โค้ด เอกสาร และชื่อ PR เพิ่มกลุ่มใหม่ต้องให้เจ้าของโปรเจกต์ตกลงก่อน */
-export const groups: Record<string, string> = {
+export const GROUPS: Record<string, string> = {
   platform: 'ฐานระบบ',
   account: 'บัญชีร้านและสิทธิ์',
   sync: 'ข้อมูลในเครื่องและการส่งบิล',

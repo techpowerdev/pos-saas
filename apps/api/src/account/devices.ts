@@ -20,7 +20,7 @@ import { readShopSettings } from './shop-settings.ts';
 import { endSession } from './sign-in.ts';
 import { parse } from './validate.ts';
 
-const tenMinutes = 10 * 60;
+const TEN_MINUTES_SECONDS = 10 * 60;
 const idParams = z.object({ id: z.guid() });
 const noRegister = () => new AppError(404, 'register_not_found', 'ไม่พบจุดคิดเงินนี้');
 
@@ -171,8 +171,12 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
   async function useCode(request: FastifyRequest, code: string): Promise<Target> {
     const outcome = await auth.withAuth(async (tx) => {
       const limits: Limit[] = [
-        { bucket: keyed('enroll-ip', clientNetwork(request.ip)), max: 10, seconds: tenMinutes },
-        { bucket: keyed('enroll-total'), max: 300, seconds: tenMinutes },
+        {
+          bucket: keyed('enroll-ip', clientNetwork(request.ip)),
+          max: 10,
+          seconds: TEN_MINUTES_SECONDS,
+        },
+        { bucket: keyed('enroll-total'), max: 300, seconds: TEN_MINUTES_SECONDS },
       ];
       for (const [index, limit] of limits.entries()) {
         if (await isFull(tx, limit)) return index === 0 ? 'limit' : 'total';

@@ -1,7 +1,7 @@
 import { type Bill, CALC_VERSION, calculateBill } from './bill.ts';
 import { MoneyError } from './money-error.ts';
 
-const billFields = [
+const BILL_FIELDS = [
   'serviceChargeBp',
   'itemsSatang',
   'billDiscountSatang',
@@ -12,7 +12,7 @@ const billFields = [
   'vatSatang',
 ] as const;
 
-const lineAmounts = [
+const LINE_AMOUNTS = [
   'grossSatang',
   'lineDiscountSatang',
   'billDiscountSatang',
@@ -45,11 +45,11 @@ export function verifyBill(bill: Bill): string[] {
   }
 
   return [
-    ...billFields.filter((key) => bill[key] !== expected[key]),
+    ...BILL_FIELDS.filter((key) => bill[key] !== expected[key]),
     ...bill.lines.flatMap((line, index) =>
-      lineAmounts
-        .filter((key) => line[key] !== expected.lines[index]?.[key])
-        .map((key) => `lines.${index}.${key}`),
+      LINE_AMOUNTS.filter((key) => line[key] !== expected.lines[index]?.[key]).map(
+        (key) => `lines.${index}.${key}`,
+      ),
     ),
   ];
 }

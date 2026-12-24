@@ -2,7 +2,7 @@ import { type DeviceProfile, verifyPin } from '@pos/core';
 import type { PinAttempts } from '../sync/index.ts';
 import { ApiError, api } from './api.ts';
 import { deviceStore } from './device-store.ts';
-import { countAttempt, noAttempts, pauseSeconds, uncountAttempt } from './pin-attempts.ts';
+import { countAttempt, NO_ATTEMPTS, pauseSeconds, uncountAttempt } from './pin-attempts.ts';
 
 type StaffWithPin = DeviceProfile['staff'][number];
 
@@ -29,7 +29,7 @@ export async function unlock(person: StaffWithPin, pin: string): Promise<UnlockR
   }
   const correct = online === 'offline' ? await verifyPin(pin, person.pinHash) : online === 'ok';
   if (!correct) return { status: 'wrong' };
-  await deviceStore.changeAttempts(person.id, () => noAttempts);
+  await deviceStore.changeAttempts(person.id, () => NO_ATTEMPTS);
   return { status: 'open', ownerOnline: online === 'ok' };
 }
 
@@ -43,7 +43,7 @@ export async function checkOwnerPin(
 ): Promise<'correct' | 'wrong' | 'paused'> {
   if (!(await startAttempt(owner.id, Date.now()))) return 'paused';
   if (!(await verifyPin(pin, owner.pinHash))) return 'wrong';
-  await deviceStore.changeAttempts(owner.id, () => noAttempts);
+  await deviceStore.changeAttempts(owner.id, () => NO_ATTEMPTS);
   return 'correct';
 }
 

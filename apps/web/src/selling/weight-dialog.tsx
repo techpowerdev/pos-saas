@@ -14,13 +14,13 @@ import type { Product } from './catalog.ts';
 import styles from './sale.module.css';
 
 /** ไม่เกิน 999.999 */
-const maxDigits = 6;
-const kilogramNames = ['กก.', 'กก', 'กิโลกรัม', 'กิโล', 'kg'];
+const MAX_DIGITS = 6;
+const KILOGRAM_NAMES = ['กก.', 'กก', 'กิโลกรัม', 'กิโล', 'kg'];
 
 function applyKey(digits: string, key: KeypadKey): string {
   if (key === 'backspace') return digits.slice(0, -1);
   const next = (digits + key).replace(/^0+/, '');
-  return next.length > maxDigits ? digits : next;
+  return next.length > MAX_DIGITS ? digits : next;
 }
 
 type WeightDialogProps = {
@@ -36,7 +36,7 @@ export function WeightDialog({ product, scanRejected, onAdd, onClose }: WeightDi
   const [digits, setDigits] = useState('');
   const { name, unitName, priceSatang } = product;
   const qtyMilli = Number(digits);
-  const inGrams = kilogramNames.includes(unitName.trim().toLowerCase());
+  const inGrams = KILOGRAM_NAMES.includes(unitName.trim().toLowerCase());
   const amount =
     qtyMilli > 0
       ? calculateBill({ lines: addToCart([], product, qtyMilli), vatRateBp: null }).totalSatang

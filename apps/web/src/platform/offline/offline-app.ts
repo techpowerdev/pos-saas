@@ -1,4 +1,4 @@
-const updateCheckMs = 60 * 60 * 1000;
+const UPDATE_CHECK_MS = 60 * 60 * 1000;
 
 /** สั่งให้รุ่นที่รออยู่เริ่มทำงาน แล้วโหลดหน้านี้ใหม่ เรียกเมื่อไม่มีบิลค้างในหน้าจอเท่านั้น */
 export type ApplyUpdate = () => void;
@@ -43,5 +43,5 @@ export async function startOfflineApp(
   registration.addEventListener('updatefound', () => watch(registration.installing));
 
   // หน้าขายเปิดค้างได้หลายวัน เบราว์เซอร์จึงไม่ได้ตรวจรุ่นใหม่ให้เอง
-  setInterval(() => void registration.update().catch(() => {}), updateCheckMs);
+  setInterval(() => void registration.update().catch(() => {}), UPDATE_CHECK_MS);
 }

@@ -10,7 +10,7 @@ import {
 
 type Lines = readonly CartLine[];
 
-const retryMs = 10_000;
+const RETRY_MS = 10_000;
 
 /** บิลที่ยังบันทึกไม่สำเร็จ อยู่นอกหน้าขาย จึงไม่หายเมื่อไปหน้าอื่นแล้วกลับมา */
 const unsaved = new WeakMap<DeviceDatabase, Lines>();
@@ -48,7 +48,7 @@ export function useSavedCart(
       // ผลของครั้งก่อนที่มาช้าไม่ทับผลของครั้งล่าสุด
       if (!isCurrent) return;
       setProblem(result);
-      if (result) timer = setTimeout(run, retryMs);
+      if (result) timer = setTimeout(run, RETRY_MS);
     };
     void run();
     return () => {
