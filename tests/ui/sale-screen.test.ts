@@ -2,7 +2,7 @@ import axe from 'axe-core';
 import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ShowShop } from '../../apps/web/src/sale-test.tsx';
-import { startSaleTest } from './web.ts';
+import { expectAccessible, startSaleTest } from './web.ts';
 
 declare global {
   /** รหัสที่ตัวอ่านบาร์โค้ดจำลองเห็นในภาพตอนนี้ */
@@ -29,7 +29,8 @@ afterAll(async () => {
 
 beforeEach(async () => {
   pageErrors.length = 0;
-  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  page = await context.newPage();
   page.setDefaultTimeout(5000);
   page.on('pageerror', (error) => pageErrors.push(error));
 });
@@ -67,6 +68,21 @@ const scan = async (code: string) => {
 };
 const pay = (total: string | RegExp) =>
   button(typeof total === 'string' ? `รับเงิน ${total}` : /^รับเงิน/);
+
+const breakSaving = () =>
+  page.evaluate(() => {
+    const { put } = IDBObjectStore.prototype;
+    Object.assign(globalThis, {
+      repairSaving: () => {
+        IDBObjectStore.prototype.put = put;
+      },
+    });
+    IDBObjectStore.prototype.put = () => {
+      throw new DOMException('', 'QuotaExceededError');
+    };
+  });
+const repairSaving = () =>
+  page.evaluate(() => (globalThis as unknown as { repairSaving(): void }).repairSaving());
 
 describe('ใส่และแก้บิล', () => {
   beforeEach(() => open());
@@ -349,20 +365,6 @@ describe('เก็บบิลที่ทำอยู่', () => {
       },
       [storeName, change] as const,
     );
-  const breakSaving = () =>
-    page.evaluate(() => {
-      const { put } = IDBObjectStore.prototype;
-      Object.assign(globalThis, {
-        repairSaving: () => {
-          IDBObjectStore.prototype.put = put;
-        },
-      });
-      IDBObjectStore.prototype.put = () => {
-        throw new DOMException('', 'QuotaExceededError');
-      };
-    });
-  const repairSaving = () =>
-    page.evaluate(() => (globalThis as unknown as { repairSaving(): void }).repairSaving());
   /** การแตะไม่รอดิสก์ จึงให้การบันทึกครั้งสุดท้ายจบก่อนปิดหน้า */
   const reopen = async () => {
     await inDatabase('state', null);
@@ -488,6 +490,73 @@ describe('เก็บบิลที่ทำอยู่', () => {
     await reopen();
     if (width < 960) await button(/^ดูบิล 2 รายการ/).click();
     expect(await lines()).toEqual(['โซดา 12.00 1', 'ปลาเส้น 10.00 1']);
+  });
+});
+
+describe('ขายได้ทีละแท็บ', () => {
+  const elsewhere = (tab: Page) => tab.getByRole('heading', { name: 'แอปเปิดอยู่ในอีกแท็บ' });
+  const takeOver = (tab: Page) => tab.getByRole('button', { name: 'ใช้แท็บนี้แทน' });
+  const billOf = (tab: Page) => tab.getByRole('region', { name: 'บิล' }).getByRole('listitem');
+  const openSecond = async () => {
+    const second = await page.context().newPage();
+    second.setDefaultTimeout(5000);
+    second.on('pageerror', (error) => pageErrors.push(error));
+    await second.goto(web.url);
+    await elsewhere(second).waitFor();
+    return second;
+  };
+
+  it.each([360, 1280])('จอ %i px แท็บที่สองใช้แทนได้ บิลตามมา และแท็บเดิมหยุด', async (width) => {
+    await open();
+    await tile('โซดา').click();
+    await pay('12.00').waitFor();
+    const second = await openSecond();
+    await second.setViewportSize({ width, height: 800 });
+    await expectAccessible(second);
+    await second.screenshot({ path: `test-results/ui/second-tab-${width}.png` });
+    await search().waitFor();
+
+    await takeOver(second).click();
+    await elsewhere(page).waitFor();
+    if (width < 960) await second.getByRole('button', { name: /^ดูบิล 1 รายการ/ }).click();
+    await billOf(second).filter({ hasText: 'โซดา' }).waitFor();
+
+    // แย่งกลับแล้วได้บิลล่าสุด ไม่ใช่บิลที่เคยอยู่บนจอนี้
+    await second.getByRole('button', { name: 'ลบ โซดา' }).click();
+    await takeOver(page).click();
+    await page.getByText('บิลยังว่าง').waitFor();
+    await elsewhere(second).waitFor();
+  });
+
+  it('ปิดแท็บแรกแล้ว แท็บที่เปิดดูอยู่เข้าหน้าขายเองพร้อมบิลเดิม', async () => {
+    await open();
+    await tile('โซดา').click();
+    await pay('12.00').waitFor();
+    const second = await openSecond();
+    await page.close();
+    await billOf(second).filter({ hasText: 'โซดา' }).waitFor();
+  });
+
+  it('รายการที่เก็บไม่สำเร็จก่อนถูกแย่ง ไม่กลับมาทับบิลที่ใหม่กว่า', async () => {
+    await open();
+    await breakSaving();
+    await tile('โซดา').click();
+    await page.getByText('ถ้าปิดแอปตอนนี้รายการจะหาย').filter({ visible: true }).waitFor();
+    const second = await openSecond();
+    await takeOver(second).click();
+    await second.getByRole('button', { name: /ปลาเส้น/ }).click();
+    await billOf(second).filter({ hasText: 'ปลาเส้น' }).waitFor();
+    await elsewhere(page).waitFor();
+    // จองสิทธิ์ไม่ได้เพราะพื้นที่ยังเต็ม จึงไม่เปิดหน้าขายที่บันทึกอะไรไม่ได้เลย
+    await takeOver(page).click();
+    await page.getByText('เปิดหน้าขายไม่สำเร็จ').waitFor();
+    // อีกแท็บได้สิทธิ์คืน ร้านจึงยังมีแท็บที่ขายได้
+    await billOf(second).filter({ hasText: 'ปลาเส้น' }).waitFor();
+    await repairSaving();
+    await button('ลองใหม่').click();
+    await takeOver(page).click();
+    await search().waitFor();
+    expect(await lines()).toEqual(['ปลาเส้น 10.00 1']);
   });
 });
 
@@ -644,6 +713,12 @@ describe('ข้อมูลร้าน', () => {
     await tile('โซดา').click();
     await page.getByRole('alert').getByText('คิดเงินไม่ได้').waitFor();
     expect(await pay('–').getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('เครื่องที่ไม่มีชุดเลขบิลขายไม่ได้ และบอกให้จับคู่ใหม่', async () => {
+    await page.goto(`${web.url}?shop=no-series`);
+    await page.getByText('เครื่องนี้ไม่มีชุดเลขบิล').waitFor();
+    expect(await search().count()).toBe(0);
   });
 
   it('รับข้อมูลร้านไม่ครบ ยังไม่เปิดหน้าขาย', async () => {

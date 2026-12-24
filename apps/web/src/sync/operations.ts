@@ -1,4 +1,4 @@
-import type { DeviceDatabase, NewOperation, Operation } from './database.ts';
+import type { DeviceDatabase, IssuedDocument, NewOperation, Operation } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 
 /** ข้อความเดียวกันเสมอสำหรับเนื้อหาเดียวกัน ไม่ขึ้นกับลำดับของช่อง */
@@ -24,27 +24,36 @@ export function recordOperations(
     const operations = structuredClone(input);
     return database.transaction('rw', database.state, database.operations, async () => {
       await database.requireActiveDevice();
-      let seq = (await database.readState('lastSeq')) ?? 0;
-      const saved: Operation[] = [];
-      for (const { opId, type, entityId, occurredAt, payload } of operations) {
-        const operation = { opId, type, entityId, occurredAt, payload };
-        const existing = await database.operations.get({ opId });
-        if (existing) {
-          if (canonical(existing) !== canonical(operation)) {
-            throw new LocalError('operation_conflict');
-          }
-          saved.push(existing);
-          continue;
-        }
-        seq += 1;
-        const added = { ...operation, seq, pendingSeq: seq };
-        await database.operations.add(added);
-        saved.push(added);
-      }
-      await database.writeState('lastSeq', seq);
-      return saved;
+      return addOperations(database, operations);
     });
   });
+}
+
+/** เรียกใน transaction ที่ตรวจเครื่องแล้ว งานที่เคยบันทึกได้ฉบับเดิม */
+export async function addOperations(
+  database: DeviceDatabase,
+  operations: readonly NewOperation[],
+  document?: IssuedDocument,
+): Promise<Operation[]> {
+  let seq = (await database.readState('lastSeq')) ?? 0;
+  const saved: Operation[] = [];
+  for (const { opId, type, entityId, occurredAt, payload } of operations) {
+    const operation = { opId, type, entityId, occurredAt, payload };
+    const existing = await database.operations.get({ opId });
+    if (existing) {
+      if (canonical(existing) !== canonical(operation)) {
+        throw new LocalError('operation_conflict');
+      }
+      saved.push(existing);
+      continue;
+    }
+    seq += 1;
+    const added = { ...operation, ...(document && { document }), seq, pendingSeq: seq };
+    await database.operations.add(added);
+    saved.push(added);
+  }
+  await database.writeState('lastSeq', seq);
+  return saved;
 }
 
 /** งานที่ยังไม่ส่ง เรียงจากเก่าสุด อ่านจากฐานของเครื่องที่เลิกใช้แล้วได้ด้วย */

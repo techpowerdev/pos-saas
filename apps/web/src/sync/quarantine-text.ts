@@ -53,10 +53,15 @@ const REASONS: Record<string, Reason> = {
     explain: ({ deviceLabel }) =>
       `${deviceLabel} ส่งรายการนี้มาหลังถูกถอด ถ้าเป็นเครื่องของร้านและเกิดขึ้นจริง กดรับได้`,
   },
+  wrong_document_no: {
+    title: 'เลขใบเสร็จไม่สมเหตุผล',
+    explain: () => 'เลขใบเสร็จมากกว่าที่เครื่องนี้ออกได้จริง เทียบกับใบที่พิมพ์ให้ลูกค้าก่อน ถ้าตรงกันและขายจริง กดรับได้',
+  },
   wrong_time: {
     title: 'วันที่ในเครื่องผิด',
     explain: ({ errorDetail, receivedAt }, { claimedAt }) => {
       if (errorDetail === 'businessDate') return 'วันที่ของยอดขายในบิลไม่ตรงกับเวลาขาย';
+      if (errorDetail === 'shiftId') return 'เวลาขายในบิลอยู่ก่อนเวลาเปิดกะเกิน 1 วัน';
       const received = `เซิร์ฟเวอร์ได้รับเมื่อ ${timeText(receivedAt, claimedAt ?? receivedAt)}`;
       // เวลาขายถูก แต่เวลาอื่นในบิลผิด
       if (errorDetail && /^(document|payments)\./.test(errorDetail)) {

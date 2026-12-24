@@ -73,6 +73,7 @@ async function openPage(): Promise<Page> {
   const opened = await context.newPage();
   await opened.goto(`http://localhost:${port}/storage-test.html`);
   await opened.getByText('พร้อมทดสอบ').waitFor();
+  await opened.getByText(/แท็บนี้ออกเลขบิลได้|แอปเปิดอยู่ในอีกแท็บ/).waitFor();
   return opened;
 }
 
@@ -190,7 +191,8 @@ describe('ใช้ตอนไม่มีเน็ต', () => {
     await waitForOfflineReady();
     await stopServer();
     await page.getByRole('button', { name: 'บันทึก 1,000 งาน' }).click();
-    await summary().getByText('งานรอส่ง 1000 งาน').waitFor();
+    // ข้อนี้ตรวจว่างานอยู่ครบ ไม่ได้วัดความเร็ว ดิสก์ของเครื่องทดสอบบางเครื่องเขียนช้าเกิน 10 วินาที
+    await summary().getByText('งานรอส่ง 1000 งาน').waitFor({ timeout: 40_000 });
     await context.close();
 
     await openBrowser();
@@ -590,6 +592,306 @@ describe('บันทึกงาน', () => {
     });
     expect(results).toEqual([1, 'storage_full', 2]);
     expect(await pendingSeqs()).toEqual([1, 2]);
+  });
+});
+
+describe('ออกเลขบิล', () => {
+  /** ฐานข้อมูลที่รับข้อมูลร้านแล้ว จึงมีชุดเลข R01A */
+  const prepare = () =>
+    page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) return;
+      for (const response of storageTest.catalogPages(1, 1)) {
+        await storageTest.applyPull(database, response);
+      }
+      database.close();
+    });
+  /** เลขและลำดับงานของบิลที่อยู่ในเครื่อง */
+  const issued = (target = page) =>
+    target.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) return null;
+      const operations = await storageTest.readPending(database, 100_000);
+      const last = (await database.readState('docNumbers')) ?? {};
+      database.close();
+      return {
+        numbers: operations.flatMap(({ document }) => document?.docNo ?? []),
+        // เลขในเนื้อหาที่ส่งขึ้นเซิร์ฟเวอร์ต้องตรงกับเลขที่ออก
+        inPayload: operations.flatMap(({ payload }) => {
+          const { document } = payload as { document?: { docNo: number } };
+          return document?.docNo ?? [];
+        }),
+        opIds: operations.map(({ opId }) => opId),
+        last: Object.values(last),
+      };
+    });
+  const expectBills = async (count: number, target = page) => {
+    const result = await issued(target);
+    expect(result?.numbers).toEqual(upTo(count));
+    expect(result?.inPayload).toEqual(upTo(count));
+    expect(result?.last).toEqual(count ? [count] : []);
+  };
+
+  it('ออก 1,000 บิลตอนไม่มีเน็ตจากสองแท็บที่แย่งสิทธิ์กัน เลขไม่ข้ามไม่ซ้ำ และต่อจากเดิมหลังเปิดใหม่', async () => {
+    await prepare();
+    await waitForOfflineReady();
+    const other = await openPage();
+    await stopServer();
+    const sell = (target: Page) =>
+      target.evaluate(async () => {
+        const { holdSaleTab, openCurrentDevice, recordWithDocument, testBill } = storageTest;
+        const database = await openCurrentDevice();
+        if (!database) return -1;
+        let replaced = 0;
+        let isSelling = false;
+        const hold = holdSaleTab(database, ({ name }) => {
+          isSelling = name === 'selling';
+        });
+        for (let n = 0; n < 500; n += 1) {
+          const bill = testBill();
+          for (;;) {
+            const code = await recordWithDocument(database, bill).then(
+              () => null,
+              (error) => error.code,
+            );
+            // ทำเหมือนไม่แน่ใจว่าสำเร็จ แล้วสั่งซ้ำบางใบ
+            if (code === null && n % 5 === 0) {
+              await recordWithDocument(database, bill).catch(() => {});
+            }
+            if (code === null) break;
+            if (code !== 'tab_replaced') throw new Error(code);
+            replaced += 1;
+            isSelling = false;
+            // เว้นไม่เท่ากัน ไม่งั้นสองแท็บแย่งกันไปมาโดยไม่มีใครได้ขาย
+            while (!isSelling) {
+              await new Promise((resolve) => setTimeout(resolve, 50 + Math.random() * 150));
+              if (!isSelling) hold.takeOver();
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+          }
+          // ให้อีกแท็บมีโอกาสแย่ง
+          if (n % 25 === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        hold.release();
+        return replaced;
+      });
+    const replaced = await Promise.all([sell(page), sell(other)]);
+    expect(Math.max(...replaced)).toBeGreaterThan(0);
+    await expectBills(1000);
+
+    await context.close();
+    await openBrowser();
+    await page.getByRole('button', { name: 'ออกเลขบิลสมมติ 1 ใบ' }).click();
+    await summary().getByText('บิล 1001 ใบ เลขล่าสุด R01A-001001').waitFor();
+    await summary().getByText('เลขบิลต่อเนื่องครบ').waitFor();
+    await expectBills(1001);
+  }, 90_000);
+
+  it('บันทึกไม่สำเร็จไม่กินเลข และสั่งปิดบิลเดิมซ้ำได้เลขเดิมโดยไม่ล้างบิลใหม่', async () => {
+    await prepare();
+    const result = await page.evaluate(async () => {
+      const { openCurrentDevice, readCart, recordWithDocument, saveCart, testBill, testCartLine } =
+        storageTest;
+      const database = await openCurrentDevice();
+      if (!database) return null;
+      const cartLength = async () => (await readCart(database)).lines.length;
+      await saveCart(database, { lines: [testCartLine(1)], channel: 'takeaway' });
+      const bill = { ...testBill(), alsoWrite: () => database.writeState('cart', []) };
+      const issue = (request: Parameters<typeof recordWithDocument>[1]) =>
+        recordWithDocument(database, request).then(
+          ({ document }) => document.docNo,
+          (error) => error.code,
+        );
+
+      const add = IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add = () => {
+        throw new DOMException('', 'QuotaExceededError');
+      };
+      const full = await issue(bill);
+      IDBObjectStore.prototype.add = add;
+      const late = await issue({
+        ...bill,
+        alsoWrite: () => Promise.reject(new Error('ล้มขั้นสุดท้าย')),
+      });
+      const afterFailure = await cartLength();
+
+      const first = await issue(bill);
+      const afterClose = await cartLength();
+      await saveCart(database, { lines: [testCartLine(2)], channel: 'takeaway' });
+      const again = await issue(bill);
+      const other = testBill(bill.opId);
+      return {
+        failed: [full, late, afterFailure],
+        saved: [first, afterClose, again, await cartLength()],
+        changed: await issue({
+          ...other,
+          build: (document) => {
+            const [sale] = other.build(document);
+            return [{ ...sale, payload: { changed: true } }];
+          },
+        }),
+        extra: await issue({
+          ...bill,
+          build: (document) => [...bill.build(document), storageTest.testSale(crypto.randomUUID())],
+        }),
+        otherType: await issue({ ...bill, docType: 'refund_slip' }),
+        noSeries: await issue({ ...testBill(), docType: 'refund_slip' }),
+        next: await issue(testBill()),
+      };
+    });
+    expect(result).toEqual({
+      failed: ['storage_full', 'storage_failed', 1],
+      saved: [1, 0, 1, 1],
+      changed: 'operation_conflict',
+      extra: 'operation_conflict',
+      otherType: 'operation_conflict',
+      noSeries: 'no_doc_series',
+      next: 2,
+    });
+    await expectBills(2);
+    expect(await pendingSeqs()).toEqual([1, 2]);
+  });
+
+  it('แต่ละชุดเลขนับแยกกัน', async () => {
+    await prepare();
+    const numbers = await page.evaluate(async () => {
+      const { applyPull, emptyPull, openCurrentDevice, recordWithDocument, testBill, testId } =
+        storageTest;
+      const database = await openCurrentDevice();
+      if (!database) return null;
+      const response = emptyPull(1, 1);
+      const refund = { id: testId(5, 2), docType: 'refund_slip', prefix: 'V01A' };
+      const docSeries = [...response.context.docSeries, refund];
+      const serverTime = '2026-12-25T00:00:00Z';
+      await applyPull(database, {
+        ...response,
+        serverTime,
+        context: { ...response.context, docSeries },
+      });
+      const issue = async (docType: 'receipt' | 'refund_slip') => {
+        const { document } = await recordWithDocument(database, { ...testBill(), docType });
+        return `${document.prefix}-${document.docNo}`;
+      };
+      return [await issue('receipt'), await issue('refund_slip'), await issue('receipt')];
+    });
+    expect(numbers).toEqual(['R01A-1', 'V01A-1', 'R01A-2']);
+  });
+
+  it('บังคับปิดเบราว์เซอร์ระหว่างปิดบิล 20 ครั้ง เลขกับบิลตรงกันทุกครั้ง', async () => {
+    await prepare();
+    let total = 0;
+    for (let round = 1; round <= 20; round += 1) {
+      const pid = await browserProcess();
+      let confirmed = '';
+      await page.exposeFunction('confirmBill', (opId: string) => {
+        confirmed = opId;
+      });
+      await page.evaluate(async () => {
+        const database = await storageTest.openCurrentDevice();
+        if (!database) return;
+        const { confirmBill } = globalThis as unknown as { confirmBill(opId: string): void };
+        void (async () => {
+          for (;;) {
+            const bill = storageTest.testBill();
+            await storageTest.recordWithDocument(database, bill);
+            confirmBill(bill.opId);
+          }
+        })();
+      });
+      await expect.poll(() => confirmed).not.toBe('');
+      // ปิดคนละจังหวะของการบันทึกในแต่ละรอบ
+      await new Promise((resolve) => setTimeout(resolve, round * 3));
+      const closed = context.waitForEvent('close');
+      process.kill(pid, 'SIGKILL');
+      await closed;
+      await openBrowser();
+      const result = await issued();
+      expect(result?.opIds, 'บิลที่บอกว่าบันทึกแล้วต้องอยู่ครบ').toContain(confirmed);
+      expect(result?.opIds.length).toBeGreaterThan(total);
+      total = result?.opIds.length ?? 0;
+      await expectBills(total);
+    }
+  }, 120_000);
+
+  it('เลขคิวอยู่ในบิลใบเดียวกัน สั่งซ้ำแล้วทั้งเลขบิลและเลขคิวเท่าเดิม', async () => {
+    await prepare();
+    const result = await page.evaluate(async () => {
+      const { openCurrentDevice, recordWithDocument, takeQueueNo, testBill, testRegister } =
+        storageTest;
+      const database = await openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      await database.registers.put(testRegister('01'));
+      const { state, operations, shops, registers } = database;
+      const soldAt = new Date('2026-12-24T09:00:00+07:00');
+      // ลำดับเดียวกับที่ spec บอกให้ B5 ทำ
+      const close = (bill: ReturnType<typeof testBill>) =>
+        database.transaction('rw', [state, operations, shops, registers], async () => {
+          const existing = await operations.get({ opId: bill.opId });
+          const queueNo = existing
+            ? (existing.payload as { queueNo: string }).queueNo
+            : await takeQueueNo(database, soldAt);
+          const { document } = await recordWithDocument(database, {
+            ...bill,
+            build: (issued) => {
+              const [sale] = bill.build(issued);
+              return [{ ...sale, payload: { ...(sale.payload as object), queueNo } }];
+            },
+          });
+          return [document.docNo, queueNo];
+        });
+      const bill = testBill();
+      return [await close(bill), await close(bill), await close(testBill())];
+    });
+    expect(result).toEqual([
+      [1, '1'],
+      [1, '1'],
+      [2, '2'],
+    ]);
+  });
+
+  it('แท็บที่ถูกแย่งสิทธิ์ทับบิลที่ทำอยู่ ปิดบิลใหม่ และปิดบิลเดิมซ้ำไม่ได้', async () => {
+    await prepare();
+    const other = await openPage();
+    const write = (target: Page, opId: string, n: number) =>
+      target.evaluate(
+        async ([id, line]) => {
+          const { openCurrentDevice, recordWithDocument, saveCart, testBill, testCartLine } =
+            storageTest;
+          const database = await openCurrentDevice();
+          if (!database) return null;
+          const attempts = [
+            saveCart(database, { lines: [testCartLine(line)], channel: 'takeaway' }),
+            recordWithDocument(database, testBill(id)),
+            storageTest.recordOperations(database, [storageTest.testSale(crypto.randomUUID())]),
+          ];
+          const codes = await Promise.all(
+            attempts.map((attempt: Promise<unknown>) =>
+              attempt.then(
+                () => 'ok',
+                (error) => error.code,
+              ),
+            ),
+          );
+          database.close();
+          return codes;
+        },
+        [opId, n] as const,
+      );
+    const [opId, otherId] = [crypto.randomUUID(), crypto.randomUUID()];
+    // งานที่ไม่ใช่การขาย เช่น รับสินค้าเข้า บันทึกจากแท็บไหนก็ได้
+    expect(await write(page, opId, 1)).toEqual(['ok', 'ok', 'ok']);
+    expect(await write(other, otherId, 2)).toEqual(['tab_replaced', 'tab_replaced', 'ok']);
+    await other.getByRole('button', { name: 'ใช้แท็บนี้แทน' }).click();
+    await other.getByText('แท็บนี้ออกเลขบิลได้').waitFor();
+    await page.getByText('แอปเปิดอยู่ในอีกแท็บ').waitFor();
+    expect(await write(page, opId, 3)).toEqual(['tab_replaced', 'tab_replaced', 'ok']);
+    expect(await write(other, otherId, 4)).toEqual(['ok', 'ok', 'ok']);
+    const cart = await page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      return database && storageTest.readCart(database);
+    });
+    expect(cart).toMatchObject({ lines: [{ qtyMilli: 4000 }] });
+    await expectBills(2);
   });
 });
 

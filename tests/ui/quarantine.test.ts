@@ -161,6 +161,20 @@ describe('บิลที่ต้องตรวจ', () => {
     expect(api.decisions).toEqual([{ action: 'accept', errorCode: 'wrong_time' }]);
   });
 
+  it('เลขเกินที่เครื่องออกได้และขายก่อนเปิดกะ บอกสาเหตุและกดรับได้', async () => {
+    add(5000, 'wrong_document_no', { errorDetail: 'document.docNo' });
+    add(4, 'wrong_time', { errorDetail: 'shiftId' });
+    await openAsOwner();
+    await button(/^R01A-000004/).click();
+    await page.getByText('เวลาขายในบิลอยู่ก่อนเวลาเปิดกะเกิน 1 วัน').waitFor();
+    await button('กลับ').click();
+    await button(/^R01A-005000/).click();
+    await page.getByText('เลขใบเสร็จมากกว่าที่เครื่องนี้ออกได้จริง').waitFor();
+    await button('รับบิลนี้').click();
+    await page.getByText('บันทึก R01A-005000 แล้ว').waitFor();
+    expect(api.decisions).toEqual([{ action: 'accept', errorCode: 'wrong_document_no' }]);
+  });
+
   it('ก่อนกดรับ เห็นเวลาขายและวันที่ที่ยอดจะเข้าเสมอ มีปีเมื่อต่างปี', async () => {
     const wrongDate = add(3, 'wrong_time', { errorDetail: 'businessDate' });
     (wrongDate.payload as OrderCreate).businessDate = '2020-01-01';

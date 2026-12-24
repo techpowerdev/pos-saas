@@ -1,5 +1,5 @@
 import type { PullResponse } from '@pos/core';
-import type { CartLine, EnrolledDevice, NewOperation } from './sync/index.ts';
+import type { CartLine, EnrolledDevice, IssuedDocument, NewOperation } from './sync/index.ts';
 
 /** ข้อมูลสมมติสำหรับหน้าทดสอบ ห้ามใส่ข้อมูลของร้านจริง */
 
@@ -112,6 +112,18 @@ export function catalogPages(total: number, pageSize: number, from = 0): PullRes
     });
   }
   return pages;
+}
+
+/** คำขอปิดบิลสมมติ สั่งซ้ำด้วยค่าเดิมได้ */
+export function testBill(opId: string = crypto.randomUUID()) {
+  const sale = testSale(opId);
+  return {
+    opId,
+    docType: 'receipt' as const,
+    build: ({ seriesId, docType, docNo }: IssuedDocument): [NewOperation] => [
+      { ...sale, payload: { sale: sale.payload, document: { seriesId, docType, docNo } } },
+    ],
+  };
 }
 
 /** งานปิดบิลสมมติ เนื้อหาใกล้เคียงบิลสามรายการ */

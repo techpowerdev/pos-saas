@@ -1,6 +1,9 @@
 import {
   createRegisterSchema,
   type DeviceProfile,
+  DOC_TYPE_LETTERS,
+  type DocType,
+  documentPrefix,
   type Enrolled,
   enrollmentCodeRequestSchema,
   enrollSchema,
@@ -284,6 +287,7 @@ async function replaceDevice(
     [shopId, registerId, label],
   );
   const deviceId = rows[0]?.id ?? '';
+  await addDocSeries(tx, { shopId, registerId, deviceId });
   await audit(tx, {
     shopId,
     staffId,
@@ -295,4 +299,34 @@ async function replaceDevice(
     after: { label, register_id: registerId },
   });
   return { deviceId, branchId };
+}
+
+/**
+ * ชุดเลขครบทุกชนิดเอกสาร เครื่องจึงออกเอกสารได้ตอนไม่มีเน็ต (ADR A5-01)
+ * นับเครื่องที่เคยจับคู่จุดนี้ทั้งหมด โดยผู้เรียกล็อกจุดคิดเงินไว้แล้ว ตัวอักษรจึงไม่ซ้ำ
+ */
+async function addDocSeries(
+  tx: ShopTransaction,
+  { shopId, registerId, deviceId }: { shopId: string; registerId: string; deviceId: string },
+): Promise<void> {
+  const { rows } = await tx.query<{ code: string; installation: number }>(
+    `SELECT r.code, (SELECT count(*)::int FROM pos.devices WHERE register_id = r.id) AS installation
+     FROM pos.registers r WHERE r.id = $1`,
+    [registerId],
+  );
+  const register = rows[0];
+  if (!register) throw noRegister();
+  const types = Object.keys(DOC_TYPE_LETTERS) as DocType[];
+  await tx.query(
+    `INSERT INTO pos.doc_series (shop_id, id, register_id, device_id, doc_type, prefix)
+     SELECT $1, uuidv7(), $2, $3, doc_type, prefix
+     FROM unnest($4::text[], $5::text[]) AS series (doc_type, prefix)`,
+    [
+      shopId,
+      registerId,
+      deviceId,
+      types,
+      types.map((type) => documentPrefix(type, register.code, register.installation)),
+    ],
+  );
 }

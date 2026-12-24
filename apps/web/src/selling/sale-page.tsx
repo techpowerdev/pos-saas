@@ -50,6 +50,8 @@ type SalePageProps = {
   savedCart: Cart;
   /** เก็บบิลที่ทำอยู่ลงฐานนี้ */
   database: DeviceDatabase;
+  /** แท็บอื่นขายแทนแล้ว บิลบนจอนี้จึงใช้ต่อไม่ได้ */
+  onTabReplaced: () => void;
 };
 
 /** จอกว้างเห็นสินค้ากับบิลพร้อมกัน ส่วนมือถือเห็นทีละส่วน */
@@ -101,7 +103,7 @@ function saveWarning(problem: LocalErrorCode | null): string | null {
 }
 
 export function SalePage(props: SalePageProps) {
-  const { catalog, tax, hasChannel, savedCart, database } = props;
+  const { catalog, tax, hasChannel, savedCart, database, onTabReplaced } = props;
   const [sale, setSale] = useState<Sale>({
     cart: savedCart,
     message: null,
@@ -116,7 +118,7 @@ export function SalePage(props: SalePageProps) {
 
   const { cart } = sale;
   const { lines, channel } = cart;
-  const warningText = saveWarning(useSavedCart(database, cart, savedCart));
+  const warningText = saveWarning(useSavedCart(database, cart, savedCart, onTabReplaced));
   const status = useSyncStatus(database);
   const isBlocked = status?.offline.level === 'blocked';
   // บิลที่ทำค้างปิดได้ และรายการสุดท้ายที่เพิ่งลบยังย้อนกลับได้

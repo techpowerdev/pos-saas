@@ -175,7 +175,7 @@ export function watchShopData(
   const watching = liveQuery(async () => {
     const pull = await database.readState('pull');
     const context = await database.readState('context');
-    return JSON.stringify([pull, context?.vatRates]);
+    return JSON.stringify([pull, context?.vatRates, context?.docSeries]);
   }).subscribe({
     next: (version) => {
       if (version === known) return;

@@ -192,6 +192,65 @@ describe('รับบิลตามที่ออกไปแล้ว', () =
     expect(await count('orders', till.shopId)).toBe(2);
   });
 
+  it('เลขเกินลำดับงาน ขายก่อนเปิดกะ และออกเอกสารห่างจากเวลาขาย ก็รับได้', async () => {
+    const till = await openTill();
+    const wrongNo = sale(till);
+    wrongNo.payload.document.docNo = 5000;
+    const shiftId = randomUUID();
+    const shift = shiftOpen({ ...till, shiftId });
+    shift.payload = { ...(shift.payload as object), openedAt: daysFromNow(0.8) };
+    const beforeShift = sale(till, { shiftId, soldAt: daysFromNow(-0.5) });
+    const lateDocument = sale(till, { soldAt: daysFromNow(-0.5) });
+    lateDocument.payload.document.issuedAt = daysFromNow(0.8);
+    const { results } = await send(till, [wrongNo, shift, beforeShift, lateDocument, sale(till)]);
+    expect(results.map(({ errorCode }) => errorCode)).toEqual([
+      'wrong_document_no',
+      null,
+      'wrong_time',
+      'wrong_time',
+      null,
+    ]);
+    const { items } = await list(till);
+    expect(items.map(({ errorDetail }) => errorDetail)).toEqual([
+      'document.issuedAt',
+      'shiftId',
+      'document.docNo',
+    ]);
+    for (const [bill, errorCode] of [
+      [wrongNo, 'wrong_document_no'],
+      [beforeShift, 'wrong_time'],
+      [lateDocument, 'wrong_time'],
+    ] as const) {
+      expect(await settle(till, bill.opId, { action: 'retry' })).toMatchObject({
+        item: { errorCode },
+      });
+      expect(await settle(till, bill.opId, { action: 'accept', errorCode })).toMatchObject({
+        status: 'applied',
+      });
+    }
+    expect(await count('orders', till.shopId)).toBe(4);
+    const [document] = await admin<{ no: number }>(
+      'SELECT doc_no::int AS no FROM pos.documents WHERE order_id = $1',
+      [wrongNo.entityId],
+    );
+    expect(document?.no).toBe(5000);
+  });
+
+  it('ผิดทั้งเลขและเวลา เจ้าของเห็นและรับทีละเรื่อง', async () => {
+    const till = await openTill();
+    const bill = futureSale(till);
+    bill.payload.document.docNo = 5000;
+    await sendOne(till, bill);
+    const accept = (errorCode: string) => settle(till, bill.opId, { action: 'accept', errorCode });
+    expect(await accept('wrong_document_no')).toMatchObject({
+      status: 'quarantined',
+      item: { errorCode: 'wrong_time' },
+    });
+    expect(await count('orders', till.shopId)).toBe(0);
+    expect(await accept('wrong_time')).toMatchObject({ status: 'applied' });
+    expect(await count('orders', till.shopId)).toBe(1);
+  });
+
   it('รับเรื่องหนึ่งไม่ข้ามเรื่องที่เจ้าของยังไม่เห็น', async () => {
     const till = await openTill();
     const soldAt = daysFromNow(3);
@@ -251,7 +310,7 @@ describe('ตรวจอีกครั้ง', () => {
     const till = await openTill();
     const shiftId = randomUUID();
     const shift = shiftOpen({ ...till, shiftId });
-    shift.payload = { ...(shift.payload as object), openedAt: daysFromNow(3) };
+    shift.payload = { ...(shift.payload as object), openedAt: daysFromNow(-3) };
     const bills = [orphanSale(till, shiftId), orphanSale(till, shiftId)];
     const lost = orphanSale(till);
     await send(till, [shift, ...bills, lost]);
@@ -318,7 +377,7 @@ describe('ตรวจอีกครั้ง', () => {
     );
     const shiftId = randomUUID();
     const shift = shiftOpen({ ...till, shiftId });
-    shift.payload = { ...(shift.payload as object), openedAt: daysFromNow(3) };
+    shift.payload = { ...(shift.payload as object), openedAt: daysFromNow(-3) };
     const bills = [orphanSale(till, shiftId), orphanSale(till, shiftId)];
     await send(till, [shift, ...bills]);
     const startedAt = Date.now();
@@ -402,9 +461,10 @@ describe('ปิดเรื่องโดยไม่นับ', () => {
 describe('งานที่รหัสหรือลำดับชนกัน', () => {
   it('ตรวจอีกครั้งแล้วเป็นบิล เครื่องส่งงานถัดไปได้ และส่งงานเดิมซ้ำไม่ได้บิลเพิ่ม', async () => {
     const till = await openTill();
+    // ลำดับชนสองงาน และรหัสงานชนหนึ่งงาน เลขของงานที่ชนต้องไม่เกินลำดับที่ใช้ซ้ำ
+    const reused = [sale(till), sale(till)];
     const original = sale(till);
-    // ลำดับชนสองงาน และรหัสงานชนหนึ่งงาน
-    const sameSeq = [sale(till), sale(till)].map((bill) => ({ ...bill, seq: original.seq }));
+    const sameSeq = reused.map((bill) => ({ ...bill, seq: original.seq }));
     const sameId = { ...sale(till), opId: original.opId };
     const { results } = await send(till, [original, ...sameSeq, sameId]);
     expect(results.map(({ status }) => status)).toEqual([
@@ -495,11 +555,12 @@ describe('บิลค้างจากเครื่องที่ถูก�
 
   it('ตรวจอีกครั้งไม่ทำให้บิลของเครื่องที่ถูกถอดผ่านเอง', async () => {
     const till = await openTill();
+    const reused = sale(till);
     const original = sale(till);
     await sendOne(till, original);
     await revoke(till);
     const bill = sale(till);
-    const conflict = { ...sale(till), seq: original.seq };
+    const conflict = { ...reused, seq: original.seq };
     await send(till, [bill, conflict]);
     expect(await settle(till, bill.opId, { action: 'retry' })).toMatchObject({
       status: 'quarantined',

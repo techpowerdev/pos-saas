@@ -17,6 +17,7 @@ import {
   saleCounts,
   send,
   sendOne,
+  seriesOf,
   shiftOpen,
   type Till,
 } from './till.ts';
@@ -123,14 +124,48 @@ describe('รับบิล', () => {
     });
   });
 
+  it('วันที่ขายเป็นวันก่อนหน้าได้ เพราะร้านปิดหลังเที่ยงคืน', async () => {
+    const till = await openTill();
+    const operation = sale(till, { businessDate: bangkokDate(daysFromNow(-1)) });
+    expect(await sendOne(till, operation)).toMatchObject({ status: 'applied' });
+  });
+
+  it('ขายก่อนเวลาเปิดกะได้ไม่เกิน 1 วันพอดี', async () => {
+    const till = await openTill();
+    const openedAt = daysFromNow(0.8);
+    const shift = { ...shiftOpen(till), entityId: randomUUID() };
+    const payload = { openedBy: till.staffId, openedAt, openingFloatSatang: 0 };
+    expect(await sendOne(till, { ...shift, payload })).toMatchObject({ status: 'applied' });
+    const soldBefore = (ms: number) =>
+      sale(till, {
+        shiftId: shift.entityId,
+        soldAt: new Date(Date.parse(openedAt) - ms).toISOString(),
+      });
+    expect(await sendOne(till, soldBefore(86_400_000))).toMatchObject({ status: 'applied' });
+    expect(await sendOne(till, soldBefore(86_400_001))).toMatchObject({ errorCode: 'wrong_time' });
+  });
+
+  it('ออกเอกสารห่างจากเวลาขายได้ไม่เกิน 1 วันพอดี ทั้งก่อนและหลัง', async () => {
+    const till = await openTill();
+    for (const side of [-1, 1]) {
+      const soldAt = daysFromNow(side * -0.5);
+      const issuedAfter = (ms: number) => {
+        const operation = sale(till, { soldAt });
+        operation.payload.document.issuedAt = new Date(
+          Date.parse(soldAt) + side * ms,
+        ).toISOString();
+        return operation;
+      };
+      expect(await sendOne(till, issuedAfter(86_400_000))).toMatchObject({ status: 'applied' });
+      expect(await sendOne(till, issuedAfter(86_400_001))).toMatchObject({
+        errorCode: 'wrong_time',
+      });
+    }
+  });
+
   it('ร้านที่ไม่จด VAT ออกใบอย่างย่อไม่ได้', async () => {
     const till = await openTill();
-    const seriesId = randomUUID();
-    await admin(
-      `INSERT INTO pos.doc_series (shop_id, id, register_id, device_id, doc_type, prefix)
-       VALUES ($1, $2, $3, $4, 'tax_abbreviated', 'A01A')`,
-      [till.shopId, seriesId, till.registerId, till.deviceId],
-    );
+    const seriesId = await seriesOf(till.deviceId, 'tax_abbreviated');
     const { document } = sale(till).payload;
     const operation = sale(till, {
       document: { ...document, seriesId, docType: 'tax_abbreviated', rdMachineCode: 'TEST-0000' },
@@ -233,6 +268,20 @@ describe('กักบิล', () => {
       'วันที่ขายห่างจากเวลาขาย 2 วัน',
       'wrong_time',
       () => sale(till, { businessDate: bangkokDate(daysFromNow(-2)) }),
+    ],
+    [
+      'วันที่ขายเป็นวันพรุ่งนี้',
+      'wrong_time',
+      () => sale(till, { businessDate: bangkokDate(daysFromNow(1)) }),
+    ],
+    [
+      'เลขเอกสารเกินลำดับงาน 1 เลข',
+      'wrong_document_no',
+      () => {
+        const operation = sale(till);
+        operation.payload.document.docNo = operation.seq + 1;
+        return operation;
+      },
     ],
     ['วันที่ฐานข้อมูลไม่รับ', 'invalid_payload', () => sale(till, { businessDate: '0000-01-01' })],
     ['มีช่องที่ไม่รู้จัก', 'invalid_payload', withPayload(() => ({ shopId: other.shopId }))],
@@ -539,7 +588,12 @@ describe('ดึงข้อมูลร้าน', () => {
     expect([first?.shops, first?.taxProfiles, first?.staff].map((rows) => rows?.length)).toEqual([
       1, 1, 1,
     ]);
-    expect(first?.context.docSeries).toMatchObject([{ id: till.seriesId, docType: 'receipt' }]);
+    expect(first?.context.docSeries).toHaveLength(5);
+    expect(first?.context.docSeries).toContainEqual({
+      id: till.seriesId,
+      docType: 'receipt',
+      prefix: 'R01A',
+    });
     expect(first?.context.vatRates).toContainEqual({ effectiveFrom: '2026-10-01', rateBp: 700 });
     expect(JSON.stringify(pages)).not.toMatch(/cost|account/i);
 

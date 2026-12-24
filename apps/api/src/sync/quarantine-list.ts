@@ -1,4 +1,5 @@
 import {
+  formatDocumentNo,
   fromJsonNames,
   type QuarantineDetail,
   type QuarantinedItem,
@@ -7,7 +8,6 @@ import {
   quarantinedItemSchema,
 } from '@pos/core';
 import { AppError, type Database, type ShopTransaction } from '../platform/index.ts';
-import { receiptNo } from './receipt-no.ts';
 
 const PAGE_SIZE = 50;
 
@@ -73,7 +73,7 @@ const toItem = (row: ItemRow): QuarantinedItem =>
     occurredAt: row.occurred_at?.toISOString() ?? null,
     receivedAt: row.received_at.toISOString(),
     staffName: row.staff_name,
-    receiptNo: row.prefix && row.doc_no ? receiptNo(row.prefix, Number(row.doc_no)) : null,
+    receiptNo: row.prefix && row.doc_no ? formatDocumentNo(row.prefix, Number(row.doc_no)) : null,
     totalSatang: row.total_satang === null ? null : Number(row.total_satang),
   });
 

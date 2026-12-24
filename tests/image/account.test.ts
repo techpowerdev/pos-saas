@@ -413,6 +413,26 @@ describe('จับคู่เครื่อง', () => {
     expect(reply.body.code).toBe('code_limit');
   });
 
+  const prefixesOf = async (deviceId: string) =>
+    (
+      await admin<{ prefix: string }>(
+        'SELECT prefix FROM pos.doc_series WHERE device_id = $1 ORDER BY prefix',
+        [deviceId],
+      )
+    ).map(({ prefix }) => prefix);
+
+  it('จับคู่แล้วได้ชุดเลขครบทุกชนิด จับคู่จุดเดิมซ้ำได้ชุดใหม่ และชุดเดิมยังอยู่', async () => {
+    const { owner, registerId } = await openShop();
+    const first = await enroll(owner, registerId);
+    const second = await enroll(owner, registerId);
+    expect(await prefixesOf(first.deviceId)).toEqual(['A01A', 'C01A', 'F01A', 'R01A', 'V01A']);
+    expect(await prefixesOf(second.deviceId)).toEqual(['A01B', 'C01B', 'F01B', 'R01B', 'V01B']);
+
+    const other = await openShop();
+    const { deviceId } = await enroll(other.owner, other.registerId);
+    expect(await prefixesOf(deviceId), 'แต่ละร้านนับแยกกัน').toContain('R01A');
+  });
+
   it('เครื่องใหม่แทนเครื่องเดิมทันที และเครื่องเดิมรู้ว่าถูกถอด', async () => {
     const { owner, registerId } = await openShop();
     const first = await enroll(owner, registerId);
@@ -445,6 +465,11 @@ describe('จับคู่เครื่อง', () => {
       devices.map(async (device) => (await device.get('/v1/device')).status),
     );
     expect(statuses.sort()).toEqual([200, 401]);
+    const prefixes = await Promise.all(replies.map((reply) => prefixesOf(reply?.body.deviceId)));
+    expect(prefixes.map((list) => list.find((prefix) => prefix.startsWith('R'))).sort()).toEqual([
+      'R01A',
+      'R01B',
+    ]);
   });
 
   it('ถอดเครื่องแล้วคำขอถัดไปถูกปฏิเสธ รวมถึงสิทธิ์เจ้าของที่เปิดค้างบนเครื่องนั้น', async () => {

@@ -11,6 +11,7 @@ const count = z.int().nonnegative();
  */
 const ACCEPTABLE_CODES: readonly SyncErrorCode[] = [
   'device_revoked',
+  'wrong_document_no',
   'wrong_time',
   'vat_rate_mismatch',
 ];

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   type BillInput,
   calculateBill,
+  type DocType,
   type OrderCreate,
   type PushedOperation,
   type PushResponse,
@@ -85,7 +86,14 @@ export async function addProduct(shopId: string): Promise<string> {
   return id;
 }
 
-let lastDocNo = 0;
+export async function seriesOf(deviceId: string, docType: DocType): Promise<string> {
+  const [series] = await admin<{ id: string }>(
+    'SELECT id FROM pos.doc_series WHERE device_id = $1 AND doc_type = $2',
+    [deviceId, docType],
+  );
+  return series?.id ?? '';
+}
+
 export function sale(
   till: Till,
   overrides: Partial<OrderCreate> = {},
@@ -101,9 +109,10 @@ export function sale(
   });
   const at = now();
   const soldAt = overrides.soldAt ?? at;
+  const seq = till.nextSeq();
   return {
     opId: randomUUID(),
-    seq: till.nextSeq(),
+    seq,
     type: 'order.create',
     entityId: randomUUID(),
     occurredAt: at,
@@ -141,7 +150,8 @@ export function sale(
       document: {
         id: randomUUID(),
         seriesId: till.seriesId,
-        docNo: ++lastDocNo,
+        // เลขสูงสุดที่เครื่องออกได้จริง
+        docNo: seq,
         docType: 'receipt',
         taxProfileId: till.taxProfileId,
         rdMachineCode: null,
@@ -179,16 +189,10 @@ export function createTills({ openShop, enroll }: Helpers) {
       owner: shop.owner,
       productId,
       taxProfileId: profile?.id ?? '',
-      seriesId: randomUUID(),
+      seriesId: await seriesOf(deviceId, 'receipt'),
       shiftId: randomUUID(),
       nextSeq: () => ++seq,
     };
-    // A5 เป็นคนสร้างชุดเลขจริง
-    await admin(
-      `INSERT INTO pos.doc_series (shop_id, id, register_id, device_id, doc_type, prefix)
-       VALUES ($1, $2, $3, $4, 'receipt', $5)`,
-      [till.shopId, till.seriesId, till.registerId, deviceId, `R${deviceId.slice(-8)}`],
-    );
     expect(await sendOne(till, shiftOpen(till))).toMatchObject({ status: 'applied' });
     return till;
   }

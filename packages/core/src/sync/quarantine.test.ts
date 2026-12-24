@@ -3,9 +3,11 @@ import { resolveQuarantineSchema, waivedCodes } from './quarantine.ts';
 
 it('รับเรื่องหนึ่งข้ามเรื่องนั้นและเรื่องที่ตรวจก่อน ไม่ข้ามเรื่องที่ตรวจทีหลัง', () => {
   expect(waivedCodes('device_revoked')).toEqual(['device_revoked']);
-  expect(waivedCodes('wrong_time')).toEqual(['device_revoked', 'wrong_time']);
+  expect(waivedCodes('wrong_document_no')).toEqual(['device_revoked', 'wrong_document_no']);
+  expect(waivedCodes('wrong_time')).toEqual(['device_revoked', 'wrong_document_no', 'wrong_time']);
   expect(waivedCodes('vat_rate_mismatch')).toEqual([
     'device_revoked',
+    'wrong_document_no',
     'wrong_time',
     'vat_rate_mismatch',
   ]);
