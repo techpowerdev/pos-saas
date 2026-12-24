@@ -1,0 +1,134 @@
+import {
+  type CreateShop,
+  deviceProfileSchema,
+  enrolledSchema,
+  enrollmentCodeSchema,
+  fromJsonNames,
+  meSchema,
+  otpChallengeSchema,
+  registerListSchema,
+  registerSchema,
+  staffListSchema,
+  staffSchema,
+  toJsonNames,
+} from '@pos/core';
+import { LocalError } from '../sync/index.ts';
+import { deviceStore } from './device-store.ts';
+
+export class ApiError extends Error {
+  override name = 'ApiError';
+  /** offline คือไปไม่ถึงเซิร์ฟเวอร์ หรือเซิร์ฟเวอร์ใช้งานไม่ได้ชั่วคราว */
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const offline = () => new ApiError('offline', 'ต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจอินเทอร์เน็ตแล้วลองใหม่');
+
+/** ข้อความที่แสดงได้ของข้อผิดพลาดใด ๆ */
+export function messageOf(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  if (!(error instanceof LocalError)) return 'ทำรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
+  return error.code === 'storage_full'
+    ? 'พื้นที่ในเครื่องเต็ม กรุณาลบไฟล์ที่ไม่ใช้แล้วลองใหม่'
+    : 'ใช้ที่เก็บข้อมูลในเครื่องไม่ได้ กรุณาปิดแล้วเปิดแอปใหม่';
+}
+
+type Schema<T> = { parse(value: unknown): T };
+const done: Schema<void> = { parse: () => undefined };
+
+/** 5xx ที่ API ตั้งใจตอบ นอกนั้นคือเซิร์ฟเวอร์หรือฐานข้อมูลใช้งานไม่ได้ เครื่องต้องทำงานเองต่อได้ */
+const expected5xx = ['sms_failed', 'try_again'];
+
+async function send<T>(
+  schema: Schema<T>,
+  method: string,
+  url: string,
+  body?: object,
+  timeoutMs = 15_000,
+): Promise<T> {
+  let response: Response;
+  let result: unknown;
+  try {
+    response = await fetch(url, {
+      method,
+      signal: AbortSignal.timeout(timeoutMs),
+      ...(body && {
+        body: JSON.stringify(toJsonNames(body)),
+        headers: { 'content-type': 'application/json' },
+      }),
+    });
+    result = fromJsonNames(await response.json());
+  } catch {
+    throw offline();
+  }
+  if (response.ok) return schema.parse(result);
+  const { code, message } = result as { code?: string; message?: string };
+  if (response.status >= 500 && !expected5xx.includes(code ?? '')) throw offline();
+  // บันทึกไม่ได้ก็ยังต้องบอกว่าเครื่องถูกถอด
+  if (code === 'device_revoked') await deviceStore.markRevoked().catch(() => {});
+  throw new ApiError(code ?? 'unknown', message ?? messageOf(null));
+}
+
+let ending: Promise<void> | null = null;
+/** รวมคำสั่งที่ซ้อนกันเป็นครั้งเดียว คำตอบที่มาช้าจึงไม่ลบ session ที่เพิ่งเริ่มใหม่ */
+const logout = () => {
+  ending ??= send(done, 'POST', '/v1/auth/logout', undefined, 5000)
+    .then(() => deviceStore.setOwnerMustEnd(false))
+    .finally(() => {
+      ending = null;
+    });
+  return ending;
+};
+
+/** ล็อกหน้าจอตอนไม่มีเน็ตแล้ว สิทธิ์เจ้าของต้องจบก่อนคำขออื่นเมื่อเน็ตกลับมา */
+const call: typeof send = async (schema, method, url, body, timeoutMs) => {
+  if (deviceStore.ownerMustEnd()) await logout();
+  return send(schema, method, url, body, timeoutMs);
+};
+
+export const api = {
+  me: () => call(meSchema, 'GET', '/v1/me'),
+  requestOtp: (phone: string) => call(otpChallengeSchema, 'POST', '/v1/auth/otp', { phone }),
+  verifyOtp: (challengeId: string, code: string) =>
+    call(done, 'POST', '/v1/auth/otp/verify', { challengeId, code }),
+  /** รอไม่นาน เพราะตรวจในเครื่องแทนได้ */
+  ownerPin: (staffId: string, pin: string) =>
+    call(done, 'POST', '/v1/auth/pin', { staffId, pin }, 5000),
+  /** จบสิทธิ์เจ้าของ ถ้าไม่มีเน็ตจะจบก่อนคำขอถัดไป */
+  async endOwner() {
+    deviceStore.setOwnerMustEnd(true);
+    await logout().catch(() => {});
+  },
+  createShop: (shop: CreateShop) => call(done, 'POST', '/v1/shops', shop),
+  device: () => call(deviceProfileSchema, 'GET', '/v1/device'),
+  async enroll(target: { code: string } | { registerId: string }) {
+    await deviceStore.requireSpace();
+    const body = { ...target, label: deviceLabel() };
+    await deviceStore.enroll(await call(enrolledSchema, 'POST', '/v1/devices/enroll', body));
+  },
+  registers: async () => (await call(registerListSchema, 'GET', '/v1/registers')).registers,
+  addRegister: (name: string) => call(registerSchema, 'POST', '/v1/registers', { name }),
+  enrollmentCode: (registerId: string) =>
+    call(enrollmentCodeSchema, 'POST', '/v1/devices/enrollment-codes', { registerId }),
+  revokeDevice: (id: string) => call(done, 'POST', `/v1/devices/${id}/revoke`),
+  staff: async () => (await call(staffListSchema, 'GET', '/v1/staff')).staff,
+  addStaff: (person: { name: string; pin: string }) =>
+    call(staffSchema, 'POST', '/v1/staff', person),
+  updateStaff: (id: string, change: { pin: string } | { archived: true }) =>
+    call(staffSchema, 'PATCH', `/v1/staff/${id}`, change),
+};
+
+/** ให้เจ้าของจำได้ว่าเป็นเครื่องไหน เช่น "Android Chrome" */
+function deviceLabel(): string {
+  const agent = navigator.userAgent;
+  const system = /Android|iPhone|iPad|Windows|Macintosh|CrOS|Linux/.exec(agent)?.[0] ?? 'เครื่อง';
+  const browser = /Edg|SamsungBrowser|Firefox|Chrome|Safari/.exec(agent)?.[0] ?? '';
+  const names: Record<string, string> = { Macintosh: 'Mac', CrOS: 'Chromebook', Edg: 'Edge' };
+  return [system, browser]
+    .map((name) => names[name] ?? name)
+    .join(' ')
+    .trim();
+}

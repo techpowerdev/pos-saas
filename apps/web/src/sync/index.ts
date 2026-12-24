@@ -1,5 +1,19 @@
-export type { DeviceDatabase, EnrolledDevice, NewOperation, Operation } from './database.ts';
+export type {
+  DeviceAccess,
+  DeviceDatabase,
+  EnrolledDevice,
+  NewOperation,
+  Operation,
+  PinAttempts,
+} from './database.ts';
 export { enrollDevice, openCurrentDevice, type StorageStatus, storageStatus } from './device.ts';
+export {
+  changePinAttempts,
+  forgetDeviceAccess,
+  markDeviceRevoked,
+  readDeviceAccess,
+  saveDeviceProfile,
+} from './device-access.ts';
 export { LocalError, type LocalErrorCode } from './local-error.ts';
 export { countPending, readPending, recordOperations } from './operations.ts';
 export {

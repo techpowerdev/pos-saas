@@ -1,21 +1,23 @@
 import type { ApiError } from '@pos/core';
 import type { FastifyInstance } from 'fastify';
-import type { Database } from './database.ts';
 
-export function registerHealthRoutes(app: FastifyInstance, database: Database): void {
+export function registerHealthRoutes(
+  app: FastifyInstance,
+  databases: { ping(): Promise<void> }[],
+): void {
   // ไม่แตะฐานข้อมูล เพื่อไม่ให้โฮสต์รีสตาร์ต API ซ้ำ ๆ ตอนที่ปัญหาอยู่ที่ฐานข้อมูล
   app.get('/healthz', async () => ({ status: 'ok' }));
 
   app.get('/readyz', async (request, reply) => {
     try {
-      await database.ping();
+      await Promise.all(databases.map((database) => database.ping()));
       return { status: 'ok' };
     } catch (error) {
       request.log.warn({ err: error }, 'database is not usable');
       const body: ApiError = {
         code: 'database_unavailable',
         message: 'ต่อฐานข้อมูลไม่ได้',
-        request_id: request.id,
+        requestId: request.id,
       };
       return reply.status(503).send(body);
     }

@@ -10,12 +10,21 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | spec | [A2 ฐานข้อมูลที่แยกแต่ละร้าน](specs/platform/A2-tenant-database.md) | รอตรวจ |
 | spec | [T4 วางโครงโปรเจกต์](specs/platform/T4-project-setup.md) | รอตรวจ |
 | spec | [T5 ชิ้นส่วนหน้าจอกลาง](specs/platform/T5-ui-kit.md) | รอตรวจ |
+| ADR | [ชื่อช่องใน JSON เป็น snake_case](adr/platform/A1-03-json-names.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [กั้นข้อมูลร้านในฐานข้อมูล](adr/platform/A2-01-tenant-isolation.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [แก้โครงฐานข้อมูลด้วยไฟล์ SQL](adr/platform/A2-02-sql-migrations.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [เริ่มด้วย PWA](adr/platform/T4-01-pwa-first.md) | ยอมรับ |
 | ADR | [เทคโนโลยีหลัก](adr/platform/T4-02-core-stack.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [image เดียวและแบ่งโค้ดตามกลุ่ม](adr/platform/T4-03-single-image.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [CSS ธรรมดาและฟอนต์ในแอป](adr/platform/T5-01-plain-css.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
+
+## บัญชีร้านและสิทธิ์ (account)
+
+| ชนิด | เรื่อง | สถานะ |
+|---|---|---|
+| spec | [A1 สมัคร เข้าใช้ สิทธิ์ และจับคู่เครื่อง](specs/account/A1-signup-and-access.md) | ตรวจแล้ว รอรวม |
+| ADR | [ตัวตนสามแบบ และ PIN ไม่ใช่รหัสผ่านของเซิร์ฟเวอร์](adr/account/A1-01-three-identities.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
+| ADR | [เจ้าของเข้าใช้ด้วยรหัส SMS](adr/account/A1-02-sms-otp.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 
 ## ข้อมูลในเครื่องและการส่งบิล (sync)
 

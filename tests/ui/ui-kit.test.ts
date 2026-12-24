@@ -1,29 +1,14 @@
-import { fileURLToPath } from 'node:url';
-import axe from 'axe-core';
-import { type Browser, chromium, type Locator, type Page } from 'playwright';
-import { createServer, type ViteDevServer } from 'vite';
+import type { Locator, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { expectAccessible, startWeb } from './web.ts';
 
-let server: ViteDevServer;
-let browser: Browser;
-let origin: string;
+let web: Awaited<ReturnType<typeof startWeb>>;
 let page: Page;
 
 beforeAll(async () => {
-  server = await createServer({
-    root: fileURLToPath(new URL('../../apps/web', import.meta.url)),
-    server: { port: 0 },
-    logLevel: 'error',
-  });
-  await server.listen();
-  origin = new URL(server.resolvedUrls?.local[0] ?? '').origin;
-  browser = await chromium.launch();
+  web = await startWeb();
 });
-
-afterAll(async () => {
-  await browser?.close();
-  await server?.close();
-});
+afterAll(() => web?.close());
 
 const requests: string[] = [];
 const pageErrors: Error[] = [];
@@ -31,10 +16,10 @@ const pageErrors: Error[] = [];
 beforeEach(async () => {
   requests.length = 0;
   pageErrors.length = 0;
-  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page = await web.browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on('request', (request) => requests.push(request.url()));
   page.on('pageerror', (error) => pageErrors.push(error));
-  await page.goto(`${origin}/ui.html`);
+  await page.goto(`${web.origin}/ui.html`);
   await button('รับเงิน 270.00').waitFor();
   await page.evaluate(() => document.fonts.ready);
 });
@@ -122,7 +107,7 @@ describe('ตัวอักษร', () => {
       [...document.fonts].filter((font) => font.status === 'loaded').map((font) => font.family),
     );
     expect(loaded.map((family) => family.replaceAll('"', ''))).toEqual(['Anuphan', 'Anuphan']);
-    expect(requests.filter((url) => new URL(url).origin !== origin)).toEqual([]);
+    expect(requests.filter((url) => new URL(url).origin !== web.origin)).toEqual([]);
   });
 
   it('ตัวเลขทุกตัวกว้างเท่ากัน', async () => {
@@ -212,46 +197,11 @@ describe.each([360, 600, 960, 1280])('จอกว้าง %i px', (width) => {
     // เปิดแถบย้อนกลับไว้ด้วย เพื่อให้ถูกวัดพร้อมกัน
     await button('ลบ เค้กส้ม').click();
 
-    const { overflowing, small } = await page.evaluate(() => {
-      const describe = (element: Element) =>
-        element.getAttribute('aria-label') ?? element.textContent ?? '';
-      const visible = [...document.querySelectorAll('button, input')].filter(
-        (element) => element.getClientRects().length > 0,
-      );
-      return {
-        overflowing: [...document.querySelectorAll('body *')]
-          .filter(
-            (element) =>
-              element.getBoundingClientRect().right > innerWidth + 0.5 ||
-              (element instanceof HTMLElement &&
-                element.tagName !== 'INPUT' &&
-                element.scrollWidth > element.clientWidth + 1 &&
-                element.clientWidth > 0),
-          )
-          .map(describe),
-        small: visible
-          .filter((element) => {
-            const box = element.tagName === 'INPUT' ? element.parentElement : element;
-            const { width, height } = (box ?? element).getBoundingClientRect();
-            return width < 48 || height < 48;
-          })
-          .map(describe),
-      };
-    });
-    expect(overflowing).toEqual([]);
-    expect(small).toEqual([]);
+    await expectAccessible(page);
 
     const nav = await page.getByRole('navigation').boundingBox();
     if (width < 960) expect((nav?.y ?? 0) + (nav?.height ?? 0)).toBe(800);
     else expect(nav).toMatchObject({ x: 12, y: 12, width: 92 });
-
-    await page.evaluate(axe.source);
-    const violations = await page.evaluate(async () => {
-      const runner = (window as unknown as { axe: typeof axe }).axe;
-      const result = await runner.run({ runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] });
-      return result.violations.map(({ id, nodes }) => ({ id, nodes: nodes.map((n) => n.html) }));
-    });
-    expect(violations).toEqual([]);
 
     // เนื้อหาเลื่อนอยู่ในโครงหน้า จึงขยายจอให้สูงพอเพื่อให้ภาพเห็นครบ
     const height = await page

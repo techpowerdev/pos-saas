@@ -1,0 +1,233 @@
+import type { Register } from '@pos/core';
+import { useCallback, useEffect, useState } from 'react';
+import { Button, Card, Dialog, Notice, TextField } from '../platform/index.ts';
+import styles from './account.module.css';
+import { api } from './api.ts';
+import { useOwnerTask } from './owner-task.tsx';
+import { Form } from './screen.tsx';
+import { clockText, lastSeenText, pendingText } from './texts.ts';
+
+type Open =
+  | { type: 'replace' | 'revoke'; register: Register; device: NonNullable<Register['device']> }
+  | { type: 'code'; register: Register; code: string; expiresAt: string }
+  | { type: 'add' };
+
+type DevicesPageProps = {
+  /** null คือเปิดบนเครื่องของเจ้าของที่ยังไม่ได้จับคู่ จึงเลือกขายด้วยเครื่องนี้ได้ */
+  currentDeviceId: string | null;
+  onEnded: () => void;
+  onEnrolled: () => void;
+};
+
+export function DevicesPage({ currentDeviceId, onEnded, onEnrolled }: DevicesPageProps) {
+  const [registers, setRegisters] = useState<Register[] | null>(null);
+  const [open, setOpen] = useState<Open | null>(null);
+  const [name, setName] = useState('');
+  const { busy, error, run, confirm } = useOwnerTask(onEnded);
+
+  const load = useCallback(async () => setRegisters(await api.registers()), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: โหลดครั้งเดียวเมื่อเปิดหน้า
+  useEffect(() => {
+    run(load);
+  }, []);
+
+  const createCode = (register: Register) =>
+    run(async () => {
+      setOpen(null);
+      const { code, expiresAt } = await api.enrollmentCode(register.id);
+      setOpen({ type: 'code', register, code, expiresAt: expiresAt });
+    });
+
+  return (
+    <>
+      <h1>เครื่องขาย</h1>
+      <p className={styles.lead}>จุดคิดเงินหนึ่งจุดใช้ได้ทีละหนึ่งเครื่อง</p>
+      {error && <Notice tone="error">{error}</Notice>}
+      {registers?.map((register) => {
+        const { device } = register;
+        return (
+          <Card key={register.id}>
+            <div className={styles.item}>
+              <div>
+                <h2>{register.name}</h2>
+                {device ? (
+                  <p className={styles.detail}>
+                    {device.label}
+                    {device.id === currentDeviceId && ' (เครื่องนี้)'}
+                    <br />
+                    {lastSeenText(device.lastSeenAt)}
+                    <br />
+                    {pendingText(device.pendingOps)}
+                  </p>
+                ) : (
+                  <p className={styles.detail}>ยังไม่มีเครื่อง</p>
+                )}
+              </div>
+              <div className={styles.actions}>
+                {device ? (
+                  <>
+                    <Button
+                      disabled={busy}
+                      onClick={() => setOpen({ type: 'replace', register, device })}
+                    >
+                      เปลี่ยนเครื่อง
+                    </Button>
+                    <Button
+                      variant="danger"
+                      disabled={busy}
+                      onClick={() => setOpen({ type: 'revoke', register, device })}
+                    >
+                      ถอดเครื่อง
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button disabled={busy} onClick={() => createCode(register)}>
+                      สร้างรหัสจับคู่
+                    </Button>
+                    {currentDeviceId === null && (
+                      <Button
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            await api.enroll({ registerId: register.id });
+                            onEnrolled();
+                          })
+                        }
+                      >
+                        ขายด้วยเครื่องนี้
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </Card>
+        );
+      })}
+      {registers && (
+        <Button disabled={busy} onClick={() => setOpen({ type: 'add' })}>
+          เพิ่มจุดคิดเงิน
+        </Button>
+      )}
+
+      {open?.type === 'replace' && (
+        <Dialog title={`เปลี่ยนเครื่องที่ ${open.register.name}`} onClose={() => setOpen(null)}>
+          <p>
+            เครื่องเดิม: {lastSeenText(open.device.lastSeenAt)} {pendingText(open.device.pendingOps)}
+          </p>
+          <Notice>
+            ให้เครื่องเดิมต่อเน็ตและส่งบิลให้ครบก่อน บิลที่ยังไม่ส่งจะไม่ย้ายไปเครื่องใหม่
+            เครื่องเดิมขายต่อได้จนกว่าเครื่องใหม่จะใส่รหัส
+          </Notice>
+          <Button variant="next" disabled={busy} onClick={() => createCode(open.register)}>
+            สร้างรหัสสำหรับเครื่องใหม่
+          </Button>
+        </Dialog>
+      )}
+      {open?.type === 'revoke' && (
+        <Dialog title={`ถอดเครื่องออกจาก ${open.register.name}`} onClose={() => setOpen(null)}>
+          <p>
+            {open.device.label}: {lastSeenText(open.device.lastSeenAt)}{' '}
+            {pendingText(open.device.pendingOps)}
+          </p>
+          <Notice tone="error">
+            เครื่องนี้จะส่งบิลขึ้นระบบไม่ได้อีก และต้องจับคู่ใหม่จึงใช้ขายได้ บิลที่ค้างยังอยู่ในเครื่องนั้น
+          </Notice>
+          <Button
+            variant="danger"
+            disabled={busy}
+            onClick={() => {
+              const { id } = open.device;
+              run(async () => {
+                setOpen(null);
+                await api.revokeDevice(id);
+                if (id === currentDeviceId) onEnded();
+                else await load();
+              });
+            }}
+          >
+            ถอดเครื่อง
+          </Button>
+        </Dialog>
+      )}
+      {open?.type === 'code' && (
+        <PairingCode
+          code={open.code}
+          expiresAt={open.expiresAt}
+          register={open.register}
+          onClose={() => {
+            setOpen(null);
+            run(load);
+          }}
+        />
+      )}
+      {open?.type === 'add' && (
+        <Dialog title="เพิ่มจุดคิดเงิน" onClose={() => setOpen(null)}>
+          <Form
+            submit="เพิ่ม"
+            busy={busy}
+            disabled={name.trim() === ''}
+            error={error}
+            onSubmit={() =>
+              run(async () => {
+                await api.addRegister(name);
+                setOpen(null);
+                setName('');
+                await load();
+              })
+            }
+          >
+            <TextField
+              label="ชื่อจุดคิดเงิน"
+              hint="เช่น เคาน์เตอร์หน้า"
+              value={name}
+              maxLength={120}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </Form>
+        </Dialog>
+      )}
+      {confirm}
+    </>
+  );
+}
+
+type PairingCodeProps = {
+  code: string;
+  expiresAt: string;
+  register: Register;
+  onClose: () => void;
+};
+
+/** แสดงรหัส และบอกเมื่อเครื่องใหม่จับคู่แล้ว */
+function PairingCode({ code, expiresAt, register, onClose }: PairingCodeProps) {
+  const [paired, setPaired] = useState<string | null>(null);
+  const previousId = register.device?.id;
+
+  useEffect(() => {
+    if (paired) return;
+    const timer = setInterval(async () => {
+      if (Date.parse(expiresAt) < Date.now()) return clearInterval(timer);
+      const registers = await api.registers().catch(() => []);
+      const device = registers.find((item) => item.id === register.id)?.device;
+      if (device && device.id !== previousId) setPaired(device.label);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [paired, expiresAt, register.id, previousId]);
+
+  return (
+    <Dialog title={`จับคู่เครื่องกับ ${register.name}`} onClose={onClose}>
+      <div role="status">{paired && <Notice icon="ok">จับคู่กับ {paired} แล้ว</Notice>}</div>
+      {!paired && (
+        <>
+          <p>เปิดแอปในเครื่องที่จะใช้ขาย เลือก “จับคู่เครื่องนี้กับร้าน” แล้วใส่รหัสนี้</p>
+          <p className={styles.code}>
+            {code.slice(0, 4)}-{code.slice(4)}
+          </p>
+          <p>ใช้ได้ครั้งเดียว ถึงเวลา {clockText(expiresAt)} น.</p>
+        </>
+      )}
+    </Dialog>
+  );
+}

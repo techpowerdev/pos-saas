@@ -1,0 +1,302 @@
+import type { DeviceProfile } from '@pos/core';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Button, Notice } from '../platform/index.ts';
+import styles from './account.module.css';
+import { ApiError, api, messageOf } from './api.ts';
+import { CreateShopSteps } from './create-shop.tsx';
+import { deviceStore } from './device-store.ts';
+import { DevicesPage } from './devices-page.tsx';
+import { ChooseDevice, PairDevice, RevokedDevice } from './enroll.tsx';
+import { LockScreen, type Seller } from './lock-screen.tsx';
+import { PhoneSignIn } from './phone-sign-in.tsx';
+import { Screen } from './screen.tsx';
+import { StaffPage } from './staff-page.tsx';
+import { roleNames } from './texts.ts';
+
+type View =
+  | { name: 'loading' | 'sign-in' | 'create-shop' | 'revoked' }
+  | { name: 'pair'; dataLost: boolean }
+  | { name: 'choose-device'; usesFirstPin: boolean }
+  | { name: 'failed'; message: string }
+  | { name: 'owner'; shopName: string }
+  | { name: 'device'; profile: DeviceProfile };
+
+/** ตัดสินว่าเปิดแอปแล้วต้องเจอหน้าไหน จากตัวตนที่เซิร์ฟเวอร์เห็น หรือจากที่เครื่องจำไว้ตอนไม่มีเน็ต */
+async function findView(justSignedIn: boolean): Promise<View> {
+  try {
+    const { device, owner } = await api.me();
+    // ฐานข้อมูลของเครื่องนี้หายไปแล้ว ขายต่อด้วยรหัสเครื่องเดิมไม่ได้เพราะลำดับงานจะซ้ำ
+    const dataLost =
+      device?.status === 'active' && device.deviceId !== (await deviceStore.deviceId());
+    if (device?.status === 'active' && !dataLost) {
+      const profile = await api.device();
+      await deviceStore.saveProfile(profile);
+      return { name: 'device', profile };
+    }
+    if (device?.status === 'revoked') await deviceStore.markRevoked();
+    else await deviceStore.forget();
+    // เครื่องที่ข้อมูลหายไม่มีหน้าล็อกกัน สิทธิ์เจ้าของที่ค้างอยู่จึงใช้ไม่ได้ ต้องเพิ่งยืนยันเบอร์
+    if (dataLost && !(owner && justSignedIn)) {
+      if (owner) await api.endOwner();
+      return { name: 'pair', dataLost };
+    }
+    if (owner?.shop) return { name: 'owner', shopName: owner.shop.name };
+    if (owner) return { name: 'create-shop' };
+    return { name: device ? 'revoked' : 'sign-in' };
+  } catch (error) {
+    const offline = error instanceof ApiError && error.code === 'offline';
+    return (offline && (await storedView())) || { name: 'failed', message: messageOf(error) };
+  }
+}
+
+/** หน้าที่เครื่องจำไว้ ใช้ได้โดยไม่ต้องรอเซิร์ฟเวอร์ */
+async function storedView(): Promise<View | null> {
+  const { profile, revoked } = await deviceStore.access();
+  if (revoked) return { name: 'revoked' };
+  return profile && { name: 'device', profile };
+}
+
+const refreshMs = 60_000;
+
+export function AccountApp() {
+  const [view, setView] = useState<View>({ name: 'loading' });
+  const goPair = () => setView({ name: 'pair', dataLost: false });
+  const load = useCallback(async (justSignedIn: boolean) => {
+    // เปิดหน้าล็อกจากข้อมูลในเครื่องทันที แล้วค่อยปรับตามเซิร์ฟเวอร์
+    const stored = await storedView().catch(() => null);
+    if (stored?.name === 'device') setView(stored);
+    setView(await findView(justSignedIn));
+  }, []);
+  const start = useCallback(() => load(false), [load]);
+  useEffect(() => {
+    start();
+  }, [start]);
+
+  switch (view.name) {
+    case 'loading':
+      return (
+        <main className={styles.screen}>
+          <p role="status">กำลังเปิดแอป</p>
+        </main>
+      );
+    case 'failed':
+      return (
+        <Screen title="เปิดแอปไม่สำเร็จ" lead={view.message}>
+          <Button variant="next" onClick={start}>
+            ลองใหม่
+          </Button>
+        </Screen>
+      );
+    case 'sign-in':
+      return (
+        <Screen
+          step={1}
+          title="ใส่เบอร์โทรของเจ้าของร้าน"
+          lead="เราจะส่งรหัส 6 ตัวทาง SMS ใช้ได้ทั้งสมัครใหม่และเข้าร้านเดิม ไม่ต้องตั้งรหัสผ่าน"
+        >
+          <PhoneSignIn onDone={() => load(true)} />
+          <Button onClick={goPair}>จับคู่เครื่องนี้กับร้าน</Button>
+        </Screen>
+      );
+    case 'pair':
+      return (
+        <PairDevice
+          dataLost={view.dataLost}
+          onDone={start}
+          onOwner={() => setView({ name: 'sign-in' })}
+        />
+      );
+    case 'create-shop':
+      return (
+        <CreateShopSteps
+          onDone={(usesFirstPin) => setView({ name: 'choose-device', usesFirstPin })}
+        />
+      );
+    case 'choose-device':
+      return <ChooseDevice usesFirstPin={view.usesFirstPin} onEnrolled={start} onOther={start} />;
+    case 'revoked':
+      return <RevokedDevice onPair={goPair} />;
+    case 'owner':
+      return (
+        <OwnerPages
+          title={view.shopName}
+          detail="เครื่องของเจ้าของ"
+          currentDeviceId={null}
+          onEnded={start}
+          onStaffChanged={async () => {}}
+          exit={
+            <Button
+              onClick={async () => {
+                await api.endOwner();
+                start();
+              }}
+            >
+              ออกจากระบบ
+            </Button>
+          }
+        />
+      );
+    case 'device':
+      return (
+        <DeviceApp
+          profile={view.profile}
+          onProfile={(profile) => setView({ name: 'device', profile })}
+          onRevoked={() => setView({ name: 'revoked' })}
+        />
+      );
+  }
+}
+
+type DeviceAppProps = {
+  profile: DeviceProfile;
+  onProfile: (profile: DeviceProfile) => void;
+  onRevoked: () => void;
+};
+
+/** เครื่องขายที่จับคู่แล้ว ล็อกไว้จนกว่าจะใส่ PIN */
+function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
+  const [seller, setSeller] = useState<Seller | null>(null);
+
+  const refresh = async () => {
+    try {
+      const latest = await api.device();
+      await deviceStore.saveProfile(latest);
+      onProfile(latest);
+      // คนที่ถูกเลิกใช้ออกจากเครื่องทันทีที่เครื่องรู้
+      setSeller((now) => (latest.staff.some((person) => person.id === now?.id) ? now : null));
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'device_revoked') onRevoked();
+    }
+  };
+  // แท็บเล็ตที่เปิดค้างไว้ต้องรู้ว่าถูกถอด หรือมีคนเลิกใช้หรือเปลี่ยน PIN แล้ว
+  const latestRefresh = useRef(refresh);
+  useEffect(() => {
+    latestRefresh.current = refresh;
+  });
+  useEffect(() => {
+    const run = () => {
+      if (document.visibilityState === 'visible') latestRefresh.current();
+    };
+    const timer = setInterval(run, refreshMs);
+    window.addEventListener('online', run);
+    document.addEventListener('visibilitychange', run);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('online', run);
+      document.removeEventListener('visibilitychange', run);
+    };
+  }, []);
+
+  const lock = () => {
+    setSeller(null);
+    refresh();
+  };
+  if (!seller) {
+    return (
+      <LockScreen
+        profile={profile}
+        onOpen={(opened) => {
+          setSeller(opened);
+          // PIN คนขายตรวจในเครื่อง จึงถามเซิร์ฟเวอร์ตามหลังโดยไม่ให้คนขายรอ
+          refresh();
+        }}
+        onRevoked={onRevoked}
+        onProfileChange={refresh}
+      />
+    );
+  }
+
+  const exit = <Button onClick={lock}>เปลี่ยนคนขาย</Button>;
+  const detail = `${profile.register.name}: ${seller.name} (${roleNames[seller.role]})`;
+  if (seller.role === 'owner' && seller.online) {
+    return (
+      <OwnerPages
+        title={profile.shop.name}
+        detail={detail}
+        currentDeviceId={profile.device.id}
+        onEnded={lock}
+        onStaffChanged={refresh}
+        exit={exit}
+      />
+    );
+  }
+  return (
+    <Page title={profile.shop.name} detail={detail} exit={exit}>
+      <h1>เข้าใช้แล้ว</h1>
+      <p className={styles.lead}>หน้าขายกำลังพัฒนา</p>
+      {seller.role === 'owner' && (
+        <Notice icon="cloud">ตอนนี้ไม่มีเน็ต จัดการเครื่องและพนักงานได้เมื่อต่อเน็ตแล้วใส่ PIN อีกครั้ง</Notice>
+      )}
+    </Page>
+  );
+}
+
+type OwnerPagesProps = {
+  title: string;
+  detail: string;
+  currentDeviceId: string | null;
+  onEnded: () => void;
+  onStaffChanged: () => Promise<void>;
+  exit: ReactNode;
+};
+
+function OwnerPages(props: OwnerPagesProps) {
+  const { title, detail, currentDeviceId, onEnded, onStaffChanged, exit } = props;
+  const [tab, setTab] = useState<'devices' | 'staff'>('devices');
+  const tabs = [
+    ['devices', 'เครื่องขาย'],
+    ['staff', 'พนักงาน'],
+  ] as const;
+  return (
+    <Page
+      title={title}
+      detail={detail}
+      exit={exit}
+      nav={
+        <nav className={styles.tabs} aria-label="เมนูเจ้าของ">
+          {tabs.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-current={tab === id ? 'page' : undefined}
+              onClick={() => setTab(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+      }
+    >
+      {tab === 'devices' ? (
+        <DevicesPage currentDeviceId={currentDeviceId} onEnded={onEnded} onEnrolled={onEnded} />
+      ) : (
+        <StaffPage onEnded={onEnded} onChanged={onStaffChanged} />
+      )}
+    </Page>
+  );
+}
+
+type PageProps = {
+  title: string;
+  detail: string;
+  exit: ReactNode;
+  nav?: ReactNode;
+  children: ReactNode;
+};
+
+/** โครงหน้าหลังเข้าใช้ ใช้จนกว่าจะมีหน้าขายและเมนูหลัก */
+function Page({ title, detail, exit, nav, children }: PageProps) {
+  return (
+    <div className={styles.page}>
+      <header className={styles.pageHead}>
+        <div>
+          <strong>{title}</strong>
+          <span>{detail}</span>
+        </div>
+        {exit}
+      </header>
+      {nav}
+      <main className={styles.pageBody}>{children}</main>
+    </div>
+  );
+}

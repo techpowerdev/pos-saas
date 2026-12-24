@@ -48,6 +48,12 @@ describe('ขอบเขตของกลุ่ม', () => {
     expect(checkBoundaries('apps/web/src/sync/database.ts', source)).toEqual([]);
   });
 
+  it('มีแค่ account ที่เข้าถึงบัญชีและ token ได้', () => {
+    const source = "import type { AuthDatabase } from '../platform/index.ts';";
+    expect(checkBoundaries(file, source).join()).toContain('account');
+    expect(checkBoundaries('apps/api/src/account/shops.ts', source)).toEqual([]);
+  });
+
   it('ไม่รับกลุ่มที่ไม่ได้ตกลงไว้', () => {
     expect(checkBoundaries('apps/api/src/helpers/x.ts', '')).toHaveLength(1);
   });

@@ -25,6 +25,11 @@ export function checkBoundaries(path: string, source: string): string[] {
     problems.push(`${path}: ไม่มีกลุ่ม "${from.group}" ใน scripts/lib/groups.ts`);
   }
 
+  const usesAuthDatabase = /\b(createAuthDatabase|AuthDatabase|withAuth)\b/.test(source);
+  if (usesAuthDatabase && from.group && !['platform', 'account'].includes(from.group)) {
+    problems.push(`${path}: มีเฉพาะกลุ่ม account ที่เข้าถึงบัญชีและ token ได้`);
+  }
+
   for (const [, , specifier = ''] of source.matchAll(importPattern)) {
     if (!specifier.startsWith('.')) {
       if (specifier.startsWith('@pos/') && specifier !== '@pos/core') {

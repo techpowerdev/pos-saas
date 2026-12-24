@@ -1,0 +1,289 @@
+import {
+  createRegisterSchema,
+  type DeviceProfile,
+  type Enrolled,
+  enrollmentCodeRequestSchema,
+  enrollSchema,
+  type Register,
+} from '@pos/core';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { AppError, type ShopTransaction } from '../platform/index.ts';
+import type { AccountDeps } from './account.ts';
+import { audit } from './audit.ts';
+import { clientNetwork } from './client-network.ts';
+import { clearCookie } from './cookies.ts';
+import { deviceOf, ownerOf, setDeviceCookie } from './identity.ts';
+import { count, deleteExpired, isFull, type Limit } from './rate-limit.ts';
+import { createToken, randomDigits } from './secrets.ts';
+import { endSession } from './sign-in.ts';
+import { parse } from './validate.ts';
+
+const tenMinutes = 10 * 60;
+const idParams = z.object({ id: z.guid() });
+const noRegister = () => new AppError(404, 'register_not_found', 'ไม่พบจุดคิดเงินนี้');
+
+export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
+  const { database, auth, keyed } = deps;
+
+  app.get('/v1/registers', { config: { access: 'owner' } }, async (request) => {
+    const registers = await database.withShop(ownerOf(request).shopId, async (tx) => {
+      const { rows } = await tx.query<{
+        id: string;
+        code: string;
+        name: string;
+        device_id: string | null;
+        label: string;
+        enrolled_at: Date;
+        last_seen_at: Date | null;
+        pending_ops: number;
+      }>(
+        `SELECT r.id, r.code, r.name, d.id AS device_id, d.label, d.enrolled_at, d.last_seen_at,
+                d.pending_ops
+         FROM pos.registers r
+         LEFT JOIN pos.devices d ON d.shop_id = r.shop_id AND d.register_id = r.id
+           AND d.revoked_at IS NULL
+         WHERE r.archived_at IS NULL ORDER BY r.code`,
+      );
+      return rows.map(
+        (row): Register => ({
+          id: row.id,
+          code: row.code,
+          name: row.name,
+          device: row.device_id
+            ? {
+                id: row.device_id,
+                label: row.label,
+                enrolledAt: row.enrolled_at.toISOString(),
+                lastSeenAt: row.last_seen_at?.toISOString() ?? null,
+                pendingOps: row.pending_ops,
+              }
+            : null,
+        }),
+      );
+    });
+    return { registers };
+  });
+
+  app.post('/v1/registers', { config: { access: 'owner-otp' } }, async (request, reply) => {
+    const { name } = parse(createRegisterSchema, request.body);
+    const { shopId, staffId } = ownerOf(request);
+    const register = await database.withShop(shopId, async (tx) => {
+      // ล็อกสาขาไว้ กดพร้อมกันสองครั้งจึงได้คนละเลข
+      const { rows: branches } = await tx.query<{ id: string }>(
+        'SELECT id FROM pos.branches WHERE archived_at IS NULL ORDER BY id LIMIT 1 FOR UPDATE',
+      );
+      // รวมจุดที่เลิกใช้แล้ว เพราะเลขจุดอยู่ในเลขเอกสาร จึงใช้ซ้ำไม่ได้
+      const { rows } = await tx.query<{ id: string; code: string }>(
+        `INSERT INTO pos.registers (shop_id, id, branch_id, code, name)
+         SELECT $1, uuidv7(), $2, lpad((max(code::int) + 1)::text, 2, '0'), $3
+         FROM pos.registers WHERE branch_id = $2 HAVING max(code::int) < 99
+         RETURNING id, code`,
+        [shopId, branches[0]?.id, name],
+      );
+      const added = rows[0];
+      if (!added) throw new AppError(409, 'register_limit', 'เพิ่มจุดคิดเงินได้ไม่เกิน 99 จุด');
+      await audit(tx, {
+        shopId,
+        staffId,
+        action: 'register.create',
+        entity: 'register',
+        entityId: added.id,
+        after: { code: added.code, name },
+      });
+      return { ...added, name, device: null } satisfies Register;
+    });
+    return reply.status(201).send(register);
+  });
+
+  app.post('/v1/devices/enrollment-codes', { config: { access: 'owner-otp' } }, async (request) => {
+    const { registerId } = parse(enrollmentCodeRequestSchema, request.body);
+    const { shopId, staffId } = ownerOf(request);
+    await database.withShop(shopId, (tx) => requireRegister(tx, registerId));
+
+    // ลบรหัสที่หมดอายุเพื่อให้เลขว่าง
+    await auth.withAuth(deleteExpired);
+    const code = randomDigits(8);
+    const expiresAt = await auth.withAuth(async (tx) => {
+      const lock = `enroll:${registerId}`;
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lock]);
+      // รหัสเก่าของจุดนี้ใช้ไม่ได้ทันที
+      await tx.query(
+        `DELETE FROM auth.device_enrollments
+         WHERE shop_id = $1 AND register_id = $2 AND used_at IS NULL`,
+        [shopId, registerId],
+      );
+      const { rows } = await tx.query<{ expires_at: Date }>(
+        `INSERT INTO auth.device_enrollments (code_hash, shop_id, register_id, created_by, expires_at)
+         VALUES ($1, $2, $3, $4, now() + interval '10 minutes')
+         ON CONFLICT DO NOTHING RETURNING expires_at`,
+        [keyed('enroll', code), shopId, registerId, staffId],
+      );
+      return rows[0]?.expires_at;
+    });
+    // บังเอิญซ้ำกับรหัสของร้านอื่นที่ยังใช้ได้ โอกาสราวหนึ่งในร้อยล้าน
+    if (!expiresAt) throw new AppError(503, 'try_again', 'สร้างรหัสไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    return { code, expiresAt: expiresAt.toISOString() };
+  });
+
+  app.post('/v1/devices/enroll', { config: { access: 'public' } }, async (request, reply) => {
+    const input = parse(enrollSchema, request.body);
+    if (request.identity.device?.status === 'active') {
+      throw new AppError(409, 'device_enrolled', 'เครื่องนี้จับคู่อยู่แล้ว ต้องให้เจ้าของถอดเครื่องก่อน');
+    }
+    const target =
+      'code' in input ? await useCode(request, input.code) : ownRegister(request, input.registerId);
+
+    const { deviceId, branchId } = await database.withShop(target.shopId, (tx) =>
+      replaceDevice(tx, { ...target, label: input.label }),
+    );
+    const { token, hash } = createToken();
+    await auth.withAuth(async (tx) => {
+      await tx.query(
+        'INSERT INTO auth.device_credentials (token_hash, shop_id, device_id) VALUES ($1, $2, $3)',
+        [hash, target.shopId, deviceId],
+      );
+      // คนขายรับเครื่องต่อได้โดยไม่ได้สิทธิ์เจ้าของติดไป
+      await endSession(tx, request);
+    });
+    clearCookie(reply, 'session');
+    setDeviceCookie(reply, token);
+    const body: Enrolled = {
+      shopId: target.shopId,
+      branchId,
+      registerId: target.registerId,
+      deviceId,
+    };
+    return reply.status(201).send(body);
+  });
+
+  type Target = { shopId: string; registerId: string; staffId: string | null };
+
+  function ownRegister(request: FastifyRequest, registerId: string): Target {
+    const { owner } = request.identity;
+    if (!owner?.shop || owner.method !== 'otp') {
+      throw new AppError(401, 'owner_required', 'กรุณาเข้าใช้ด้วยเบอร์โทรของเจ้าของก่อน');
+    }
+    return { ...owner.shop, registerId };
+  }
+
+  async function useCode(request: FastifyRequest, code: string): Promise<Target> {
+    const outcome = await auth.withAuth(async (tx) => {
+      const limits: Limit[] = [
+        { bucket: keyed('enroll-ip', clientNetwork(request.ip)), max: 10, seconds: tenMinutes },
+        { bucket: keyed('enroll-total'), max: 300, seconds: tenMinutes },
+      ];
+      for (const [index, limit] of limits.entries()) {
+        if (await isFull(tx, limit)) return index === 0 ? 'limit' : 'total';
+      }
+      // คำสั่งเดียวทั้งตรวจและใช้ สองเครื่องส่งพร้อมกันจึงสำเร็จเครื่องเดียว
+      const { rows } = await tx.query<{ shop_id: string; register_id: string; created_by: string }>(
+        `UPDATE auth.device_enrollments SET used_at = now()
+         WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()
+         RETURNING shop_id, register_id, created_by`,
+        [keyed('enroll', code)],
+      );
+      if (rows[0]) return rows[0];
+      for (const limit of limits) await count(tx, limit.bucket, limit.seconds);
+      return 'wrong';
+    });
+    if (typeof outcome === 'object') {
+      const { shop_id: shopId, register_id: registerId, created_by: staffId } = outcome;
+      return { shopId, registerId, staffId };
+    }
+    if (outcome === 'wrong') {
+      throw new AppError(400, 'code_wrong', 'รหัสไม่ถูกต้องหรือหมดอายุ กรุณาขอรหัสใหม่จากเจ้าของ');
+    }
+    if (outcome === 'total') request.log.error('too many wrong enrollment codes');
+    throw new AppError(429, 'code_limit', 'ใส่รหัสผิดหลายครั้งเกินไป กรุณารอ 10 นาที');
+  }
+
+  app.post('/v1/devices/:id/revoke', { config: { access: 'owner-otp' } }, async (request) => {
+    const { id } = parse(idParams, request.params);
+    const { shopId, staffId } = ownerOf(request);
+    await database.withShop(shopId, async (tx) => {
+      const { rows } = await tx.query<{ label: string; pending_ops: number; revoked: boolean }>(
+        `SELECT label, pending_ops, revoked_at IS NOT NULL AS revoked FROM pos.devices
+         WHERE id = $1 FOR UPDATE`,
+        [id],
+      );
+      const device = rows[0];
+      if (!device) throw new AppError(404, 'device_not_found', 'ไม่พบเครื่องนี้');
+      if (device.revoked) return;
+      await tx.query('UPDATE pos.devices SET revoked_at = now() WHERE id = $1', [id]);
+      await audit(tx, {
+        shopId,
+        staffId,
+        deviceId: id,
+        action: 'device.revoke',
+        entity: 'device',
+        entityId: id,
+        before: { label: device.label, pending_ops: device.pending_ops },
+      });
+    });
+    return { status: 'ok' };
+  });
+
+  app.get('/v1/device', { config: { access: 'device' } }, async (request) => {
+    const { shopId, deviceId, registerId } = deviceOf(request);
+    return database.withShop(shopId, async (tx): Promise<DeviceProfile> => {
+      const { rows } = await tx.query<{ profile: Omit<DeviceProfile, 'staff'> }>(
+        `SELECT jsonb_build_object(
+           'shop', jsonb_build_object('id', s.id, 'name', s.name, 'businessType', s.business_type),
+           'register', jsonb_build_object('id', r.id, 'branchId', r.branch_id,
+             'code', r.code, 'name', r.name),
+           'device', jsonb_build_object('id', d.id, 'label', d.label)) AS profile
+         FROM pos.shops s
+         JOIN pos.registers r ON r.shop_id = s.id AND r.id = $1
+         JOIN pos.devices d ON d.shop_id = s.id AND d.id = $2`,
+        [registerId, deviceId],
+      );
+      const { rows: staff } = await tx.query<DeviceProfile['staff'][number]>(
+        `SELECT id, name, role, pin_hash AS "pinHash" FROM pos.staff
+         WHERE archived_at IS NULL ORDER BY role DESC, id`,
+      );
+      if (!rows[0]) throw new Error('ไม่พบข้อมูลของเครื่อง');
+      return { ...rows[0].profile, staff };
+    });
+  });
+}
+
+async function requireRegister(tx: ShopTransaction, registerId: string, lock = false) {
+  const { rows } = await tx.query<{ branch_id: string }>(
+    `SELECT branch_id FROM pos.registers WHERE id = $1 AND archived_at IS NULL ${lock ? 'FOR UPDATE' : ''}`,
+    [registerId],
+  );
+  if (!rows[0]) throw noRegister();
+  return rows[0].branch_id;
+}
+
+/** จุดคิดเงินมีเครื่องที่ใช้งานได้เครื่องเดียว เครื่องเดิมจึงถูกถอดในการบันทึกเดียวกัน */
+async function replaceDevice(
+  tx: ShopTransaction,
+  target: { shopId: string; registerId: string; staffId: string | null; label: string },
+): Promise<{ deviceId: string; branchId: string }> {
+  const { shopId, registerId, staffId, label } = target;
+  const branchId = await requireRegister(tx, registerId, true);
+  const { rows: replaced } = await tx.query<{ id: string; label: string; pending_ops: number }>(
+    `UPDATE pos.devices SET revoked_at = now() WHERE register_id = $1 AND revoked_at IS NULL
+     RETURNING id, label, pending_ops`,
+    [registerId],
+  );
+  const { rows } = await tx.query<{ id: string }>(
+    `INSERT INTO pos.devices (shop_id, id, register_id, label, last_seen_at)
+     VALUES ($1, uuidv7(), $2, $3, now()) RETURNING id`,
+    [shopId, registerId, label],
+  );
+  const deviceId = rows[0]?.id ?? '';
+  await audit(tx, {
+    shopId,
+    staffId,
+    deviceId,
+    action: 'device.enroll',
+    entity: 'device',
+    entityId: deviceId,
+    before: { replaced: replaced[0] ?? null },
+    after: { label, register_id: registerId },
+  });
+  return { deviceId, branchId };
+}

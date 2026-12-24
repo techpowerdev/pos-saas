@@ -86,7 +86,7 @@ afterAll(() => Promise.all(openDatabases.map((database) => database.close())));
 
 it('กู้จากสำเนาสำรองแล้วข้อมูลตรงกันทุกตาราง', async () => {
   const restored = await fingerprint('tenant_restored');
-  expect(restored).toHaveLength(32 + 6 + 1 + 1);
+  expect(restored).toHaveLength(32 + 8 + 1 + 1);
   expect(restored).toEqual(await fingerprint('pos'));
 });
 
@@ -104,7 +104,10 @@ describe.each(['pos', 'tenant_restored'])('แยกข้อมูลร้า�
       const [row] = await queryAs<{ shops: number }>(
         'pos',
         name,
-        `SELECT count(DISTINCT ${key})::int AS shops FROM pos.${table}`,
+        `SELECT count(DISTINCT ${key})::int AS shops FROM pos.${table}
+         WHERE ${key} = ANY($1)`,
+        // ชุดทดสอบอื่นสร้างร้านของตัวเองในฐานเดียวกัน
+        [[idOf(cafe, 'shop'), idOf(grocery, 'shop')]],
       );
       expect(row?.shops, `${table} ไม่มีข้อมูลใน tests/fixtures`).toBe(2);
     }
