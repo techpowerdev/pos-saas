@@ -1,7 +1,8 @@
+import { usesQueue } from '@pos/core';
 import { useEffect, useState } from 'react';
 import { Button, Notice } from '../platform/index.ts';
 import {
-  type CartLine,
+  type Cart,
   type DeviceDatabase,
   readCatalog,
   readPullProgress,
@@ -16,12 +17,12 @@ import { loadCart } from './use-saved-cart.ts';
 
 type State =
   | { name: 'loading' | 'not-ready' | 'failed' }
-  | { name: 'ready'; catalog: Catalog; tax: TaxInfo; savedLines: readonly CartLine[] };
+  | { name: 'ready'; catalog: Catalog; tax: TaxInfo; hasChannel: boolean; savedCart: Cart };
 
 async function load(database: DeviceDatabase): Promise<State> {
   const { complete } = await readPullProgress(database);
   if (!complete) return { name: 'not-ready' };
-  const [rows, { shop, taxProfiles, context }, savedLines] = await Promise.all([
+  const [rows, { shop, taxProfiles, context }, savedCart] = await Promise.all([
     readCatalog(database),
     readShop(database),
     loadCart(database),
@@ -31,7 +32,8 @@ async function load(database: DeviceDatabase): Promise<State> {
     name: 'ready',
     catalog: buildCatalog(rows),
     tax: { timeZone: shop.timezone, taxProfiles, vatRates: context.vatRates },
-    savedLines,
+    hasChannel: usesQueue(shop),
+    savedCart,
   };
 }
 
@@ -56,7 +58,7 @@ function LoadedSale({ database }: { database: DeviceDatabase }) {
       setState((now) => {
         if (now.name !== 'ready') return loaded;
         // ขายอยู่แล้วรับสินค้าและภาษีชุดใหม่ ส่วนบิลที่ทำอยู่คงราคาเดิม
-        return loaded.name === 'ready' ? { ...loaded, savedLines: now.savedLines } : now;
+        return loaded.name === 'ready' ? { ...loaded, savedCart: now.savedCart } : now;
       });
     };
     const stop = watchShopData(database, reload, fail);
@@ -71,8 +73,8 @@ function LoadedSale({ database }: { database: DeviceDatabase }) {
   };
 
   if (state.name === 'ready') {
-    const { catalog, tax, savedLines } = state;
-    return <SalePage catalog={catalog} tax={tax} savedLines={savedLines} database={database} />;
+    const { name: _name, ...shop } = state;
+    return <SalePage {...shop} database={database} />;
   }
   if (state.name === 'loading') return <p className={styles.message}>กำลังเปิดหน้าขาย</p>;
   return (

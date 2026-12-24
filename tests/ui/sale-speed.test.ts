@@ -1,21 +1,46 @@
-import { type Browser, chromium } from 'playwright';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { type Browser, chromium, type Page } from 'playwright';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { startSaleTest } from './web.ts';
 
 let web: Awaited<ReturnType<typeof startSaleTest>>;
 let browser: Browser;
+let page: Page;
 
 beforeAll(async () => {
   web = await startSaleTest('sale-speed');
   browser = await chromium.launch();
 });
+beforeEach(async () => {
+  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+});
+// หน้าที่ยังเปิดอยู่แย่งซีพียูของข้อถัดไป
+afterEach(() => page.close());
 afterAll(async () => {
   await browser?.close();
   await web?.close();
 });
 
+/** หน่วงซีพียู 6 เท่า แล้วจดเวลาตั้งแต่แตะจนจอเปลี่ยน */
+async function measureClicks(): Promise<void> {
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+  await page.evaluate(() => {
+    const durations: number[] = [];
+    Object.assign(globalThis, { durations });
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (entry.name === 'click') durations.push(entry.duration);
+      }
+    }).observe({ type: 'event', durationThreshold: 16 } as PerformanceObserverInit);
+  });
+}
+
+const slowestClicks = async (): Promise<number[]> =>
+  (
+    await page.evaluate(() => (globalThis as unknown as { durations: number[] }).durations)
+  ).toSorted((a, b) => b - a);
+
 it('ร้านมีสินค้า 2,000 รายการ แตะแล้วจอเปลี่ยนภายใน 100 มิลลิวินาที เมื่อหน่วงซีพียู 6 เท่า', async () => {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await page.goto(`${web.url}?products=2000`);
   await page.getByRole('textbox', { name: 'ค้นหาสินค้า' }).waitFor();
   // ของชิ้นที่ยังขายอยู่ 20 อย่าง ใส่ 10 อย่างหลังไว้ก่อน แล้ววัดตอนแตะ 10 อย่างแรกซึ่งเห็นบนจอโดยไม่ต้องเลื่อน
@@ -35,17 +60,7 @@ it('ร้านมีสินค้า 2,000 รายการ แตะแ�
     points.push({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
   }
 
-  const session = await page.context().newCDPSession(page);
-  await session.send('Emulation.setCPUThrottlingRate', { rate: 6 });
-  await page.evaluate(() => {
-    const durations: number[] = [];
-    Object.assign(globalThis, { durations });
-    new PerformanceObserver((list) => {
-      for (const entry of list.getEntries()) {
-        if (entry.name === 'click') durations.push(entry.duration);
-      }
-    }).observe({ type: 'event', durationThreshold: 16 } as PerformanceObserverInit);
-  });
+  await measureClicks();
   for (let round = 0; round < 4; round += 1) {
     for (const { x, y } of points) {
       await page.mouse.click(x, y);
@@ -54,10 +69,7 @@ it('ร้านมีสินค้า 2,000 รายการ แตะแ�
   }
   await page.waitForTimeout(300);
 
-  const slow = await page.evaluate(
-    () => (globalThis as unknown as { durations: number[] }).durations,
-  );
-  slow.sort((a, b) => b - a);
+  const slow = await slowestClicks();
   console.log(
     `แตะ 40 ครั้ง จอเปลี่ยนช้าสุด ${slow.slice(0, 3)} มิลลิวินาที ค่ากลาง ${slow[20] ?? 'ไม่เกิน 16'}`,
   );
@@ -65,5 +77,26 @@ it('ร้านมีสินค้า 2,000 รายการ แตะแ�
   expect(await lines.locator('[aria-live="polite"]').filter({ hasText: /^4$/ }).count()).toBe(10);
   expect(slow.length).toBeGreaterThan(0);
   // ยอมให้เกินได้ 2 ครั้งใน 40 เพราะเครื่องที่รันชุดทดสอบอาจสะดุดเอง
+  expect(slow[2] ?? 0).toBeLessThanOrEqual(100);
+});
+
+it('หน้าต่างตัวเลือกเปิดภายใน 100 มิลลิวินาที เมื่อหน่วงซีพียู 6 เท่า', async () => {
+  await page.goto(`${web.url}?shop=cafe&products=2000`);
+  const latte = page.locator('[class*="gridScroll"]').getByRole('button', { name: 'ลาเต้เย็น' });
+  const tile = await latte.boundingBox();
+  if (!tile) throw new Error('ไม่เห็นสินค้าบนจอ');
+  await measureClicks();
+  for (let round = 0; round < 40; round += 1) {
+    await page.mouse.click(tile.x + tile.width / 2, tile.y + tile.height / 2);
+    await page.waitForTimeout(200);
+    expect(await page.getByRole('dialog').count()).toBe(1);
+    // ปิดด้วยแป้นพิมพ์ จึงวัดเฉพาะการแตะเมนู
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+  }
+  const slow = await slowestClicks();
+  console.log(`เปิดหน้าต่าง 40 ครั้ง ช้าสุด ${slow.slice(0, 3)} มิลลิวินาที ค่ากลาง ${slow[20] ?? 'ไม่เกิน 16'}`);
+  expect(slow.length).toBeGreaterThan(0);
+  // เกณฑ์เดียวกับการแตะสินค้าด้านบน
   expect(slow[2] ?? 0).toBeLessThanOrEqual(100);
 });

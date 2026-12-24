@@ -27,14 +27,22 @@ export type PullProgress = {
   complete: boolean;
 };
 
-const INITIAL_PROGRESS: PullProgress = { cursor: 0, complete: false };
+/** เพิ่มเมื่อแอปเก็บช่องใหม่ในแถวเดิม เช่น `isDefault` เครื่องที่อัปเดตแอปจะดึงข้อมูลร้านใหม่ทั้งหมดหนึ่งครั้ง */
+const ROWS_VERSION = 2;
+
+/** แถวที่แอปรุ่นก่อนเก็บไว้ยังขายต่อได้ระหว่างดึงใหม่ `complete` จึงคงเดิม */
+async function readProgress(database: DeviceDatabase): Promise<PullProgress> {
+  const saved = await database.readState('pull');
+  const cursor = saved?.rowsVersion === ROWS_VERSION ? saved.cursor : 0;
+  return { cursor, complete: saved?.complete ?? false };
+}
 
 /** ความคืบหน้าของการรับข้อมูลร้านลงเครื่อง */
 export function readPullProgress(database: DeviceDatabase): Promise<PullProgress> {
   return withLocalErrors(() =>
     database.transaction('r', database.state, async () => {
       await database.requireDevice();
-      return (await database.readState('pull')) ?? INITIAL_PROGRESS;
+      return readProgress(database);
     }),
   );
 }
@@ -60,7 +68,7 @@ export function applyPull(database: DeviceDatabase, response: unknown): Promise<
       const device = await database.requireActiveDevice();
       if (page.shopId !== device.shopId) throw new LocalError('wrong_shop');
       if (page.deviceId !== device.deviceId) throw new LocalError('wrong_device');
-      const current = (await database.readState('pull')) ?? INITIAL_PROGRESS;
+      const current = await readProgress(database);
       if (page.from !== current.cursor) return current;
 
       await database.shops.bulkPut(page.shops);
@@ -90,7 +98,7 @@ export function applyPull(database: DeviceDatabase, response: unknown): Promise<
       if (!context || Date.parse(page.serverTime) >= Date.parse(context.serverTime)) {
         await database.writeState('context', { ...page.context, serverTime: page.serverTime });
       }
-      await database.writeState('pull', next);
+      await database.writeState('pull', { ...next, rowsVersion: ROWS_VERSION });
       return next;
     });
   });

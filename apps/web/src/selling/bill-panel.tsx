@@ -2,6 +2,7 @@ import type { Bill } from '@pos/core';
 import { type ReactNode, useEffect, useRef } from 'react';
 import {
   Button,
+  ChoiceGroup,
   formatBaht,
   Icon,
   IconButton,
@@ -9,8 +10,8 @@ import {
   QuantityStepper,
   Snackbar,
 } from '../platform/index.ts';
-import type { CartLine } from '../sync/index.ts';
-import { formatQuantity } from './cart.ts';
+import type { CartChannel, CartLine } from '../sync/index.ts';
+import { formatQuantity, modifierNames } from './cart.ts';
 import styles from './sale.module.css';
 
 export type Snack = { message: string; onUndo?: () => void };
@@ -26,19 +27,28 @@ export type Totals =
   | { status: 'failed'; reason: keyof typeof FAILED_TEXTS }
   | { status: 'ok'; bill: Bill };
 
+const CHANNELS = [
+  { value: 'takeaway', label: 'กลับบ้าน' },
+  { value: 'dine_in', label: 'กินที่ร้าน' },
+] as const satisfies readonly { value: CartChannel; label: string }[];
+
 type BillPanelProps = {
   lines: readonly CartLine[];
+  /** `null` คือร้านนี้ไม่ใช้ */
+  channel: CartChannel | null;
   totals: Totals;
   snack: Snack | null;
   warning: ReactNode;
   onBack: () => void;
+  onChannel: (channel: CartChannel) => void;
   onQuantity: (id: number, qtyMilli: number) => void;
   onRemove: (line: CartLine) => void;
   onPay: () => void;
 };
 
 export function BillPanel(props: BillPanelProps) {
-  const { lines, totals, snack, warning, onBack, onQuantity, onRemove, onPay } = props;
+  const { lines, channel, totals, snack, warning } = props;
+  const { onBack, onChannel, onQuantity, onRemove, onPay } = props;
   const bill = totals.status === 'ok' ? totals.bill : null;
   const vatRateBp = bill?.vatRateBp ?? null;
 
@@ -58,6 +68,17 @@ export function BillPanel(props: BillPanelProps) {
           เพิ่มสินค้า
         </Button>
       </div>
+      {channel && (
+        <div className={styles.channel}>
+          <ChoiceGroup
+            label="กลับบ้านหรือกินที่ร้าน"
+            hideLabel
+            options={CHANNELS}
+            value={channel}
+            onChange={onChannel}
+          />
+        </div>
+      )}
       {lines.length === 0 ? (
         <div className={styles.emptyBill}>
           <strong>บิลยังว่าง</strong>
@@ -67,12 +88,16 @@ export function BillPanel(props: BillPanelProps) {
         <ul ref={list} className={styles.lines}>
           {lines.map((line, index) => {
             const amount = bill?.lines[index]?.netSatang;
+            const options = modifierNames(line);
+            // เมนูเดียวกันอยู่ได้หลายแถว ปุ่มจึงบอกตัวเลือกด้วย
+            const title = options ? `${line.name} ${options}` : line.name;
             return (
               <li key={line.id} className={styles.line}>
                 <div className={styles.lineHead}>
                   <span>{line.name}</span>
                   <span>{amount === undefined ? '–' : formatBaht(amount)}</span>
                 </div>
+                {options && <p className={styles.lineOptions}>{options}</p>}
                 <div className={styles.lineTools}>
                   {line.sellBy === 'weight' ? (
                     <span>
@@ -80,7 +105,7 @@ export function BillPanel(props: BillPanelProps) {
                     </span>
                   ) : (
                     <QuantityStepper
-                      name={line.name}
+                      name={title}
                       value={line.qtyMilli / 1000}
                       onChange={(value) => onQuantity(line.id, value * 1000)}
                     />
@@ -91,7 +116,7 @@ export function BillPanel(props: BillPanelProps) {
                   <span className={styles.lineRemove}>
                     <IconButton
                       icon="bin"
-                      label={`ลบ ${line.name}`}
+                      label={`ลบ ${title}`}
                       variant="plain"
                       size="small"
                       tone="bad"

@@ -3,8 +3,11 @@ import { Button, formatPrice } from '../platform/index.ts';
 import type { Product } from './catalog.ts';
 import styles from './sale.module.css';
 
-/** วาดเพิ่มครั้งละเท่านี้เมื่อเลื่อนใกล้ถึงท้าย ร้านที่มีสินค้าหลายพันจึงไม่ต้องวาดทั้งหมดทุกครั้ง */
-const PAGE_SIZE = 60;
+/**
+ * วาดเพิ่มครั้งละเท่านี้เมื่อเลื่อนใกล้ถึงท้าย ร้านที่มีสินค้าหลายพันจึงไม่ต้องวาดทั้งหมดทุกครั้ง
+ * ยิ่งวาดไว้มาก การเปิดหน้าต่างยิ่งช้า เพราะเบราว์เซอร์คำนวณหน้าตาของทุกชิ้นใหม่
+ */
+const PAGE_SIZE = 30;
 
 /** พยัญชนะตัวแรกของชื่อ เพราะสระหน้าอย่าง "เ" ตัวเดียวอ่านไม่รู้เรื่อง */
 const initialOf = (name: string) => /[ก-ฮA-Za-z0-9]/.exec(name)?.[0].toUpperCase() ?? '';
@@ -55,7 +58,8 @@ type GridProps = {
 };
 
 /** ใส่ `key` ใหม่เมื่อเปลี่ยนหมวดหรือคำค้น เพื่อเริ่มจากบนสุด */
-export function ProductGrid({ products, quantities, onPick, onClearSearch }: GridProps) {
+export const ProductGrid = memo(function ProductGrid(props: GridProps) {
+  const { products, quantities, onPick, onClearSearch } = props;
   const [limit, setLimit] = useState(PAGE_SIZE);
   const scroller = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -69,7 +73,7 @@ export function ProductGrid({ products, quantities, onPick, onClearSearch }: Gri
       ([entry]) => {
         if (entry?.isIntersecting) setLimit((now) => now + PAGE_SIZE);
       },
-      { root: scroller.current, rootMargin: '800px' },
+      { root: scroller.current, rootMargin: '600px' },
     );
     observer.observe(end.current);
     return () => observer.disconnect();
@@ -98,4 +102,4 @@ export function ProductGrid({ products, quantities, onPick, onClearSearch }: Gri
       {hasMore && <div ref={end} />}
     </div>
   );
-}
+});

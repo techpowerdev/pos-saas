@@ -251,6 +251,10 @@
   background: var(--paper);
 }
 
+.channel {
+  flex: none;
+}
+
 .emptyBill {
   display: flex;
   flex: 1;
@@ -304,6 +308,13 @@
   font-weight: 700;
 }
 
+.lineOptions {
+  margin: -6px 0 0;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
 .lineTools {
   display: flex;
   align-items: center;
@@ -332,6 +343,72 @@
   gap: 10px;
   color: var(--ink-2);
   font-size: 0.9375rem;
+}
+
+/* ตัวเลือกเมนู */
+
+.optionGroup {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.optionGroup legend {
+  max-width: 100%;
+  padding: 0 0 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.optionGroup small {
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.options > * {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+
+.optionName {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* เมนูที่มีหลายกลุ่มยาวเกินจอ ปุ่มใส่บิลต้องเห็นเสมอ ตัวเลขคือระยะขอบของหน้าต่าง */
+.optionsFoot {
+  position: sticky;
+  bottom: -22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: -22px;
+  padding: 12px 0 22px;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+  /* บังเงาของปุ่มที่เลื่อนอยู่ข้างหลังซึ่งล้นออกมาด้านข้าง */
+  box-shadow:
+    -8px 0 var(--paper),
+    8px 0 var(--paper);
+}
+
+.optionsAdd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.optionsAdd > button {
+  flex: 1 1 auto;
 }
 
 /* กล้อง */

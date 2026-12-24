@@ -488,12 +488,122 @@ describe('เก็บบิลที่ทำอยู่', () => {
   });
 });
 
+describe('ร้านกาแฟ', () => {
+  beforeEach(() => open('?shop=cafe'));
+  const latte = () => dialog('ลาเต้เย็น');
+  const option = (name: string | RegExp) => page.getByRole('dialog').getByRole('button', { name });
+  const add = () => option('ใส่บิล');
+  const isPicked = (name: string) =>
+    option(name === 'ปกติ' ? /^ปกติ/ : name).getAttribute('aria-pressed');
+  const isDisabled = (name: string) => option(name).getAttribute('aria-disabled');
+
+  it('เมนูปกติใส่บิลได้ใน 2 แตะ', async () => {
+    await tile('ลาเต้เย็น').click();
+    await add().click();
+    expect(await lines()).toEqual(['ลาเต้เย็น 65.00 ปกติ, หวานปกติ 1']);
+    await tile('คุกกี้').click();
+    expect(await lines()).toHaveLength(2);
+  });
+
+  it('แก้วใหญ่ หวานน้อย ไข่มุก สองแก้วได้ 170 บาท ตัวเลือกเหมือนกันรวมแถว ต่างกันแยกแถว', async () => {
+    const addLarge = async (...names: string[]) => {
+      await tile('ลาเต้เย็น').click();
+      for (const name of names) await option(name).click();
+      await add().click();
+    };
+    await tile('ลาเต้เย็น').click();
+    for (const name of ['ใหญ่', 'หวานน้อย', 'ไข่มุก', 'เพิ่มจำนวน']) await option(name).click();
+    await option('ใส่บิล 170.00').click();
+    await pay('170.00').waitFor();
+    // แตะคนละลำดับ
+    await addLarge('ไข่มุก', 'หวานน้อย', 'ใหญ่');
+    await addLarge('ใหญ่');
+    expect(await lines()).toEqual([
+      'ลาเต้เย็น 255.00 ใหญ่, หวานน้อย, ไข่มุก 3',
+      'ลาเต้เย็น 75.00 ใหญ่, หวานปกติ 1',
+    ]);
+    await button('ลบ ลาเต้เย็น ใหญ่, หวานปกติ').click();
+    expect(await lines()).toHaveLength(1);
+  });
+
+  it('กลุ่มที่เลือกได้อย่างเดียว หลายอย่าง และไม่บังคับ', async () => {
+    await tile('ลาเต้เย็น').click();
+    await option('ใหญ่').click();
+    expect([await isPicked('ใหญ่'), await isPicked('ปกติ')]).toEqual(['true', 'false']);
+    await option('ใหญ่').click();
+    expect(await isPicked('ใหญ่')).toBe('true');
+    await option('เพิ่มช็อตกาแฟ').click();
+    await option('ไข่มุก').click();
+    await option('ใส่บิล 100.00').waitFor();
+    expect(await isDisabled('นมโอ๊ต')).toBe('true');
+    await option('นมโอ๊ต').click({ force: true });
+    expect(await isPicked('นมโอ๊ต')).toBe('false');
+    await option('หลอดกระดาษ').click();
+    await option('ไม่รับหลอด').click();
+    expect(await isPicked('หลอดกระดาษ')).toBe('false');
+    await option('ไม่รับหลอด').click();
+    expect(await isPicked('ไม่รับหลอด')).toBe('false');
+  });
+
+  it('ค่าตั้งต้นหมด ต้องเลือกเองก่อน และจอบอกว่าขาดกลุ่มไหน', async () => {
+    await tile('โกโก้เย็น').click();
+    await dialog('โกโก้เย็น').getByText('ยังไม่ได้เลือก นม').waitFor();
+    expect(await isDisabled('ใส่บิล')).toBe('true');
+    await add().click({ force: true });
+    expect(await lines()).toEqual([]);
+    await option('นมถั่วเหลือง').click();
+    await add().click();
+    expect(await lines()).toEqual(['โกโก้เย็น 65.00 นมถั่วเหลือง 1']);
+  });
+
+  it('กลุ่มที่ต้องเลือกหมดทุกตัว บอกว่าขายไม่ได้เพราะกลุ่มไหน', async () => {
+    await tile('ขนมปังไส้ครีม').click();
+    await dialog('ขนมปังไส้ครีม').getByText('ขายเมนูนี้ไม่ได้ เพราะ ไส้ หมดทุกตัวเลือก').waitFor();
+    expect(await isDisabled('ใส่บิล')).toBe('true');
+  });
+
+  it('สแกนและค้นหาได้หน้าต่างเดียวกัน และไม่รับการสแกนระหว่างเลือก', async () => {
+    await scan('8850000000044');
+    await latte().waitFor();
+    await option('ใหญ่').click();
+    await scan('8850000000044');
+    await latte().getByText('เลือกเมนูนี้ให้เสร็จก่อน').waitFor();
+    expect(await isPicked('ใหญ่')).toBe('true');
+    await latte().getByRole('button', { name: 'ปิด' }).click();
+    expect(await lines()).toEqual([]);
+    await search().fill('ลาเต้');
+    await tile('ลาเต้เย็น').click();
+    await latte().waitFor();
+  });
+
+  it('เปิดแอปใหม่ตอนไม่มีเน็ต ตัวเลือกและกินที่ร้านยังอยู่ บิลใหม่กลับไปเป็นกลับบ้าน', async () => {
+    const channel = async () =>
+      (await button('กินที่ร้าน').getAttribute('aria-pressed')) === 'true' ? 'dine_in' : 'takeaway';
+    expect(await channel()).toBe('takeaway');
+    await tile('ลาเต้เย็น').click();
+    await option('ใหญ่').click();
+    await add().click();
+    await button('กินที่ร้าน').click();
+    await page.waitForTimeout(300);
+    await page.reload();
+    await search().waitFor();
+    expect(await lines()).toEqual(['ลาเต้เย็น 75.00 ใหญ่, หวานปกติ 1']);
+    expect(await channel()).toBe('dine_in');
+    await button(/^ลบ/).click();
+    expect(await channel()).toBe('takeaway');
+    await button('ย้อนกลับ').click();
+    expect(await channel()).toBe('dine_in');
+  });
+});
+
 describe('ข้อมูลร้าน', () => {
   it('ร้านไม่จด VAT ไม่มีบรรทัด VAT', async () => {
     await open('?shop=no-vat');
     await tile('ไข่ไก่').click();
     await pay('5.00').waitFor();
     expect(await bill().getByText('VAT').count()).toBe(0);
+    // ร้านค้าปลีกไม่ใช้
+    expect(await button('กินที่ร้าน').count()).toBe(0);
   });
 
   it('ไม่มีอัตรา VAT ไม่เดายอดและรับเงินไม่ได้', async () => {
@@ -608,5 +718,19 @@ describe.each([360, 600, 960, 1280])('จอกว้าง %i px', (width) => {
     await scan('8859999999999');
     await dialog('ไม่พบสินค้านี้').waitFor();
     await check('unknown-code');
+
+    await open(`?shop=cafe&text=${size}`);
+    await tile('โกโก้เย็น').click();
+    await check('options-missing');
+    await page.getByRole('button', { name: 'ปิด', exact: true }).click();
+    await tile('ลาเต้เย็น').click();
+    // ปุ่มใส่บิลเห็นได้เลยโดยไม่ต้องเลื่อน แม้มีหลายกลุ่ม
+    const addButton = await button(/^ใส่บิล/).boundingBox();
+    expect((addButton?.y ?? 0) + (addButton?.height ?? 801)).toBeLessThanOrEqual(800);
+    await button(/^ไข่มุก/).click();
+    await check('options');
+    await button(/^ใส่บิล/).click();
+    if (!wide) await button(/^ดูบิล 1 รายการ/).click();
+    await check('bill-options');
   });
 });

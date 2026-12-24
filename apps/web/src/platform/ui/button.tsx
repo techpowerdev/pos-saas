@@ -84,14 +84,20 @@ export function IconButton({
 
 type ChoiceButtonProps = {
   selected: boolean;
+  disabled?: boolean;
   onClick: () => void;
   children: ReactNode;
 };
 
 /** ตัวเลือกที่เลือกได้หลายอัน เช่น ท็อปปิง ถ้าเลือกได้อันเดียวให้ใช้ ChoiceGroup */
-export function ChoiceButton({ selected, onClick, children }: ChoiceButtonProps) {
+export function ChoiceButton({ selected, disabled = false, onClick, children }: ChoiceButtonProps) {
   return (
-    <button type="button" className={styles.button} aria-pressed={selected} onClick={onClick}>
+    <button
+      {...pressable({ disabled, onClick })}
+      type="button"
+      className={styles.button}
+      aria-pressed={selected}
+    >
       {children}
     </button>
   );

@@ -392,7 +392,7 @@ describe('ไม่ต่อเน็ตนาน', () => {
     // บิลที่ทำค้างยังทำต่อได้
     await lastContact(15);
     await page.getByText('ปิดบิลนี้ได้ แต่เปิดบิลใหม่ไม่ได้').waitFor();
-    await run('await sync.saveCart(database, []);');
+    await run(`await sync.saveCart(database, { lines: [], channel: 'takeaway' });`);
     await reopen();
     await enter();
     await heading('ต่อเน็ตก่อนเปิดบิลใหม่').waitFor();
@@ -407,7 +407,7 @@ describe('ไม่ต่อเน็ตนาน', () => {
     api.online = true;
     await button('ลองเชื่อมต่ออีกครั้ง').click();
     await button(/โซดา/).waitFor();
-    expect(await run<unknown[]>('return sync.readCart(database);')).toEqual([]);
+    expect(await run('return (await sync.readCart(database)).lines;')).toEqual([]);
     await pendingBecomes(0);
     expect(api.received.size).toBe(3);
   });

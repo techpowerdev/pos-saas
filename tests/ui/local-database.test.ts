@@ -368,13 +368,16 @@ describe('บันทึกงาน', () => {
         const database = await storageTest.openCurrentDevice();
         return database && storageTest.readCart(database);
       });
-    expect(await readCart()).toEqual([]);
+    expect(await readCart()).toEqual({ lines: [], channel: 'takeaway' });
     const pid = await browserProcess();
     const { last, readBack } = await page.evaluate(async () => {
       const database = await storageTest.openCurrentDevice();
       if (!database) throw new Error('ยังไม่ได้จับคู่');
-      const carts = Array.from({ length: 30 }, (_, index) => [storageTest.testCartLine(index + 1)]);
-      const saving = carts.map((lines) => storageTest.saveCart(database, lines));
+      const carts = Array.from({ length: 30 }, (_, index) => ({
+        lines: [storageTest.testCartLine(index + 1)],
+        channel: index % 2 === 0 ? ('takeaway' as const) : ('dine_in' as const),
+      }));
+      const saving = carts.map((cart) => storageTest.saveCart(database, cart));
       // อ่านทันทีโดยไม่รอการบันทึก เหมือนออกจากหน้าขายแล้วกลับเข้ามา
       const readBack = await storageTest.readCart(database);
       await Promise.all(saving);
@@ -394,12 +397,17 @@ describe('บันทึกงาน', () => {
       const { enrollDevice, openCurrentDevice, readCart, saveCart, testCartLine } = storageTest;
       const old = await openCurrentDevice();
       if (!old) return null;
-      await saveCart(old, [testCartLine(1)]);
+      await saveCart(old, { lines: [testCartLine(1)], channel: 'dine_in' });
       const next = await enrollDevice(storageTest.testDevice(2));
-      const code = await saveCart(old, [testCartLine(2)]).catch((error) => error.code);
+      const code = await saveCart(old, { lines: [testCartLine(2)], channel: 'dine_in' }).catch(
+        (error) => error.code,
+      );
       return { code, next: await readCart(next) };
     });
-    expect(result).toEqual({ code: 'device_replaced', next: [] });
+    expect(result).toEqual({
+      code: 'device_replaced',
+      next: { lines: [], channel: 'takeaway' },
+    });
   });
 
   it('ผิดพลาดกลางชุดแล้วไม่เหลือข้อมูลครึ่งเดียว', async () => {
@@ -464,6 +472,85 @@ describe('บันทึกงาน', () => {
       return (await saving)[0]?.payload;
     });
     expect(payload).toEqual({ total: 100 });
+  });
+
+  describe('เลขคิว', () => {
+    /** ร้านตัดวันตีสี่ เครื่องนี้อยู่จุดคิดเงิน `code` */
+    const openRegister = (code: string) =>
+      page.evaluate(async (register) => {
+        const { applyPull, catalogPages, openCurrentDevice, testRegister } = storageTest;
+        const database = await openCurrentDevice();
+        const [first] = catalogPages(1, 1);
+        if (!database || !first) throw new Error('ยังไม่ได้จับคู่');
+        await applyPull(database, {
+          ...first,
+          shops: first.shops.map((shop) => ({ ...shop, dayCutover: '04:00:00' })),
+          registers: [testRegister(register)],
+        });
+      }, code);
+    /** ปิดบิลหนึ่งใบต่อหนึ่งเวลา เหมือนที่ B5 จะทำ */
+    const sell = (times: string[], target = page) =>
+      target.evaluate(async (soldTimes) => {
+        const { openCurrentDevice, recordOperations, takeQueueNo, testSale } = storageTest;
+        const database = await openCurrentDevice();
+        if (!database) throw new Error('ยังไม่ได้จับคู่');
+        const { state, operations, shops, registers } = database;
+        const numbers: string[] = [];
+        for (const time of soldTimes) {
+          await database.transaction('rw', [state, operations, shops, registers], async () => {
+            numbers.push(await takeQueueNo(database, new Date(time)));
+            await recordOperations(database, [testSale(crypto.randomUUID())]);
+          });
+        }
+        return numbers;
+      }, times);
+
+    it('เริ่มที่ 1 ทุกวันที่ขายตามเวลาตัดวัน และนับต่อหลังบังคับปิดเบราว์เซอร์', async () => {
+      await openRegister('01');
+      expect(await sell(['2026-12-24T09:00:00+07:00', '2026-12-25T03:59:59+07:00'])).toEqual([
+        '1',
+        '2',
+      ]);
+      const closed = context.waitForEvent('close');
+      process.kill(await browserProcess(), 'SIGKILL');
+      await closed;
+      await openBrowser();
+      expect(await sell(['2026-12-25T03:59:59+07:00', '2026-12-25T04:00:00+07:00'])).toEqual([
+        '3',
+        '1',
+      ]);
+    });
+
+    it('สองแท็บออกพร้อมกัน เลขไม่ซ้ำและไม่ข้าม', async () => {
+      await openRegister('02');
+      const other = await openPage();
+      const times = Array.from({ length: 50 }, () => '2026-12-24T09:00:00+07:00');
+      const numbers = (await Promise.all([sell(times), sell(times, other)])).flat();
+      const expected = upTo(100).map((number) => `2-${number}`);
+      expect(new Set(numbers)).toEqual(new Set(expected));
+      expect(numbers).toHaveLength(100);
+    });
+
+    it('บิลที่บันทึกไม่สำเร็จไม่กินเลข', async () => {
+      await openRegister('01');
+      const time = '2026-12-24T09:00:00+07:00';
+      expect(await sell([time])).toEqual(['1']);
+      const code = await page.evaluate(async (soldTime) => {
+        const { openCurrentDevice, recordOperations, takeQueueNo, testSale } = storageTest;
+        const database = await openCurrentDevice();
+        if (!database) return null;
+        const { state, operations, shops, registers } = database;
+        const sale = testSale(crypto.randomUUID());
+        return database
+          .transaction('rw', [state, operations, shops, registers], async () => {
+            await takeQueueNo(database, new Date(soldTime));
+            await recordOperations(database, [sale, { ...sale, payload: { changed: true } }]);
+          })
+          .catch((error) => error.code);
+      }, time);
+      expect(code).toBe('operation_conflict');
+      expect(await sell([time])).toEqual(['2']);
+    });
   });
 
   // จำลองผลที่เบราว์เซอร์ให้ตอนพื้นที่เต็ม เพราะ Chromium ไม่ยอมให้ชุดทดสอบลดโควตา
@@ -576,6 +663,34 @@ describe('รับข้อมูลร้าน', () => {
       linked: [1, 0],
       hasCost: false,
     });
+  });
+
+  it('อัปเดตจากแอปรุ่นก่อน ดึงใหม่ทั้งหมดหนึ่งครั้ง ระหว่างนั้นยังขายได้และงานค้างอยู่ครบ', async () => {
+    const steps = await page.evaluate(async () => {
+      const { applyPull, catalogPages, openCurrentDevice, readPullProgress } = storageTest;
+      const { recordOperations, testSale } = storageTest;
+      const database = await openCurrentDevice();
+      if (!database) return null;
+      const [first, second] = catalogPages(20, 10);
+      await applyPull(database, first);
+      await applyPull(database, second);
+      await recordOperations(database, [testSale(crypto.randomUUID())]);
+      // รูปแบบที่แอปรุ่นก่อนเก็บ
+      await database.writeState('pull', { cursor: 20, complete: true });
+      return [
+        await readPullProgress(database),
+        await applyPull(database, first),
+        await applyPull(database, second),
+        await readPullProgress(database),
+      ];
+    });
+    expect(steps).toEqual([
+      { cursor: 0, complete: true },
+      { cursor: 10, complete: true },
+      { cursor: 20, complete: true },
+      { cursor: 20, complete: true },
+    ]);
+    expect(await pendingSeqs()).toEqual([1]);
   });
 
   it('ไม่รับข้อมูลของร้านอื่นหรือเครื่องอื่น', async () => {
