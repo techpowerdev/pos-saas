@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { fromJsonNames, toJsonNames } from '@pos/core';
 import type { FastifyInstance } from 'fastify';
 import { createApp } from '../../apps/api/src/app.ts';
@@ -36,10 +37,12 @@ export function startApp(overrides: Partial<Parameters<typeof createApp>[0]> = {
   return { app, database, auth, sms, log, close };
 }
 
-let lastPhone = 10_000_000;
+// สุ่มจุดเริ่ม เพราะทุกไฟล์ทดสอบใช้ฐานข้อมูลเดียวกัน แต่เริ่มนับใหม่ทุกไฟล์
+let lastPhone = randomInt(10_000_000, 99_000_000);
 export const newPhone = () => `08${(++lastPhone).toString()}`;
+const network = `10.${randomInt(256)}`;
 let lastIp = 0;
-const newIp = () => `10.1.${Math.floor(++lastIp / 250)}.${lastIp % 250}`;
+const newIp = () => `${network}.${Math.floor(++lastIp / 250)}.${lastIp % 250}`;
 
 type Reply<T> = { status: number; body: T; setCookie: string[] };
 

@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { AuditLog } from '@pos/core';
 import type { BrowserContext, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeApi, pairingCode, smsCode } from './fake-api.ts';
@@ -9,6 +12,7 @@ import { expectAccessible, startBuiltWeb, startWeb } from './web.ts';
 type Sync = typeof import('../../apps/web/src/sync/index.ts');
 type SaleTestData = typeof import('../../apps/web/src/sale-test-data.ts');
 declare global {
+  var approvalResults: (import('../../apps/web/src/account/index.ts').Approval | null)[];
   var sourceModules: Sync & Pick<SaleTestData, 'shopData'>;
 }
 
@@ -79,6 +83,49 @@ async function openEnrolled(origin = web.origin) {
   await pair();
   await heading('ใครกำลังขาย').waitFor();
 }
+/** หน้าที่ขออนุมัติบนเครื่องที่จับคู่แล้ว */
+async function openApproval() {
+  await openEnrolled();
+  await page.addScriptTag({ type: 'module', url: `/@fs${harness}` });
+  await button('ขออนุมัติ').waitFor();
+}
+const harness = fileURLToPath(new URL('approval-harness.tsx', import.meta.url));
+/** ผลของทุกครั้งที่ขออนุมัติ */
+const approvals = () => page.evaluate(() => globalThis.approvalResults);
+const bangkokDay = (daysAgo: number) =>
+  new Date(Date.now() + 7 * 3_600_000 - daysAgo * 86_400_000).toISOString().slice(0, 10);
+
+function auditLogs(): AuditLog[] {
+  const seller = { id: '00000000-0000-4000-8000-000000000012', name: 'ฝน' };
+  const base = { actor: seller, approver: null, before: null, after: null };
+  const occurredAt = new Date(Date.now() - 3_600_000).toISOString();
+  const receivedAt = new Date().toISOString();
+  const discount = { receiptNo: 'R01A-000571', discountSatang: 2400, overCap: true };
+  const special = [
+    { action: 'order.discount', after: discount, receivedAt },
+    { action: 'loan.create' },
+  ];
+  return Array.from({ length: 55 }, (_, index) => ({
+    ...base,
+    action: 'staff.create',
+    after: { name: `คนที่ ${index}` },
+    id: randomUUID(),
+    occurredAt,
+    receivedAt: occurredAt,
+    ...special[index],
+  }));
+}
+/** เพดานที่เครื่องเก็บไว้ใช้ตอนไม่มีเน็ต */
+const storedCap = () =>
+  inDeviceStore('return (await deviceStore.access()).profile?.shop.discountCapBp;');
+/** ใช้ข้อความ เพราะ Vitest แปลงคำสั่ง import ในฟังก์ชันให้เบราว์เซอร์อ่านไม่ได้ */
+function inDeviceStore(code: string): Promise<unknown> {
+  return page.evaluate(`(async () => {
+    const { deviceStore } = await import('/src/account/device-store.ts');
+    ${code}
+  })()`);
+}
+
 const databases = () =>
   page.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name));
 
@@ -214,6 +261,85 @@ describe.each([360, 1280])('จอกว้าง %i px', (width) => {
     await button('เลิกใช้').last().click();
     await page.getByRole('dialog').getByRole('button', { name: 'เลิกใช้' }).click();
     await heading('นก').waitFor({ state: 'detached' });
+
+    // ยังเลือกดูประวัติของคนที่เลิกใช้แล้วได้
+    await button('ดูประวัติการทำงาน').click();
+    await page.getByLabel('คน', { exact: true }).selectOption('นก (เลิกใช้แล้ว)');
+    await expect.poll(() => api.auditQuery.staff_id).toBe(api.archivedStaff[0]?.id);
+  });
+
+  it('ตั้งเพดานส่วนลด แล้วเครื่องนี้ใช้ค่าใหม่ทันที', async () => {
+    await openEnrolled();
+    await typePin('482915');
+    await button('พนักงาน').click();
+    const cap = (name: string) => page.getByRole('button', { name, exact: true });
+    await expect.poll(() => cap('10%').getAttribute('aria-pressed')).toBe('true');
+    const profile = page.waitForResponse('**/v1/device');
+    await cap('5%').click();
+    await profile;
+    await expect.poll(() => cap('5%').getAttribute('aria-pressed')).toBe('true');
+    expect(api.discountCapBp).toBe(500);
+    await expect.poll(storedCap).toBe(500);
+    await look('discount-cap');
+  });
+
+  it('ดูประวัติ กรอง และดูต่อ', async () => {
+    api.auditLogs = auditLogs();
+    await openEnrolled();
+    await typePin('482915');
+    await button('พนักงาน').click();
+    await button('ดูประวัติการทำงาน').click();
+    await heading('ประวัติการทำงาน').waitFor();
+    const rows = page.locator('tbody tr');
+    await expect.poll(() => rows.count()).toBe(50);
+    const discount = rows.filter({ hasText: 'ลดราคาบิล R01A-000571' });
+    for (const text of ['ฝน', 'ไม่มีผู้อนุมัติ', '24.00', 'ได้รับ']) {
+      await discount.getByText(text).waitFor();
+    }
+    await rows.getByText('เรื่องอื่น (loan.create)').waitFor();
+    await look('audit');
+    const { from, to } = api.auditQuery;
+    expect([from, to]).toEqual([bangkokDay(0), undefined]);
+
+    await button('ดูเพิ่ม').click();
+    await expect.poll(() => rows.count()).toBe(55);
+    expect(await button('ดูเพิ่ม').count()).toBe(0);
+
+    await page.getByLabel('วันที่').selectOption('เมื่อวาน');
+    await page.getByLabel('เรื่อง').selectOption('เงินและส่วนลด');
+    await page.getByLabel('คน', { exact: true }).selectOption('ฝน');
+    await expect
+      .poll(() => api.auditQuery)
+      .toEqual({
+        from: bangkokDay(1),
+        to: bangkokDay(1),
+        topic: 'money',
+        staff_id: '00000000-0000-4000-8000-000000000012',
+      });
+    await page.getByLabel('วันที่').selectOption('7 วัน');
+    await expect.poll(() => api.auditQuery.from).toBe(bangkokDay(6));
+    expect(api.auditQuery.to).toBeUndefined();
+
+    api.online = false;
+    await page.getByLabel('วันที่').selectOption('วันนี้');
+    await alert().getByText('ดูประวัติได้เมื่อมีเน็ต').waitFor();
+    api.online = true;
+    await button('ลองใหม่').click();
+    await expect.poll(() => rows.count()).toBe(50);
+
+    api.me.owner = null;
+    await page.getByLabel('วันที่').selectOption('30 วัน');
+    await heading('ใครกำลังขาย').waitFor();
+  });
+
+  it('ขออนุมัติ บอกเรื่องและยอดเงิน และใส่ PIN เจ้าของได้', async () => {
+    await openApproval();
+    await button('ขออนุมัติ').click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByText('ลดทั้งบิล 15%').waitFor();
+    await dialog.getByText('24.00 บาท').waitFor();
+    await dialog.getByText('PIN 6 หลัก').waitFor();
+    await look('approval');
   });
 
   it('เจ้าของสร้างรหัสให้เครื่องอื่น และเห็นเมื่อเครื่องนั้นจับคู่แล้ว', async () => {
@@ -323,6 +449,138 @@ describe('เข้าใช้ด้วย PIN', () => {
     api.overrides.clear();
     await typePin('482915');
     await heading('เครื่องขาย').waitFor();
+  });
+});
+
+describe('ให้เจ้าของอนุมัติ', () => {
+  const ownerId = '00000000-0000-4000-8000-000000000011';
+
+  it.each([true, false])('อนุมัติในเครื่อง (มีเน็ต: %s) โดยไม่ได้สิทธิ์เจ้าของบนเซิร์ฟเวอร์', async (online) => {
+    await openApproval();
+    api.online = online;
+    api.calls.length = 0;
+    await button('ขออนุมัติ').click();
+    await typePin('482915');
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    const [approval] = await approvals();
+    expect(approval?.approvedBy).toBe(ownerId);
+    expect(Math.abs(Date.now() - Date.parse(approval?.approvedAt ?? ''))).toBeLessThan(60_000);
+    expect(api.calls).toEqual([]);
+    expect(api.me.owner).toBeNull();
+
+    // ครั้งต่อไปต้องใส่ใหม่
+    await button('ขออนุมัติ').click();
+    await page.getByRole('img', { name: 'ใส่แล้ว 0 หลัก' }).waitFor();
+    expect(await approvals()).toHaveLength(1);
+  });
+
+  it('ปิดหน้า กด Esc หรือใส่ PIN คนขาย ไม่ถือว่าอนุมัติ', async () => {
+    await openApproval();
+    await button('ขออนุมัติ').click();
+    await button('ปิด').click();
+    await expect.poll(approvals).toEqual([null]);
+
+    await button('ขออนุมัติ').click();
+    await page.keyboard.press('Escape');
+    await expect.poll(approvals).toEqual([null, null]);
+
+    await button('ขออนุมัติ').click();
+    await typePin('731600');
+    await alert().getByText('PIN ไม่ถูกต้อง').waitFor();
+    expect(await approvals()).toHaveLength(2);
+  });
+
+  it('ปิดหน้าระหว่างตรวจ PIN แล้วผลที่มาทีหลังไม่ถือว่าอนุมัติ', async () => {
+    await openApproval();
+    await button('ขออนุมัติ').click();
+    await page.getByText('PIN 6 หลัก').waitFor();
+    await typePin('48291');
+    // กดตัวสุดท้ายแล้วปิดทันทีในจังหวะเดียว ก่อนตรวจเสร็จ
+    await page.evaluate(async () => {
+      const press = (name: string) =>
+        [...document.querySelectorAll<HTMLElement>('dialog button')]
+          .find((item) => (item.getAttribute('aria-label') ?? item.textContent) === name)
+          ?.click();
+      press('5');
+      await Promise.resolve();
+      press('ปิด');
+    });
+    await expect.poll(approvals).toEqual([null]);
+    await page.waitForTimeout(500);
+    expect(await approvals()).toEqual([null]);
+  });
+
+  it('พิมพ์ PIN จากแป้นพิมพ์แล้วกด Enter ก็ได้รับอนุมัติ', async () => {
+    await openApproval();
+    await button('ขออนุมัติ').click();
+    await page.getByText('PIN 6 หลัก').waitFor();
+    await page.keyboard.type('482915');
+    await page.keyboard.press('Enter');
+    await expect.poll(approvals).toMatchObject([{ approvedBy: ownerId }]);
+  });
+
+  it('เครื่องถูกถอดขณะหน้าขออนุมัติเปิดอยู่ PIN ถูกก็ไม่ได้รับอนุมัติ', async () => {
+    await openApproval();
+    await button('ขออนุมัติ').click();
+    await page.getByText('PIN 6 หลัก').waitFor();
+    await inDeviceStore('await deviceStore.markRevoked();');
+    await typePin('482915');
+    await alert().getByText('เครื่องนี้ถูกถอดออกจากร้านแล้ว').waitFor();
+    expect(await approvals()).toEqual([]);
+  });
+
+  it('ใส่ผิดนับรวมกับหน้าล็อก ครบ 5 ครั้งแล้วพักทั้งสองหน้า', async () => {
+    await openEnrolled();
+    api.online = false;
+    const wrong = async () => {
+      await typePin('000000');
+      await alert().waitFor();
+      await page.getByRole('img', { name: 'ใส่แล้ว 0 หลัก' }).waitFor();
+    };
+    for (let i = 0; i < 3; i += 1) await wrong();
+    await page.addScriptTag({ type: 'module', url: `/@fs${harness}` });
+    await button('ขออนุมัติ').click();
+    await page.getByText('PIN 6 หลัก').waitFor();
+    for (let i = 0; i < 2; i += 1) await wrong();
+    await alert().getByText('ใส่ PIN ผิดหลายครั้ง').waitFor();
+    await typePin('482915');
+    expect(await approvals()).toEqual([]);
+
+    api.online = true;
+    await openPage();
+    await open();
+    await alert().getByText('ใส่ PIN ผิดหลายครั้ง').waitFor();
+  });
+
+  it('บันทึกจำนวนครั้งไม่ได้ก็ไม่รับ PIN แม้ถูกต้อง', async () => {
+    await openApproval();
+    await page.evaluate(() => {
+      IDBObjectStore.prototype.put = () => {
+        throw new DOMException('เต็ม', 'QuotaExceededError');
+      };
+    });
+    await button('ขออนุมัติ').click();
+    await typePin('482915');
+    await alert().getByText('พื้นที่ในเครื่องเต็ม').waitFor();
+    expect(await approvals()).toEqual([]);
+  });
+
+  it('ข้อมูลที่แอปรุ่นก่อนเก็บไว้ไม่มีเพดาน เปิดตอนไม่มีเน็ตได้และใช้ 10%', async () => {
+    api.discountCapBp = 500;
+    await openEnrolled();
+    expect(await storedCap()).toBe(500);
+    await inDeviceStore(`
+      const database = await deviceStore.database();
+      const access = await database.readState('access');
+      delete access.profile.shop.discountCapBp;
+      await database.writeState('access', access);`);
+    api.online = false;
+    await openPage();
+    await open();
+    await button(/^ฝน/).click();
+    await typePin('7316');
+    await page.getByText('จุดคิดเงิน 1: ฝน (คนขาย)').waitFor();
+    expect(await storedCap()).toBe(1000);
   });
 });
 

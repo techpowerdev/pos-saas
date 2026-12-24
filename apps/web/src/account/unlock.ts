@@ -16,11 +16,8 @@ export type UnlockResult =
 /** คนขายตรวจในเครื่องเสมอ ส่วนเจ้าของถามเซิร์ฟเวอร์ก่อน และตรวจในเครื่องเมื่อไม่มีเน็ต */
 export async function unlock(person: StaffWithPin, pin: string): Promise<UnlockResult> {
   const now = Date.now();
-  const isPaused = (attempts: PinAttempts) => pauseSeconds(attempts, now) > 0;
-  const before = await deviceStore.changeAttempts(person.id, (attempts) =>
-    isPaused(attempts) ? attempts : countAttempt(attempts, now),
-  );
-  if (isPaused(before)) return { status: 'paused' };
+  const before = await startAttempt(person.id, now);
+  if (!before) return { status: 'paused' };
 
   const online = person.role === 'owner' ? await askServer(person.id, pin) : 'offline';
   if (typeof online === 'object') {
@@ -34,6 +31,29 @@ export async function unlock(person: StaffWithPin, pin: string): Promise<UnlockR
   if (!correct) return { status: 'wrong' };
   await deviceStore.changeAttempts(person.id, () => noAttempts);
   return { status: 'open', ownerOnline: online === 'ok' };
+}
+
+/**
+ * ตรวจ PIN เจ้าของเพื่ออนุมัติเรื่องเดียว ตรวจในเครื่องแม้มีเน็ต
+ * เพราะคำสั่ง PIN ของเซิร์ฟเวอร์จะเปิดสิทธิ์เจ้าของให้เครื่องที่คนขายถืออยู่
+ */
+export async function checkOwnerPin(
+  owner: StaffWithPin,
+  pin: string,
+): Promise<'correct' | 'wrong' | 'paused'> {
+  if (!(await startAttempt(owner.id, Date.now()))) return 'paused';
+  if (!(await verifyPin(pin, owner.pinHash))) return 'wrong';
+  await deviceStore.changeAttempts(owner.id, () => noAttempts);
+  return 'correct';
+}
+
+/** นับไว้ก่อนตรวจ คืนจำนวนครั้งก่อนนับ หรือ null ถ้ากำลังพัก */
+async function startAttempt(staffId: string, now: number): Promise<PinAttempts | null> {
+  const isPaused = (attempts: PinAttempts) => pauseSeconds(attempts, now) > 0;
+  const before = await deviceStore.changeAttempts(staffId, (attempts) =>
+    isPaused(attempts) ? attempts : countAttempt(attempts, now),
+  );
+  return isPaused(before) ? null : before;
 }
 
 async function askServer(staffId: string, pin: string) {

@@ -1,15 +1,15 @@
-import { type DeviceProfile, pinLengths } from '@pos/core';
-import { useCallback, useEffect, useReducer, useState } from 'react';
-import { Button, ChoiceButton, Dialog, Keypad, type KeypadKey, Notice } from '../platform/index.ts';
-import type { PinAttempts } from '../sync/index.ts';
+import type { DeviceProfile } from '@pos/core';
+import { useEffect, useState } from 'react';
+import { Button, ChoiceButton, Dialog, Notice } from '../platform/index.ts';
 import styles from './account.module.css';
-import { api, messageOf } from './api.ts';
+import { api } from './api.ts';
 import { deviceStore } from './device-store.ts';
 import { useNewPin } from './new-pin.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
-import { noAttempts, pauseSeconds } from './pin-attempts.ts';
+import { noAttempts } from './pin-attempts.ts';
+import { PinEntry, usePinEntry } from './pin-entry.tsx';
 import { Form, useTask } from './screen.tsx';
-import { roleNames } from './texts.ts';
+import { roleNames, WRONG_PIN_TEXT } from './texts.ts';
 import { unlock } from './unlock.ts';
 
 type StaffWithPin = DeviceProfile['staff'][number];
@@ -26,66 +26,36 @@ type LockScreenProps = {
 export function LockScreen({ profile, onOpen, onRevoked, onProfileChange }: LockScreenProps) {
   const { staff, shop, register } = profile;
   const [selectedId, setSelectedId] = useState(staff[0]?.id);
-  const [pin, setPin] = useState('');
-  const [checking, setChecking] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
   const [forgot, setForgot] = useState(false);
   const person = staff.find((item) => item.id === selectedId) ?? staff[0];
-  const pause = usePause(person?.id);
 
   // ใครล็อกหน้าจอก็ตาม สิทธิ์เจ้าของบนเซิร์ฟเวอร์ต้องไม่ค้างให้คนถัดไป
   useEffect(() => {
     api.endOwner();
   }, []);
 
-  const check = async (who: StaffWithPin, entered: string) => {
-    setChecking(true);
-    setMessage(null);
-    try {
-      const result = await unlock(who, entered);
-      if (result.status === 'open') {
+  const check = async (who: StaffWithPin, pin: string): Promise<string | null> => {
+    const result = await unlock(who, pin);
+    switch (result.status) {
+      case 'open':
         onOpen({ id: who.id, name: who.name, role: who.role, online: result.ownerOnline });
-        return;
-      }
-      if (result.status === 'refused') {
+        return null;
+      case 'refused':
         if (result.code === 'device_revoked' || result.code === 'device_required') onRevoked();
-        setMessage(result.message);
-      }
-      if (result.status === 'wrong') setMessage('PIN ไม่ถูกต้อง ลองใหม่อีกครั้ง');
-    } catch (error) {
-      setMessage(messageOf(error));
-    } finally {
-      await pause.refresh().catch(() => {});
-      setPin('');
-      setChecking(false);
+        return result.message;
+      case 'wrong':
+        return WRONG_PIN_TEXT;
+      case 'paused':
+        return null;
     }
   };
-
-  const press = (key: KeypadKey) => {
-    if (!person || checking || pause.seconds > 0) return;
-    if (key === 'backspace') {
-      setPin(pin.slice(0, -1));
-      return;
-    }
-    const next = pin + key;
-    setPin(next);
-    if (next.length === pinLengths[person.role]) check(person, next);
-  };
-
-  // แท็บเล็ตที่ต่อแป้นพิมพ์กดตัวเลขได้เลย
-  useEffect(() => {
-    if (forgot) return;
-    const onKeyDown = ({ key, ctrlKey, metaKey, altKey }: KeyboardEvent) => {
-      if (ctrlKey || metaKey || altKey) return;
-      if (/^[0-9]$/.test(key)) press(key as KeypadKey);
-      if (key === 'Backspace') press('backspace');
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+  const entry = usePinEntry({
+    person,
+    keyboard: !forgot,
+    onPin: async (pin) => (person ? check(person, pin) : null),
   });
 
   if (!person) return null;
-  const length = pinLengths[person.role];
   return (
     <main className={styles.lock}>
       <header className={styles.lockShop}>
@@ -100,10 +70,9 @@ export function LockScreen({ profile, onOpen, onRevoked, onProfileChange }: Lock
               key={item.id}
               selected={item.id === person.id}
               onClick={() => {
-                if (checking) return;
+                if (entry.checking) return;
                 setSelectedId(item.id);
-                setPin('');
-                setMessage(null);
+                entry.clear();
               }}
             >
               <span className={styles.person}>
@@ -113,23 +82,7 @@ export function LockScreen({ profile, onOpen, onRevoked, onProfileChange }: Lock
             </ChoiceButton>
           ))}
         </div>
-        <div className={styles.pinRow}>
-          <span>{checking ? 'กำลังตรวจ' : `PIN ${length} หลัก`}</span>
-          <span className={styles.dots} role="img" aria-label={`ใส่แล้ว ${pin.length} หลัก`}>
-            {Array.from({ length }, (_, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: จุดเรียงตามตำแหน่ง
-              <span key={index} data-filled={index < pin.length ? '' : undefined} />
-            ))}
-          </span>
-        </div>
-        {pause.seconds > 0 ? (
-          <Notice tone="error" icon="lock">
-            ใส่ PIN ผิดหลายครั้ง ลองใหม่ได้ใน {pause.seconds} วินาที
-          </Notice>
-        ) : (
-          message && <Notice tone="error">{message}</Notice>
-        )}
-        <Keypad doubleZero={false} onKey={press} />
+        <PinEntry {...entry.view} />
         <Button variant="plain" onClick={() => setForgot(true)}>
           ลืม PIN
         </Button>
@@ -142,33 +95,14 @@ export function LockScreen({ profile, onOpen, onRevoked, onProfileChange }: Lock
             api.endOwner();
           }}
           onChanged={() => {
-            deviceStore.changeAttempts(person.id, () => noAttempts).then(pause.refresh);
-            setMessage(null);
+            deviceStore.changeAttempts(person.id, () => noAttempts).then(entry.refreshPause);
+            entry.clear();
             onProfileChange();
           }}
         />
       )}
     </main>
   );
-}
-
-/** เวลาพักที่เหลือ อ่านจากที่เก็บถาวร ปิดแอปแล้วเปิดใหม่จึงยังพักอยู่ */
-function usePause(staffId: string | undefined) {
-  const [, tick] = useReducer((count: number) => count + 1, 0);
-  const [attempts, setAttempts] = useState<Record<string, PinAttempts>>({});
-  const refresh = useCallback(async () => {
-    if (!staffId) return;
-    const latest = await deviceStore.attempts(staffId);
-    setAttempts((all) => ({ ...all, [staffId]: latest }));
-  }, [staffId]);
-  useEffect(() => {
-    // อ่านไม่ได้ก็ยังพักอยู่ เพราะ unlock ตรวจอีกครั้งก่อนรับ PIN
-    refresh().catch(() => {});
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
-  }, [refresh]);
-  const seconds = pauseSeconds((staffId && attempts[staffId]) || noAttempts, Date.now());
-  return { seconds, refresh };
 }
 
 type ForgotPinProps = { person: StaffWithPin; onClose: () => void; onChanged: () => void };

@@ -16,6 +16,7 @@ import { clearCookie } from './cookies.ts';
 import { deviceOf, ownerOf, setDeviceCookie } from './identity.ts';
 import { count, deleteExpired, isFull, type Limit } from './rate-limit.ts';
 import { createToken, randomDigits } from './secrets.ts';
+import { readShopSettings } from './shop-settings.ts';
 import { endSession } from './sign-in.ts';
 import { parse } from './validate.ts';
 
@@ -227,8 +228,11 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
   app.get('/v1/device', { config: { access: 'device' } }, async (request) => {
     const { shopId, deviceId, registerId } = deviceOf(request);
     return database.withShop(shopId, async (tx): Promise<DeviceProfile> => {
-      const { rows } = await tx.query<{ profile: Omit<DeviceProfile, 'staff'> }>(
-        `SELECT jsonb_build_object(
+      const { rows } = await tx.query<{
+        profile: Omit<DeviceProfile, 'staff'>;
+        settings: unknown;
+      }>(
+        `SELECT s.settings, jsonb_build_object(
            'shop', jsonb_build_object('id', s.id, 'name', s.name, 'businessType', s.business_type),
            'register', jsonb_build_object('id', r.id, 'branchId', r.branch_id,
              'code', r.code, 'name', r.name),
@@ -243,7 +247,8 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
          WHERE archived_at IS NULL ORDER BY role DESC, id`,
       );
       if (!rows[0]) throw new Error('ไม่พบข้อมูลของเครื่อง');
-      return { ...rows[0].profile, staff };
+      const { profile, settings } = rows[0];
+      return { ...profile, shop: { ...profile.shop, ...readShopSettings(settings) }, staff };
     });
   });
 }

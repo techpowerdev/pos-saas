@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { pinSchema } from './pin.ts';
+import { discountCapSchema } from './shop-settings.ts';
 
 const id = z.guid();
 /** ไม่รับอักขระควบคุมและครึ่งตัวของอีโมจิ เพราะฐานข้อมูลเก็บบางตัวไม่ได้และใบเสร็จพิมพ์ไม่ได้ */
@@ -92,7 +93,10 @@ export const registerListSchema = z.object({ registers: z.array(registerSchema) 
 
 const role = z.enum(['owner', 'cashier']);
 export const staffSchema = z.object({ id, name: z.string(), role });
-export const staffListSchema = z.object({ staff: z.array(staffSchema) });
+/** คนที่เลิกใช้แล้วมีเฉพาะเมื่อขอด้วย `include_archived=true` */
+export const listedStaffSchema = staffSchema.extend({ archived: z.boolean().default(false) });
+export const staffListSchema = z.object({ staff: z.array(listedStaffSchema) });
+export const staffQuerySchema = z.object({ includeArchived: z.literal('true').optional() });
 export const createStaffSchema = z.object({ name, pin: pinSchema('cashier') });
 /** ความยาว PIN ขึ้นกับบทบาท เซิร์ฟเวอร์จึงตรวจซ้ำหลังรู้ว่าเป็นใคร */
 export const updateStaffSchema = z
@@ -105,7 +109,12 @@ export const updateStaffSchema = z
 
 /** ข้อมูลที่เครื่องต้องเก็บไว้ใช้ตอนไม่มีเน็ต */
 export const deviceProfileSchema = z.object({
-  shop: z.object({ id, name: z.string(), businessType: z.string() }),
+  shop: z.object({
+    id,
+    name: z.string(),
+    businessType: z.string(),
+    discountCapBp: discountCapSchema,
+  }),
   register: z.object({ id, branchId: id, code: z.string(), name: z.string() }),
   device: z.object({ id, label: z.string() }),
   staff: z.array(staffSchema.extend({ pinHash: z.string() })),
@@ -134,4 +143,5 @@ export type DeviceProfile = z.infer<typeof deviceProfileSchema>;
 export type Enrolled = z.infer<typeof enrolledSchema>;
 export type Me = z.infer<typeof meSchema>;
 export type Register = z.infer<typeof registerSchema>;
+export type ListedStaff = z.infer<typeof listedStaffSchema>;
 export type Staff = z.infer<typeof staffSchema>;

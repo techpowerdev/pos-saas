@@ -1,4 +1,5 @@
 export const roleNames = { owner: 'เจ้าของ', cashier: 'คนขาย' };
+export const WRONG_PIN_TEXT = 'PIN ไม่ถูกต้อง ลองใหม่อีกครั้ง';
 
 const timeFormat = new Intl.DateTimeFormat('th-TH', {
   dateStyle: 'medium',
@@ -9,6 +10,23 @@ const clockFormat = new Intl.DateTimeFormat('th-TH', {
   timeStyle: 'short',
   timeZone: 'Asia/Bangkok',
 });
+
+const entryTimeFormat = new Intl.DateTimeFormat('th-TH', {
+  day: 'numeric',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZone: 'Asia/Bangkok',
+});
+const dayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok' });
+
+/** วันและเวลาของรายการในประวัติ */
+export const entryTimeText = (iso: string) => entryTimeFormat.format(new Date(iso));
+/** วันที่ตามเวลาไทยแบบ 2026-12-24 ย้อนไปกี่วันก็ได้ */
+export const dayText = (daysAgo = 0, now = Date.now()) =>
+  dayFormat.format(now - daysAgo * 86_400_000);
+
+export const percentText = (bp: number) => `${bp / 100}%`;
 
 export const clockText = (iso: string) => clockFormat.format(new Date(iso));
 

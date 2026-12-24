@@ -1,4 +1,12 @@
-import { createStaffSchema, hashPin, pinSchema, type Staff, updateStaffSchema } from '@pos/core';
+import {
+  createStaffSchema,
+  hashPin,
+  type ListedStaff,
+  pinSchema,
+  type Staff,
+  staffQuerySchema,
+  updateStaffSchema,
+} from '@pos/core';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../platform/index.ts';
@@ -6,21 +14,25 @@ import type { AccountDeps } from './account.ts';
 import { audit } from './audit.ts';
 import { ownerOf } from './identity.ts';
 import { clearPinAttempts, endOtherSessions } from './sign-in.ts';
-import { parse } from './validate.ts';
+import { parse, parseQuery } from './validate.ts';
 
 const idParams = z.object({ id: z.guid() });
 
 export function registerStaff(app: FastifyInstance, deps: AccountDeps): void {
   const { database, auth, keyed } = deps;
 
-  app.get('/v1/staff', { config: { access: 'owner' } }, async (request) => ({
-    staff: await database.withShop(ownerOf(request).shopId, async (tx) => {
-      const { rows } = await tx.query<Staff>(
-        'SELECT id, name, role FROM pos.staff WHERE archived_at IS NULL ORDER BY role DESC, id',
+  app.get('/v1/staff', { config: { access: 'owner' } }, async (request) => {
+    const { includeArchived } = parseQuery(staffQuerySchema, request.query);
+    const staff = await database.withShop(ownerOf(request).shopId, async (tx) => {
+      const { rows } = await tx.query<ListedStaff>(
+        `SELECT id, name, role, archived_at IS NOT NULL AS archived FROM pos.staff
+         WHERE archived_at IS NULL OR $1 ORDER BY archived, role DESC, id`,
+        [includeArchived === 'true'],
       );
       return rows;
-    }),
-  }));
+    });
+    return { staff };
+  });
 
   app.post('/v1/staff', { config: { access: 'owner' } }, async (request, reply) => {
     const { name, pin } = parse(createStaffSchema, request.body);
