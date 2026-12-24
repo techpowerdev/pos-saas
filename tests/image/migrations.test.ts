@@ -36,7 +36,7 @@ it('image จริงสร้างฐานจากศูนย์ได้ 
   const run = () =>
     compose('run', '--rm', '-T', '-e', `MIGRATION_DATABASE_URL=${inside}`, 'migrate');
   expect(await run()).toBe(
-    'รันแล้ว: 0001-initial.sql, 0002-account-access.sql, 0003-sync-conflicts.sql',
+    'รันแล้ว: 0001-initial.sql, 0002-account-access.sql, 0003-sync-conflicts.sql, 0004-default-modifier.sql',
   );
   expect(await run()).toBe('ไม่มี migration ใหม่');
 });

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { textLine } from '../platform/index.ts';
+import { modifierGroupIdsSchema, modifierGroupSchema } from './modifiers.ts';
 import { MAX_PRICE_SATANG } from './price.ts';
 
 /** เครื่องขายรับเฉพาะ UUID ที่ถูกรูปแบบ รหัสที่แอปสร้างจึงต้องตรวจแบบเดียวกัน */
@@ -34,6 +35,7 @@ const productFields = z.object({
     .array(barcodeSchema)
     .max(MAX_BARCODES, `ใส่บาร์โค้ดได้ไม่เกิน ${MAX_BARCODES} เลข`)
     .refine((codes) => new Set(codes).size === codes.length, 'ใส่บาร์โค้ดเดียวกันซ้ำ'),
+  modifierGroupIds: modifierGroupIdsSchema,
 });
 
 /** ค่าที่ผู้ใช้กำหนดได้ทั้งหมดของสินค้าหนึ่งตัว ต้นทุน `null` คือยังไม่ได้ใส่ */
@@ -52,6 +54,7 @@ export const createProductSchema = z.strictObject({
   trackStock: productFields.shape.trackStock.default(false),
   isAvailable: productFields.shape.isAvailable.default(true),
   barcodes: productFields.shape.barcodes.default([]),
+  modifierGroupIds: productFields.shape.modifierGroupIds.default([]),
 });
 
 const hasChange = (change: object) => Object.keys(change).length > 1;
@@ -79,6 +82,7 @@ export const categoryListSchema = z.object({ categories: z.array(categorySchema)
 export const catalogSchema = categoryListSchema.extend({
   vatRegistered: z.boolean(),
   products: z.array(productSchema),
+  modifierGroups: z.array(modifierGroupSchema),
 });
 
 export type ProductValues = z.infer<typeof productValuesSchema>;

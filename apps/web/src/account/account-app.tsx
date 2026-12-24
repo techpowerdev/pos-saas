@@ -1,6 +1,6 @@
 import type { DeviceProfile } from '@pos/core';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Notice } from '../platform/index.ts';
+import { Button, Notice, useLeaveGuard } from '../platform/index.ts';
 import { SaleScreen } from '../selling/index.ts';
 import { startSync } from '../sync/index.ts';
 import styles from './account.module.css';
@@ -10,7 +10,6 @@ import { CreateShopSteps } from './create-shop.tsx';
 import { deviceStore } from './device-store.ts';
 import { DevicesPage } from './devices-page.tsx';
 import { ChooseDevice, PairDevice, RevokedDevice } from './enroll.tsx';
-import { useLeaveGuard } from './leave-guard.tsx';
 import { LockScreen, type Seller } from './lock-screen.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
 import { Screen } from './screen.tsx';

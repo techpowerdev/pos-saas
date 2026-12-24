@@ -30,6 +30,7 @@ export const EMPTY_DRAFT: Draft = {
   taxCategory: 'vat',
   trackStock: false,
   barcodes: [''],
+  modifierGroupIds: [],
 };
 
 const formSchema = productValuesSchema.omit({ isAvailable: true });
@@ -52,7 +53,7 @@ export function draftOf({ priceSatang, costSatang, sku, barcodes, ...rest }: For
 
 export type DraftErrors = Partial<Record<keyof FormValues, string>>;
 
-const PRICE_ERROR = 'ใส่เป็นตัวเลขไม่เกิน 1,000,000 เช่น 65 หรือ 19.50';
+export const PRICE_ERROR = 'ใส่เป็นตัวเลขไม่เกิน 1,000,000 เช่น 65 หรือ 19.50';
 
 /** ตรวจทุกช่องและแปลงเป็นค่าที่ส่งได้ `hasSavedCost` คือเซิร์ฟเวอร์มีหรืออาจมีต้นทุนของสินค้านี้แล้ว */
 export function checkDraft(
@@ -82,12 +83,12 @@ export function checkDraft(
   return { values: result.data };
 }
 
-/** ลำดับของบาร์โค้ดไม่มีความหมาย */
-const comparable = (value: unknown) =>
-  JSON.stringify(Array.isArray(value) ? value.toSorted() : value);
+/** ลำดับของบาร์โค้ดไม่มีความหมาย ส่วนลำดับของกลุ่มตัวเลือกคือลำดับบนหน้าขาย */
+const comparable = (values: FormValues, field: keyof FormValues) =>
+  JSON.stringify(field === 'barcodes' ? values.barcodes.toSorted() : values[field]);
 
 export const differentFields = (a: FormValues, b: FormValues): (keyof FormValues)[] =>
-  FIELDS.filter((field) => comparable(a[field]) !== comparable(b[field]));
+  FIELDS.filter((field) => comparable(a, field) !== comparable(b, field));
 
 /** เฉพาะช่องที่ `mine` ต่างจาก `base` */
 export const changesFrom = (base: FormValues, mine: FormValues): Partial<FormValues> =>

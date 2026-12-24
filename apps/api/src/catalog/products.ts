@@ -12,6 +12,7 @@ import { ownerOf, parse } from '../account/index.ts';
 import { AppError, type Database, type ShopTransaction } from '../platform/index.ts';
 import { readCategories, requireCategory } from './categories.ts';
 import { type CatalogEdit, editCatalog, idParams } from './edit.ts';
+import { readModifierGroups, requireModifierGroups } from './modifier-groups.ts';
 
 type ProductRow = Omit<CatalogProduct, 'rev' | 'priceSatang' | 'costSatang'> & {
   // PostgreSQL ส่ง bigint มาเป็นข้อความ
@@ -29,7 +30,7 @@ async function readProducts(tx: ShopTransaction, id: string | null): Promise<Cat
             p.price_satang AS "priceSatang", c.cost_satang AS "costSatang",
             p.sell_by AS "sellBy", p.unit_name AS "unitName", p.tax_category AS "taxCategory",
             p.track_stock AS "trackStock", p.is_available AS "isAvailable",
-            coalesce(b.barcodes, '{}') AS barcodes
+            coalesce(b.barcodes, '{}') AS barcodes, coalesce(g.ids, '{}') AS "modifierGroupIds"
      FROM pos.products p
      LEFT JOIN (SELECT DISTINCT ON (product_id) product_id, cost_satang FROM pos.product_costs
                 WHERE $1::uuid IS NULL OR product_id = $1
@@ -38,6 +39,10 @@ async function readProducts(tx: ShopTransaction, id: string | null): Promise<Cat
                 FROM pos.product_barcodes
                 WHERE archived_at IS NULL AND ($1::uuid IS NULL OR product_id = $1)
                 GROUP BY product_id) b ON b.product_id = p.id
+     LEFT JOIN (SELECT product_id, array_agg(group_id ORDER BY sort_order, group_id) AS ids
+                FROM pos.product_modifier_groups
+                WHERE archived_at IS NULL AND ($1::uuid IS NULL OR product_id = $1)
+                GROUP BY product_id) g ON g.product_id = p.id
      WHERE p.archived_at IS NULL AND ($1::uuid IS NULL OR p.id = $1)
      ORDER BY p.id`,
     [id],
@@ -71,8 +76,9 @@ async function isVatRegistered(tx: ShopTransaction): Promise<boolean> {
 async function checkReferences(
   tx: ShopTransaction,
   productId: string,
-  { categoryId, sku, barcodes }: Partial<ProductValues>,
+  { categoryId, sku, barcodes, modifierGroupIds }: Partial<ProductValues>,
 ): Promise<void> {
+  if (modifierGroupIds?.length) await requireModifierGroups(tx, modifierGroupIds);
   if (categoryId) await requireCategory(tx, categoryId);
   if (sku) {
     const { rows } = await tx.query<{ name: string }>(
@@ -116,6 +122,34 @@ async function saveBarcodes({ tx, shopId }: CatalogEdit, productId: string, barc
   );
 }
 
+/** ให้กลุ่มตัวเลือกของสินค้าตรงกับที่กำหนดทั้งรายชื่อและลำดับ */
+async function saveModifierGroups({ tx, shopId }: CatalogEdit, productId: string, ids: string[]) {
+  await tx.query(
+    `UPDATE pos.product_modifier_groups SET archived_at = now()
+     WHERE product_id = $1 AND archived_at IS NULL AND group_id <> ALL($2)`,
+    [productId, ids],
+  );
+  await tx.query(
+    `INSERT INTO pos.product_modifier_groups AS link (shop_id, product_id, group_id, sort_order)
+     SELECT $1, $2, id, position FROM unnest($3::uuid[]) WITH ORDINALITY AS wanted (id, position)
+     ON CONFLICT (shop_id, product_id, group_id)
+     DO UPDATE SET sort_order = excluded.sort_order, archived_at = NULL
+     WHERE link.archived_at IS NOT NULL OR link.sort_order <> excluded.sort_order`,
+    [shopId, productId, ids],
+  );
+}
+
+/** ราคาตัวเลือกคิดต่อหน่วย ถ้าใช้กับสินค้าชั่งน้ำหนัก ราคาจะถูกคูณด้วยน้ำหนัก */
+function requirePieceForModifiers({ sellBy, modifierGroupIds }: ProductValues): void {
+  if (sellBy === 'weight' && modifierGroupIds.length > 0) {
+    throw new AppError(
+      409,
+      'modifiers_need_piece',
+      'สินค้าที่ขายตามน้ำหนักใช้ตัวเลือกไม่ได้ เอากลุ่มตัวเลือกออกก่อน',
+    );
+  }
+}
+
 /** ใช้เวลาจริงหลังได้ล็อก เพราะ `now()` คือเวลาเริ่ม transaction ซึ่งอาจเก่ากว่าต้นทุนที่เพิ่งบันทึก */
 const saveCost = ({ tx, shopId }: CatalogEdit, productId: string, costSatang: number) =>
   tx.query(
@@ -136,6 +170,7 @@ const COLUMNS = {
   trackStock: 'track_stock',
   isAvailable: 'is_available',
   barcodes: 'barcodes',
+  modifierGroupIds: 'modifier_group_ids',
 } as const satisfies Record<keyof ProductValues, string>;
 const FIELDS = Object.keys(COLUMNS) as (keyof ProductValues)[];
 
@@ -152,6 +187,7 @@ export function registerProducts(app: FastifyInstance, database: Database): void
         vatRegistered: await isVatRegistered(tx),
         categories: await readCategories(tx),
         products: await readProducts(tx, null),
+        modifierGroups: await readModifierGroups(tx),
       }),
     ),
   );
@@ -175,6 +211,7 @@ export function registerProducts(app: FastifyInstance, database: Database): void
         const limit = MAX_PRODUCTS.toLocaleString('en-US');
         throw new AppError(409, 'catalog_full', `มีสินค้าที่ขายอยู่ได้ไม่เกิน ${limit} ตัว`);
       }
+      requirePieceForModifiers(values);
       await checkReferences(tx, id, values);
       await tx.query(
         `INSERT INTO pos.products (shop_id, id, name, category_id, sku, price_satang, sell_by,
@@ -195,6 +232,7 @@ export function registerProducts(app: FastifyInstance, database: Database): void
         ],
       );
       await saveBarcodes(edit, id, values.barcodes);
+      await saveModifierGroups(edit, id, values.modifierGroupIds);
       if (values.costSatang !== null) await saveCost(edit, id, values.costSatang);
       await record({ action: 'create', entity: 'product', id, after: forAudit(values, FIELDS) });
       return readProduct(tx, id);
@@ -231,6 +269,8 @@ export function registerProducts(app: FastifyInstance, database: Database): void
         (field) => change[field] !== undefined && !isSame(change[field], before[field]),
       );
       if (changed.length === 0) return before;
+      const after = { ...before, ...change } as ProductValues;
+      requirePieceForModifiers(after);
       if (changed.includes('sellBy')) {
         // กันรายการสต๊อกใหม่ระหว่างตรวจ ล็อกเฉพาะกรณีนี้เพราะทำให้งานที่อ้างถึงสินค้าต้องรอ
         await tx.query('SELECT 1 FROM pos.products WHERE id = $1 FOR UPDATE', [id]);
@@ -252,8 +292,7 @@ export function registerProducts(app: FastifyInstance, database: Database): void
         Object.fromEntries(changed.map((field) => [field, change[field]])),
       );
 
-      const after = { ...before, ...change } as ProductValues;
-      // เขียนแถวสินค้าเสมอ แม้เปลี่ยนแค่บาร์โค้ดหรือต้นทุน `rev` จึงบอกได้ว่ามีการแก้
+      // เขียนแถวสินค้าเสมอ แม้เปลี่ยนแค่บาร์โค้ด ต้นทุน หรือตัวเลือก `rev` จึงบอกได้ว่ามีการแก้
       await tx.query(
         `UPDATE pos.products SET name = $2, category_id = $3, sku = $4, price_satang = $5,
            sell_by = $6, unit_name = $7, tax_category = $8, track_stock = $9, is_available = $10,
@@ -272,6 +311,9 @@ export function registerProducts(app: FastifyInstance, database: Database): void
         ],
       );
       if (changed.includes('barcodes')) await saveBarcodes(edit, id, after.barcodes);
+      if (changed.includes('modifierGroupIds')) {
+        await saveModifierGroups(edit, id, after.modifierGroupIds);
+      }
       if (changed.includes('costSatang') && after.costSatang !== null) {
         await saveCost(edit, id, after.costSatang);
       }

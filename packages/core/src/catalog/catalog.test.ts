@@ -61,6 +61,7 @@ describe('รูปแบบสินค้า', () => {
       trackStock: false,
       isAvailable: true,
       barcodes: [],
+      modifierGroupIds: [],
     });
   });
 

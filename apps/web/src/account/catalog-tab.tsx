@@ -1,7 +1,7 @@
 import type { DeviceProfile } from '@pos/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CatalogPage, type Connection, type LeaveState } from '../catalog/index.ts';
-import { Dialog, TextField } from '../platform/index.ts';
+import { CatalogPage, type Connection } from '../catalog/index.ts';
+import { Dialog, type LeaveState, TextField } from '../platform/index.ts';
 import { ApiError, api, messageOf } from './api.ts';
 import { deviceStore } from './device-store.ts';
 import { PhoneSignIn } from './phone-sign-in.tsx';
