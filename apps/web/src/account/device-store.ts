@@ -1,49 +1,101 @@
-import { type DeviceProfile, deviceProfileSchema } from '@pos/core';
-import { noAttempts, type PinAttempts, readPinAttempts } from './pin-attempts.ts';
+import { type DeviceProfile, deviceProfileSchema, type Enrolled } from '@pos/core';
+import {
+  changePinAttempts,
+  type DeviceDatabase,
+  enrollDevice,
+  forgetDeviceAccess,
+  LocalError,
+  markDeviceRevoked,
+  openCurrentDevice,
+  type PinAttempts,
+  readDeviceAccess,
+  saveDeviceProfile,
+} from '../sync/index.ts';
+import { noAttempts } from './pin-attempts.ts';
 
 /**
- * สิ่งที่เครื่องต้องจำเพื่อเข้าใช้ตอนไม่มีเน็ต
- * เก็บใน localStorage ชั่วคราว ย้ายไปฐานข้อมูลในเครื่องเมื่องาน A3 รวมแล้ว โดยแก้ที่ไฟล์นี้ไฟล์เดียว
+ * สิ่งที่เครื่องจำไว้ให้เข้าใช้ตอนไม่มีเน็ต อยู่ในฐานข้อมูลของเครื่องที่จับคู่ (กลุ่ม sync)
+ * ยกเว้น `ownerMustEnd` ซึ่งอยู่ใน localStorage เพราะเป็นเรื่องของเบราว์เซอร์
+ * มือถือเจ้าของที่ไม่ได้จับคู่ก็ต้องใช้
  */
-const keys = {
-  profile: 'pos.device',
-  attempts: 'pos.pin-attempts',
-  ownerMustEnd: 'pos.owner-must-end',
-  revoked: 'pos.device-revoked',
-};
+const ownerMustEndKey = 'pos.owner-must-end';
 
-function read(key: string): unknown {
+const reload = () => location.reload();
+/** อีกแท็บเปลี่ยนเครื่องหรือข้อมูลถูกล้างไปแล้ว หน้านี้จึงใช้ต่อไม่ได้ */
+const outdated = ['device_replaced', 'wrong_device', 'not_enrolled'];
+
+let opening: Promise<DeviceDatabase | null> | null = null;
+
+function open(): Promise<DeviceDatabase | null> {
+  opening ??= openCurrentDevice({ onOutdated: reload }).catch((error) => {
+    opening = null;
+    throw error;
+  });
+  return opening;
+}
+
+/** ทำงานกับฐานของเครื่องปัจจุบัน ถ้ายังไม่ได้จับคู่จะไม่ทำอะไรและคืน `otherwise` */
+async function withDevice<T>(
+  otherwise: T,
+  work: (database: DeviceDatabase) => Promise<T>,
+): Promise<T> {
+  const database = await open();
+  if (!database) return otherwise;
   try {
-    return JSON.parse(localStorage.getItem(key) ?? 'null');
-  } catch {
-    return null;
+    return await work(database);
+  } catch (error) {
+    if (!(error instanceof LocalError && outdated.includes(error.code))) throw error;
+    reload();
+    // หน้านี้กำลังถูกแทนที่ จึงไม่ให้งานเดิมทำต่อ
+    return new Promise<never>(() => {});
   }
 }
-const write = (key: string, value: unknown) => localStorage.setItem(key, JSON.stringify(value));
-
-const allAttempts = () => (read(keys.attempts) ?? {}) as Record<string, unknown>;
 
 export const deviceStore = {
-  profile(): DeviceProfile | null {
-    const result = deviceProfileSchema.safeParse(read(keys.profile));
-    return result.success ? result.data : null;
+  /** เครื่องที่มีฐานข้อมูลอยู่ในเบราว์เซอร์นี้ `null` คือต้องจับคู่ก่อนขาย */
+  deviceId: () =>
+    withDevice<string | null>(null, async (database) => (await database.requireDevice()).deviceId),
+
+  access: () =>
+    withDevice<{ profile: DeviceProfile | null; revoked: boolean }>(
+      { profile: null, revoked: false },
+      async (database) => {
+        const { profile, revoked } = await readDeviceAccess(database);
+        // แอปรุ่นอื่นอาจบันทึกไว้คนละรูปแบบ
+        const result = deviceProfileSchema.safeParse(profile);
+        return { profile: result.success ? result.data : null, revoked };
+      },
+    ),
+
+  /** เริ่มใช้เครื่องที่เพิ่งจับคู่ ฐานของเครื่องเดิมและงานที่ยังไม่ส่งยังอยู่ */
+  async enroll(device: Enrolled): Promise<void> {
+    const previous = await open();
+    try {
+      const database = await enrollDevice(device, { onOutdated: reload });
+      opening = Promise.resolve(database);
+      previous?.close();
+    } catch (error) {
+      // ร้านหรือจุดเดิมต้องไม่ถูกแสดงต่อ แม้เปลี่ยนเครื่องไม่สำเร็จ
+      if (previous) await forgetDeviceAccess(previous).catch(() => {});
+      throw error;
+    }
   },
-  saveProfile: (profile: DeviceProfile) => write(keys.profile, profile),
 
-  attempts: (staffId: string): PinAttempts => readPinAttempts(allAttempts()[staffId]),
-  saveAttempts: (staffId: string, attempts: PinAttempts) =>
-    write(keys.attempts, { ...allAttempts(), [staffId]: attempts }),
-  clearAttempts: (staffId: string) => deviceStore.saveAttempts(staffId, noAttempts),
+  saveProfile: (profile: DeviceProfile) =>
+    withDevice(undefined, (database) => saveDeviceProfile(database, profile)),
+  markRevoked: () => withDevice(undefined, markDeviceRevoked),
+  /** เซิร์ฟเวอร์ไม่รู้จักเครื่องนี้แล้ว */
+  forget: () => withDevice(undefined, forgetDeviceAccess),
 
-  /** เครื่องที่รู้แล้วว่าถูกถอด ตัดเน็ตแล้วก็ยังใช้ไม่ได้ */
-  revoked: () => read(keys.revoked) === true,
-  setRevoked: (value: boolean) => write(keys.revoked, value),
+  attempts: (staffId: string) =>
+    withDevice(
+      noAttempts,
+      async (database) => (await readDeviceAccess(database)).pinAttempts[staffId] ?? noAttempts,
+    ),
+  /** คืนค่าก่อนแก้ */
+  changeAttempts: (staffId: string, next: (attempts: PinAttempts) => PinAttempts) =>
+    withDevice(noAttempts, (database) => changePinAttempts(database, staffId, next)),
 
-  /** จับคู่ใหม่หรือไม่ได้จับคู่แล้ว ลบเฉพาะข้อมูลเข้าใช้ ไม่แตะบิลที่ค้าง */
-  forget() {
-    for (const key of [keys.profile, keys.attempts, keys.revoked]) localStorage.removeItem(key);
-  },
-
-  ownerMustEnd: () => read(keys.ownerMustEnd) === true,
-  setOwnerMustEnd: (value: boolean) => write(keys.ownerMustEnd, value),
+  ownerMustEnd: () => localStorage.getItem(ownerMustEndKey) === 'true',
+  setOwnerMustEnd: (value: boolean) => localStorage.setItem(ownerMustEndKey, String(value)),
 };

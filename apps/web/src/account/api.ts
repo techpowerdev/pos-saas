@@ -10,6 +10,7 @@ import {
   staffListSchema,
   staffSchema,
 } from '@pos/core';
+import { LocalError } from '../sync/index.ts';
 import { deviceStore } from './device-store.ts';
 
 export class ApiError extends Error {
@@ -25,8 +26,13 @@ export class ApiError extends Error {
 const offline = () => new ApiError('offline', 'ต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจอินเทอร์เน็ตแล้วลองใหม่');
 
 /** ข้อความที่แสดงได้ของข้อผิดพลาดใด ๆ */
-export const messageOf = (error: unknown) =>
-  error instanceof ApiError ? error.message : 'ทำรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
+export function messageOf(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  if (!(error instanceof LocalError)) return 'ทำรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
+  return error.code === 'storage_full'
+    ? 'พื้นที่ในเครื่องเต็ม กรุณาลบไฟล์ที่ไม่ใช้แล้วลองใหม่'
+    : 'ใช้ที่เก็บข้อมูลในเครื่องไม่ได้ กรุณาปิดแล้วเปิดแอปใหม่';
+}
 
 type Schema<T> = { parse(value: unknown): T };
 const done: Schema<void> = { parse: () => undefined };
@@ -56,7 +62,8 @@ async function send<T>(
   if (response.ok) return schema.parse(result);
   const { code, message } = result as { code?: string; message?: string };
   if (response.status >= 500 && !expected5xx.includes(code ?? '')) throw offline();
-  if (code === 'device_revoked') deviceStore.setRevoked(true);
+  // บันทึกไม่ได้ก็ยังต้องบอกว่าเครื่องถูกถอด
+  if (code === 'device_revoked') await deviceStore.markRevoked().catch(() => {});
   throw new ApiError(code ?? 'unknown', message ?? messageOf(null));
 }
 
@@ -94,9 +101,7 @@ export const api = {
   device: () => call(deviceProfileSchema, 'GET', '/v1/device'),
   async enroll(target: { code: string } | { registerId: string }) {
     const body = { ...target, label: deviceLabel() };
-    await call(enrolledSchema, 'POST', '/v1/devices/enroll', body);
-    // ข้อมูลร้านหรือจุดเดิมต้องไม่ถูกแสดงต่อ แม้เน็ตหลุดก่อนได้ข้อมูลใหม่
-    deviceStore.forget();
+    await deviceStore.enroll(await call(enrolledSchema, 'POST', '/v1/devices/enroll', body));
   },
   registers: async () => (await call(registerListSchema, 'GET', '/v1/registers')).registers,
   addRegister: (name: string) => call(registerSchema, 'POST', '/v1/registers', { name }),

@@ -122,6 +122,9 @@ export class FakeApi {
         this.signInAs('otp');
         return { status: 201, json: { id: id(90), name: this.shopName } };
       case 'POST /v1/devices/enroll':
+        if (this.me.device?.status === 'active') {
+          return FakeApi.refuse(409, 'device_enrolled', 'เครื่องนี้จับคู่อยู่แล้ว');
+        }
         return 'code' in body && body.code !== pairingCode
           ? FakeApi.refuse(400, 'code_wrong', 'รหัสไม่ถูกต้องหรือหมดอายุ')
           : this.enrollDevice();
@@ -157,7 +160,11 @@ export class FakeApi {
     }
     if (path.endsWith('/revoke')) {
       this.registers = this.registers.map((register) => ({ ...register, device: null }));
-      if (this.me.device) this.me.device.status = 'revoked';
+      if (this.me.device) {
+        // สิทธิ์เจ้าของบนเครื่องขายผูกกับเครื่อง จึงจบไปด้วย
+        this.me.device.status = 'revoked';
+        this.me.owner = null;
+      }
       return ok;
     }
     return FakeApi.refuse(404, 'not_found', path);

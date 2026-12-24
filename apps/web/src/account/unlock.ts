@@ -1,4 +1,5 @@
 import { type DeviceProfile, verifyPin } from '@pos/core';
+import type { PinAttempts } from '../sync/index.ts';
 import { ApiError, api } from './api.ts';
 import { deviceStore } from './device-store.ts';
 import { countAttempt, noAttempts, pauseSeconds } from './pin-attempts.ts';
@@ -15,19 +16,21 @@ export type UnlockResult =
 /** คนขายตรวจในเครื่องเสมอ ส่วนเจ้าของถามเซิร์ฟเวอร์ก่อน และตรวจในเครื่องเมื่อไม่มีเน็ต */
 export async function unlock(person: StaffWithPin, pin: string): Promise<UnlockResult> {
   const now = Date.now();
-  const before = deviceStore.attempts(person.id);
-  if (pauseSeconds(before, now) > 0) return { status: 'paused' };
-  deviceStore.saveAttempts(person.id, countAttempt(before, now));
+  const isPaused = (attempts: PinAttempts) => pauseSeconds(attempts, now) > 0;
+  const before = await deviceStore.changeAttempts(person.id, (attempts) =>
+    isPaused(attempts) ? attempts : countAttempt(attempts, now),
+  );
+  if (isPaused(before)) return { status: 'paused' };
 
   const online = person.role === 'owner' ? await askServer(person.id, pin) : 'offline';
   if (typeof online === 'object') {
     // เซิร์ฟเวอร์ไม่ได้ตรวจ PIN ครั้งนี้ จึงไม่นับ
-    deviceStore.saveAttempts(person.id, before);
+    await deviceStore.changeAttempts(person.id, () => before);
     return online;
   }
   const correct = online === 'offline' ? await verifyPin(pin, person.pinHash) : online === 'ok';
   if (!correct) return { status: 'wrong' };
-  deviceStore.saveAttempts(person.id, noAttempts);
+  await deviceStore.changeAttempts(person.id, () => noAttempts);
   return { status: 'open', ownerOnline: online === 'ok' };
 }
 

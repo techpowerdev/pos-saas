@@ -1,12 +1,13 @@
 import { type DeviceProfile, pinLengths } from '@pos/core';
-import { useEffect, useReducer, useState } from 'react';
+import { useCallback, useEffect, useReducer, useState } from 'react';
 import { Button, ChoiceButton, Dialog, Keypad, type KeypadKey, Notice } from '../platform/index.ts';
+import type { PinAttempts } from '../sync/index.ts';
 import styles from './account.module.css';
-import { api } from './api.ts';
+import { api, messageOf } from './api.ts';
 import { deviceStore } from './device-store.ts';
 import { useNewPin } from './new-pin.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
-import { pauseSeconds } from './pin-attempts.ts';
+import { noAttempts, pauseSeconds } from './pin-attempts.ts';
 import { Form, useTask } from './screen.tsx';
 import { roleNames } from './texts.ts';
 import { unlock } from './unlock.ts';
@@ -51,12 +52,12 @@ export function LockScreen({ profile, onOpen, onRevoked, onProfileChange }: Lock
         setMessage(result.message);
       }
       if (result.status === 'wrong') setMessage('PIN ไม่ถูกต้อง ลองใหม่อีกครั้ง');
-    } catch {
-      setMessage('ตรวจ PIN ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    } catch (error) {
+      setMessage(messageOf(error));
     } finally {
+      await pause.refresh().catch(() => {});
       setPin('');
       setChecking(false);
-      pause.refresh();
     }
   };
 
@@ -141,8 +142,7 @@ export function LockScreen({ profile, onOpen, onRevoked, onProfileChange }: Lock
             api.endOwner();
           }}
           onChanged={() => {
-            deviceStore.clearAttempts(person.id);
-            pause.refresh();
+            deviceStore.changeAttempts(person.id, () => noAttempts).then(pause.refresh);
             setMessage(null);
             onProfileChange();
           }}
@@ -154,12 +154,20 @@ export function LockScreen({ profile, onOpen, onRevoked, onProfileChange }: Lock
 
 /** เวลาพักที่เหลือ อ่านจากที่เก็บถาวร ปิดแอปแล้วเปิดใหม่จึงยังพักอยู่ */
 function usePause(staffId: string | undefined) {
-  const [, refresh] = useReducer((count: number) => count + 1, 0);
+  const [, tick] = useReducer((count: number) => count + 1, 0);
+  const [attempts, setAttempts] = useState<Record<string, PinAttempts>>({});
+  const refresh = useCallback(async () => {
+    if (!staffId) return;
+    const latest = await deviceStore.attempts(staffId);
+    setAttempts((all) => ({ ...all, [staffId]: latest }));
+  }, [staffId]);
   useEffect(() => {
-    const timer = setInterval(refresh, 1000);
+    // อ่านไม่ได้ก็ยังพักอยู่ เพราะ unlock ตรวจอีกครั้งก่อนรับ PIN
+    refresh().catch(() => {});
+    const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
-  }, []);
-  const seconds = staffId ? pauseSeconds(deviceStore.attempts(staffId), Date.now()) : 0;
+  }, [refresh]);
+  const seconds = pauseSeconds((staffId && attempts[staffId]) || noAttempts, Date.now());
   return { seconds, refresh };
 }
 

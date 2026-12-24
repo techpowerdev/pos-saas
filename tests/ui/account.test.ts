@@ -1,7 +1,10 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeApi, pairingCode, smsCode } from './fake-api.ts';
-import { expectAccessible, startWeb } from './web.ts';
+import { expectAccessible, startBuiltWeb, startWeb } from './web.ts';
 
 let web: Awaited<ReturnType<typeof startWeb>>;
 let context: BrowserContext;
@@ -54,17 +57,24 @@ async function fillNewPin(length: number, pin: string, again = pin) {
 async function typePin(pin: string) {
   for (const digit of pin) await button(digit).click();
 }
-async function openEnrolled() {
-  api.enrollDevice();
+async function pair() {
+  await field('รหัสจับคู่ 8 หลัก').fill(pairingCode);
+  await button('จับคู่เครื่อง').click();
+}
+async function openEnrolled(origin = web.origin) {
   api.staff.push({
     id: '00000000-0000-4000-8000-000000000012',
     name: 'ฝน',
     role: 'cashier',
     pin: '7316',
   });
-  await open();
+  await page.goto(origin);
+  await button('จับคู่เครื่องนี้กับร้าน').click();
+  await pair();
   await heading('ใครกำลังขาย').waitFor();
 }
+const databases = () =>
+  page.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name));
 
 describe.each([360, 1280])('จอกว้าง %i px', (width) => {
   let shots = 0;
@@ -261,6 +271,29 @@ describe('เข้าใช้ด้วย PIN', () => {
     await page.getByText('จุดคิดเงิน 1: ฝน (คนขาย)').waitFor();
   });
 
+  it('เปิดสองแท็บก็ไม่ได้ลอง PIN เพิ่ม', async () => {
+    await openEnrolled();
+    api.online = false;
+    const first = page;
+    page = await context.newPage();
+    await open();
+    for (const [tab, times] of [
+      [first, 3],
+      [page, 2],
+    ] as const) {
+      await tab.getByRole('button', { name: /^ฝน/ }).click();
+      for (let i = 0; i < times; i += 1) {
+        await tab.keyboard.type('0000');
+        await tab.getByRole('alert').waitFor();
+        await tab.getByRole('img', { name: 'ใส่แล้ว 0 หลัก' }).waitFor();
+      }
+    }
+    await alert().getByText('ใส่ PIN ผิดหลายครั้ง').waitFor();
+    await first.keyboard.type('7316');
+    await first.getByRole('alert').getByText('ใส่ PIN ผิดหลายครั้ง').waitFor();
+    await first.close();
+  });
+
   it('พิมพ์จากแป้นพิมพ์ได้ และลบตัวท้ายได้', async () => {
     await openEnrolled();
     await button(/^ฝน/).click();
@@ -341,6 +374,57 @@ describe('เครื่องกับเซิร์ฟเวอร์รู�
     await heading('เปิดแอปไม่สำเร็จ').waitFor();
     api.overrides.clear();
     await button('ลองใหม่').click();
+    await heading('ร้านใหม่').waitFor();
+    // ฐานของเครื่องเดิมยังอยู่ เพราะอาจมีบิลที่ยังไม่ส่ง
+    expect((await databases()).filter((name) => name !== 'pos-app')).toHaveLength(2);
+  });
+
+  it('ข้อมูลในเครื่องหายแต่เซิร์ฟเวอร์ยังจำเครื่องได้ ต้องจับคู่ใหม่ ไม่เปิดขายด้วยรหัสเครื่องเดิม', async () => {
+    await openEnrolled();
+    const before = api.me.device?.deviceId;
+    await page.goto(`${web.origin}/ui.html`);
+    await page.evaluate(async () => {
+      for (const { name } of await indexedDB.databases()) {
+        await new Promise((resolve, reject) => {
+          const request = indexedDB.deleteDatabase(name ?? '');
+          request.onsuccess = resolve;
+          request.onerror = reject;
+        });
+      }
+    });
+    await open();
+    await alert().getByText('ข้อมูลร้านในเครื่องนี้หายไป').waitFor();
+    await expectAccessible(page);
+    expect(await databases()).not.toContain(`pos-${before}`);
+
+    await pair();
+    await alert().getByText('เครื่องนี้จับคู่อยู่แล้ว').waitFor();
+
+    // เจ้าของถอดเครื่องจากเครื่องนี้เองก็ได้
+    await button('ฉันเป็นเจ้าของ เข้าด้วยเบอร์โทร').click();
+    await signIn();
+    await button('ถอดเครื่อง').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'ถอดเครื่อง' }).click();
+    await button('ใส่รหัสจับคู่ใหม่').click();
+    await pair();
+    await heading('ใครกำลังขาย').waitFor();
+    expect(api.me.device?.deviceId).not.toBe(before);
+  });
+
+  it('อีกแท็บจับคู่ใหม่แล้ว แท็บเดิมเปลี่ยนไปใช้ร้านใหม่เอง', async () => {
+    await openEnrolled();
+    const other = await context.newPage();
+    api.me.device = null;
+    await other.goto(web.origin);
+    await other.getByRole('button', { name: 'จับคู่เครื่องนี้กับร้าน' }).click();
+    await other.getByLabel('รหัสจับคู่ 8 หลัก').fill(pairingCode);
+    api.shopName = 'ร้านใหม่';
+    await other.getByRole('button', { name: 'จับคู่เครื่อง', exact: true }).click();
+    await other.getByRole('heading', { name: 'ร้านใหม่' }).waitFor();
+
+    await heading('ร้านสมมติ').waitFor();
+    await button(/^ฝน/).click();
+    await typePin('7316');
     await heading('ร้านใหม่').waitFor();
   });
 
@@ -427,5 +511,36 @@ describe('เปิดแอปและสมัครเมื่อมีป�
     await page.getByText('PIN ที่ใช้ได้อาจเป็นค่าที่กรอกครั้งก่อน').waitFor();
     await button('ขายด้วยเครื่องอื่น').click();
     await heading('เครื่องขาย').waitFor();
+  });
+});
+
+describe('แอปที่ build แล้ว', () => {
+  let outDir: string;
+  let built: Awaited<ReturnType<typeof startBuiltWeb>>;
+  beforeAll(async () => {
+    outDir = await mkdtemp(join(tmpdir(), 'pos-account-'));
+    built = await startBuiltWeb(outDir);
+  });
+  afterAll(async () => {
+    await built?.close();
+    await rm(outDir, { recursive: true, force: true });
+  });
+
+  it('ปิดเซิร์ฟเวอร์แล้วเปิดแอปใหม่ คนขายและเจ้าของยังเข้าใช้ได้', async () => {
+    await openEnrolled(built.origin);
+    await page.evaluate(async () => void (await navigator.serviceWorker.ready));
+    await built.close();
+    api.online = false;
+    await context.setOffline(true);
+
+    await openPage();
+    await page.goto(built.origin);
+    await button(/^ฝน/).click();
+    await typePin('7316');
+    await page.getByText('จุดคิดเงิน 1: ฝน (คนขาย)').waitFor();
+    await button('เปลี่ยนคนขาย').click();
+    await button(/^เจ้าของสมมติ/).click();
+    await typePin('482915');
+    await page.getByText('ตอนนี้ไม่มีเน็ต').waitFor();
   });
 });

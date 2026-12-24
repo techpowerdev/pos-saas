@@ -1,4 +1,4 @@
-import type { PullResponse } from '@pos/core';
+import type { DeviceProfile, PullResponse } from '@pos/core';
 import { Dexie, type EntityTable, type Table } from 'dexie';
 import { LocalError } from './local-error.ts';
 
@@ -36,6 +36,17 @@ export type Operation = NewOperation & {
   pendingSeq?: number;
 };
 
+/** จำนวนครั้งที่ใส่ PIN ผิดติดกัน และเวลาที่ลองใหม่ได้ (มิลลิวินาที) */
+export type PinAttempts = { wrong: number; pausedUntil: number };
+
+/** สิ่งที่เครื่องจำไว้ให้คนเข้าใช้ตอนไม่มีเน็ต */
+export type DeviceAccess = {
+  profile: DeviceProfile | null;
+  revoked: boolean;
+  /** แยกตามรหัสพนักงาน */
+  pinAttempts: Record<string, PinAttempts>;
+};
+
 type State = {
   device: EnrolledDevice;
   /** เบราว์เซอร์นี้เปลี่ยนไปใช้เครื่องอื่นแล้ว ฐานนี้จึงรับงานใหม่ไม่ได้ */
@@ -44,6 +55,7 @@ type State = {
   /** ข้อมูลร้านที่ได้รับแล้ว `complete` เป็นจริงเมื่อเคยได้ครบทุกชุด */
   pull: { cursor: number; complete: boolean };
   context: PullResponse['context'] & Pick<PullResponse, 'serverTime'>;
+  access: DeviceAccess;
 };
 type StateRow = { [Key in keyof State]: { key: Key; value: State[Key] } }[keyof State];
 

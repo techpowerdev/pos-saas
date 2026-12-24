@@ -14,7 +14,8 @@ import { StaffPage } from './staff-page.tsx';
 import { roleNames } from './texts.ts';
 
 type View =
-  | { name: 'loading' | 'sign-in' | 'pair' | 'create-shop' | 'revoked' }
+  | { name: 'loading' | 'sign-in' | 'create-shop' | 'revoked' }
+  | { name: 'pair'; dataLost: boolean }
   | { name: 'choose-device'; usesFirstPin: boolean }
   | { name: 'failed'; message: string }
   | { name: 'owner'; shopName: string }
@@ -24,27 +25,31 @@ type View =
 async function findView(): Promise<View> {
   try {
     const { device, owner } = await api.me();
-    if (device?.status === 'active') {
-      deviceStore.setRevoked(false);
+    // ฐานข้อมูลของเครื่องนี้หายไปแล้ว ขายต่อด้วยรหัสเครื่องเดิมไม่ได้เพราะลำดับงานจะซ้ำ
+    const dataLost =
+      device?.status === 'active' && device.deviceId !== (await deviceStore.deviceId());
+    if (device?.status === 'active' && !dataLost) {
       const profile = await api.device();
-      deviceStore.saveProfile(profile);
+      await deviceStore.saveProfile(profile);
       return { name: 'device', profile };
     }
-    if (device) deviceStore.setRevoked(true);
-    else deviceStore.forget();
+    if (device?.status === 'revoked') await deviceStore.markRevoked();
+    else await deviceStore.forget();
+    // สิทธิ์จาก PIN ใช้ได้เฉพาะหลังหน้าล็อก ซึ่งเครื่องที่ข้อมูลหายไม่มีแล้ว
+    if (dataLost && owner?.method !== 'otp') return { name: 'pair', dataLost };
     if (owner?.shop) return { name: 'owner', shopName: owner.shop.name };
     if (owner) return { name: 'create-shop' };
     return { name: device ? 'revoked' : 'sign-in' };
   } catch (error) {
     const offline = error instanceof ApiError && error.code === 'offline';
-    return (offline && storedView()) || { name: 'failed', message: messageOf(error) };
+    return (offline && (await storedView())) || { name: 'failed', message: messageOf(error) };
   }
 }
 
 /** หน้าที่เครื่องจำไว้ ใช้ได้โดยไม่ต้องรอเซิร์ฟเวอร์ */
-function storedView(): View | null {
-  if (deviceStore.revoked()) return { name: 'revoked' };
-  const profile = deviceStore.profile();
+async function storedView(): Promise<View | null> {
+  const { profile, revoked } = await deviceStore.access();
+  if (revoked) return { name: 'revoked' };
   return profile && { name: 'device', profile };
 }
 
@@ -52,10 +57,10 @@ const refreshMs = 60_000;
 
 export function AccountApp() {
   const [view, setView] = useState<View>({ name: 'loading' });
-  const go = (name: 'sign-in' | 'pair') => setView({ name });
+  const goPair = () => setView({ name: 'pair', dataLost: false });
   const start = useCallback(async () => {
     // เปิดหน้าล็อกจากข้อมูลในเครื่องทันที แล้วค่อยปรับตามเซิร์ฟเวอร์
-    const stored = storedView();
+    const stored = await storedView().catch(() => null);
     if (stored?.name === 'device') setView(stored);
     setView(await findView());
   }, []);
@@ -86,11 +91,17 @@ export function AccountApp() {
           lead="เราจะส่งรหัส 6 ตัวทาง SMS ใช้ได้ทั้งสมัครใหม่และเข้าร้านเดิม ไม่ต้องตั้งรหัสผ่าน"
         >
           <PhoneSignIn onDone={start} />
-          <Button onClick={() => go('pair')}>จับคู่เครื่องนี้กับร้าน</Button>
+          <Button onClick={goPair}>จับคู่เครื่องนี้กับร้าน</Button>
         </Screen>
       );
     case 'pair':
-      return <PairDevice onDone={start} onOwner={() => go('sign-in')} />;
+      return (
+        <PairDevice
+          dataLost={view.dataLost}
+          onDone={start}
+          onOwner={() => setView({ name: 'sign-in' })}
+        />
+      );
     case 'create-shop':
       return (
         <CreateShopSteps
@@ -100,7 +111,7 @@ export function AccountApp() {
     case 'choose-device':
       return <ChooseDevice usesFirstPin={view.usesFirstPin} onEnrolled={start} onOther={start} />;
     case 'revoked':
-      return <RevokedDevice onPair={() => go('pair')} />;
+      return <RevokedDevice onPair={goPair} />;
     case 'owner':
       return (
         <OwnerPages
@@ -145,7 +156,7 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
   const refresh = async () => {
     try {
       const latest = await api.device();
-      deviceStore.saveProfile(latest);
+      await deviceStore.saveProfile(latest);
       onProfile(latest);
       // คนที่ถูกเลิกใช้ออกจากเครื่องทันทีที่เครื่องรู้
       setSeller((now) => (latest.staff.some((person) => person.id === now?.id) ? now : null));

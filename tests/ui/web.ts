@@ -1,13 +1,28 @@
 import { fileURLToPath } from 'node:url';
 import axe from 'axe-core';
 import { chromium, type Page } from 'playwright';
-import { createServer } from 'vite';
+import { build, createServer, preview } from 'vite';
 import { expect } from 'vitest';
+
+const root = fileURLToPath(new URL('../../apps/web', import.meta.url));
+
+/** แอปที่ build แล้ว ซึ่งมี service worker เหมือนที่ร้านใช้ */
+export async function startBuiltWeb(outDir: string) {
+  const output = { outDir, emptyOutDir: true };
+  // vitest ตั้ง NODE_ENV เป็น test ซึ่งทำให้ได้แอปแบบพัฒนาที่ไม่มี service worker
+  const { NODE_ENV } = process.env;
+  process.env.NODE_ENV = 'production';
+  await build({ root, logLevel: 'error', build: output });
+  process.env.NODE_ENV = NODE_ENV;
+  const server = await preview({ root, logLevel: 'error', build: output, preview: { port: 0 } });
+  const origin = new URL(server.resolvedUrls?.local[0] ?? '').origin;
+  return { origin, close: () => server.close() };
+}
 
 /** หน้าเว็บจากซอร์สและเบราว์เซอร์ ใช้ร่วมกันทั้งไฟล์ทดสอบ */
 export async function startWeb() {
   const server = await createServer({
-    root: fileURLToPath(new URL('../../apps/web', import.meta.url)),
+    root,
     server: { port: 0 },
     logLevel: 'error',
   });

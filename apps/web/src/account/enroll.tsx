@@ -6,10 +6,15 @@ import { Form, onlyDigits, Screen, useTask } from './screen.tsx';
 const grouped = (digits: string) =>
   digits.length > 4 ? `${digits.slice(0, 4)}-${digits.slice(4)}` : digits;
 
-type PairDeviceProps = { onDone: () => void; onOwner: () => void };
+type PairDeviceProps = {
+  /** เคยจับคู่แล้ว แต่ข้อมูลในเครื่องหายไป */
+  dataLost: boolean;
+  onDone: () => void;
+  onOwner: () => void;
+};
 
 /** เครื่องที่ยังไม่ได้จับคู่ใส่รหัสจากเจ้าของ */
-export function PairDevice({ onDone, onOwner }: PairDeviceProps) {
+export function PairDevice({ dataLost, onDone, onOwner }: PairDeviceProps) {
   const [code, setCode] = useState('');
   const { busy, error, run } = useTask();
   return (
@@ -36,6 +41,11 @@ export function PairDevice({ onDone, onOwner }: PairDeviceProps) {
           value={grouped(code)}
           onChange={(event) => setCode(onlyDigits(event.target.value, 8))}
         />
+        {dataLost && (
+          <Notice tone="error">
+            ข้อมูลร้านในเครื่องนี้หายไป จึงต้องจับคู่ใหม่ ให้เจ้าของถอดเครื่องนี้ที่เมนูเครื่องขายก่อน แล้วสร้างรหัสใหม่
+          </Notice>
+        )}
         <Notice>
           ถ้าใช้แทนเครื่องเดิม ให้เครื่องเดิมส่งบิลให้ครบก่อน บิลที่ยังไม่ส่งจะไม่ย้ายมา และเลขบิลจะเริ่มชุดใหม่
         </Notice>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countAttempt, noAttempts, pauseSeconds, readPinAttempts } from './pin-attempts.ts';
+import { countAttempt, noAttempts, pauseSeconds } from './pin-attempts.ts';
 
 const now = 1_800_000_000_000;
 const wrongTimes = (times: number) =>
@@ -23,12 +23,5 @@ describe('ใส่ PIN ผิดในเครื่อง', () => {
 
   it('ตั้งนาฬิกาถอยหลังแล้วไม่ถูกพักนานเกิน 1 นาที', () => {
     expect(pauseSeconds(wrongTimes(5), now - 86_400_000)).toBe(60);
-  });
-
-  it('ข้อมูลที่เก็บไว้เสียถือว่ายังไม่เคยผิด', () => {
-    for (const value of [undefined, null, 'x', {}, { wrong: '5', pausedUntil: null }]) {
-      expect(readPinAttempts(value)).toEqual(noAttempts);
-    }
-    expect(readPinAttempts(wrongTimes(5))).toEqual(wrongTimes(5));
   });
 });

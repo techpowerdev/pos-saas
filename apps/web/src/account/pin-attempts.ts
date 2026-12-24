@@ -1,5 +1,4 @@
-/** จำนวนครั้งที่ใส่ PIN ผิดติดกันในเครื่อง เก็บถาวรเพื่อให้ปิดแอปแล้วยังพักอยู่ */
-export type PinAttempts = { wrong: number; pausedUntil: number };
+import type { PinAttempts } from '../sync/index.ts';
 
 const wrongBeforePause = 5;
 const pauseMs = 60_000;
@@ -15,11 +14,4 @@ export function countAttempt({ wrong }: PinAttempts, now: number): PinAttempts {
 /** เหลือเวลาพักกี่วินาที ถ้านาฬิกาเครื่องถูกตั้งถอยหลังก็ไม่พักนานเกินหนึ่งนาที */
 export function pauseSeconds({ pausedUntil }: PinAttempts, now: number): number {
   return Math.ceil(Math.min(Math.max(pausedUntil - now, 0), pauseMs) / 1000);
-}
-
-export function readPinAttempts(value: unknown): PinAttempts {
-  const { wrong, pausedUntil } = (value ?? {}) as Partial<PinAttempts>;
-  return Number.isInteger(wrong) && Number.isFinite(pausedUntil)
-    ? (value as PinAttempts)
-    : noAttempts;
 }
