@@ -726,3 +726,163 @@ describe('ดึงข้อมูลร้าน', () => {
     }
   });
 });
+
+describe('ประวัติจากเครื่อง', () => {
+  let till: Till;
+  let other: Till;
+  let cashierId: string;
+  beforeAll(async () => {
+    [till, other] = [await openTill(), await openTill()];
+    const { body } = await till.owner.post('/v1/staff', { name: 'ฝน', pin: '4829' });
+    cashierId = body.id;
+  });
+
+  const logsOf = (entityId: string) =>
+    admin(
+      `SELECT action, actor_staff_id, approved_by, device_id, after, occurred_at
+       FROM pos.audit_logs WHERE entity_id = $1`,
+      [entityId],
+    );
+  /** ยอดก่อนลด 200 บาท */
+  const discounted = (satang: number, overrides: Partial<OrderCreate> = {}) => {
+    const line = {
+      unitPriceSatang: 10_000,
+      modifiersSatang: 0,
+      qtyMilli: 1000,
+      taxCategory: 'vat',
+    } as const;
+    return sale(
+      till,
+      { staffId: cashierId, ...overrides },
+      { lines: [line, line], discount: { type: 'amount', satang } },
+    );
+  };
+  const discard = (change: object = {}, payload: object = {}): Send => ({
+    opId: randomUUID(),
+    seq: till.nextSeq(),
+    type: 'audit.append',
+    entityId: randomUUID(),
+    occurredAt: now(),
+    payload: {
+      action: 'held_bill.discard',
+      staffId: cashierId,
+      itemCount: 2,
+      totalSatang: 8500,
+      ...payload,
+    },
+    ...change,
+  });
+
+  it('บิลที่ลดมีประวัติตามเวลาขาย ส่งซ้ำได้รายการเดียว และบิลที่ไม่ลดไม่มี', async () => {
+    const soldAt = new Date(Date.now() - 3_600_000).toISOString();
+    const operation = discounted(2000, { soldAt });
+    expect(await sendOne(till, operation)).toMatchObject({ status: 'applied' });
+    expect(await sendOne(till, operation)).toMatchObject({ status: 'duplicate' });
+    expect(await logsOf(operation.entityId)).toEqual([
+      {
+        action: 'order.discount',
+        actor_staff_id: cashierId,
+        approved_by: null,
+        device_id: till.deviceId,
+        after: {
+          receipt_no: expect.stringMatching(
+            new RegExp(`-${String(operation.payload.document.docNo).padStart(6, '0')}$`),
+          ),
+          discount_satang: 2000,
+          cap_bp: 1000,
+          needs_approval: false,
+        },
+        occurred_at: new Date(soldAt),
+      },
+    ]);
+    const plain = sale(till);
+    await sendOne(till, plain);
+    expect(await logsOf(plain.entityId)).toEqual([]);
+  });
+
+  it('ลดเกินเพดานยังรับบิล และรู้ว่ามีเจ้าของอนุมัติหรือไม่', async () => {
+    const cases = [
+      [discounted(2001), { needs_approval: true }, null],
+      [
+        discounted(2001, { discountApprovedBy: till.staffId }),
+        { needs_approval: true },
+        till.staffId,
+      ],
+      // คนขายอนุมัติให้ตัวเองไม่นับ
+      [discounted(2001, { discountApprovedBy: cashierId }), { needs_approval: true }, null],
+      [discounted(2001, { staffId: till.staffId }), { needs_approval: false }, null],
+    ] as const;
+    for (const [operation, after, approvedBy] of cases) {
+      expect(await sendOne(till, operation)).toMatchObject({ status: 'applied' });
+      expect(await logsOf(operation.entityId)).toMatchObject([{ after, approved_by: approvedBy }]);
+    }
+  });
+
+  it('นับส่วนลดรายการรวมกับท้ายบิล และใช้เพดานตอนรับ', async () => {
+    const line = {
+      unitPriceSatang: 10_000,
+      modifiersSatang: 0,
+      qtyMilli: 1000,
+      taxCategory: 'vat',
+    } as const;
+    const stacked = () =>
+      sale(
+        till,
+        { staffId: cashierId },
+        {
+          lines: [{ ...line, discount: { type: 'amount', satang: 1000 } }, line],
+          discount: { type: 'amount', satang: 1900 },
+        },
+      );
+    const [first, second] = [stacked(), stacked()];
+    await sendOne(till, first);
+    await till.owner.patch('/v1/shop/settings', { discountCapBp: 2000 });
+    await sendOne(till, second);
+    await till.owner.patch('/v1/shop/settings', { discountCapBp: 1000 });
+    const after = { discount_satang: 2900 };
+    expect(await logsOf(first.entityId)).toMatchObject([
+      { after: { ...after, cap_bp: 1000, needs_approval: true } },
+    ]);
+    expect(await logsOf(second.entityId)).toMatchObject([
+      { after: { ...after, cap_bp: 2000, needs_approval: false } },
+    ]);
+  });
+
+  it('บิลที่ถูกกักไม่มีประวัติส่วนลด', async () => {
+    const bad = discounted(2000, { shiftId: randomUUID() });
+    expect(await sendOne(till, bad)).toMatchObject({ status: 'quarantined' });
+    expect(await logsOf(bad.entityId)).toEqual([]);
+  });
+
+  it('ลบบิลที่พักตอนไม่มีเน็ต ขึ้นในหน้าประวัติตามเวลาที่เกิด ส่งซ้ำได้รายการเดียว', async () => {
+    const occurredAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
+    const operation = discard({ occurredAt });
+    expect(await sendOne(till, operation)).toMatchObject({ status: 'applied' });
+    expect(await sendOne(till, operation)).toMatchObject({ status: 'duplicate' });
+    const from = bangkokDate(daysFromNow(-1));
+    const { body } = await till.owner.get(`/v1/audit-logs?from=${from}&topic=money`);
+    const found = body.entries.filter(
+      (entry: { action: string }) => entry.action === 'held_bill.discard',
+    );
+    expect(found).toMatchObject([
+      {
+        actor: { id: cashierId, name: 'ฝน' },
+        approver: null,
+        after: { itemCount: 2, totalSatang: 8500 },
+        occurredAt,
+      },
+    ]);
+    expect(Date.parse(found[0].receivedAt)).toBeGreaterThan(Date.parse(occurredAt) + 3_600_000);
+  });
+
+  it.each<[string, PushResponse['results'][number]['errorCode'], () => Send]>([
+    ['เรื่องที่เซิร์ฟเวอร์เขียนเอง', 'invalid_payload', () => discard({}, { action: 'staff.update' })],
+    ['ผู้อนุมัติที่เครื่องอ้างเอง', 'invalid_payload', () => discard({}, { approvedBy: till.staffId })],
+    ['คนทำของร้านอื่น', 'missing_reference', () => discard({}, { staffId: other.staffId })],
+    ['เวลาล่วงหน้า 2 วัน', 'wrong_time', () => discard({ occurredAt: daysFromNow(2) })],
+  ])('กัก%s และไม่เขียนประวัติ', async (_name, errorCode, prepare) => {
+    const operation = prepare();
+    expect(await sendOne(till, operation)).toMatchObject({ status: 'quarantined', errorCode });
+    expect(await logsOf(operation.entityId)).toEqual([]);
+  });
+});
