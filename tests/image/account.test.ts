@@ -43,6 +43,15 @@ describe('สมัครและสร้างร้าน', () => {
     expect(rows).toEqual([{ vat_registered: true, tax_id: vat.taxId, today: true }]);
   });
 
+  it('ร้านที่ยังไม่จด VAT ก็มีข้อมูลภาษีหนึ่งแถว เพราะเครื่องต้องใช้ก่อนเปิดขาย', async () => {
+    const { shopId } = await openShop();
+    const rows = await admin(
+      'SELECT vat_registered, tax_id FROM pos.shop_tax_profiles WHERE shop_id = $1',
+      [shopId],
+    );
+    expect(rows).toEqual([{ vat_registered: false, tax_id: null }]);
+  });
+
   it('กดสร้างพร้อมกันหลายครั้งได้ร้านเดียว', async () => {
     const owner = new Client(app);
     await signIn(owner, newPhone());
