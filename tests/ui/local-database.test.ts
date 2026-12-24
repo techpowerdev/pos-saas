@@ -191,7 +191,8 @@ describe('ใช้ตอนไม่มีเน็ต', () => {
     await waitForOfflineReady();
     await stopServer();
     await page.getByRole('button', { name: 'บันทึก 1,000 งาน' }).click();
-    await summary().getByText('งานรอส่ง 1000 งาน').waitFor();
+    // ข้อนี้ตรวจว่างานอยู่ครบ ไม่ได้วัดความเร็ว ดิสก์ของเครื่องทดสอบบางเครื่องเขียนช้าเกิน 10 วินาที
+    await summary().getByText('งานรอส่ง 1000 งาน').waitFor({ timeout: 40_000 });
     await context.close();
 
     await openBrowser();
