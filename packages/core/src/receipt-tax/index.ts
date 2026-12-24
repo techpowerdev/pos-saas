@@ -10,6 +10,12 @@ export {
 } from './bill.ts';
 export { calendarDate } from './calendar-date.ts';
 export { exceedsDiscountCap } from './discount-cap.ts';
+export {
+  DOC_TYPE_LETTERS,
+  type DocType,
+  documentPrefix,
+  formatDocumentNo,
+} from './document-no.ts';
 export { sumModifiers } from './modifier-total.ts';
 export { MoneyError, type MoneyErrorCode } from './money-error.ts';
 export { calculateRefund, type Refund, type RefundQuantity } from './refund.ts';

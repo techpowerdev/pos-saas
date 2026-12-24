@@ -317,7 +317,7 @@ describe('บิลที่ต้องตรวจ', () => {
   });
 });
 
-it('คนขายเห็นจำนวนที่ตรวจไม่ผ่านตามเซิร์ฟเวอร์ รับทราบแล้วซ่อน และแจ้งใหม่เมื่อมีเพิ่ม', async () => {
+it('คนขายเห็นจำนวนที่ตรวจไม่ผ่านในป้ายรอส่งตามเซิร์ฟเวอร์ และหายเมื่อเจ้าของจัดการครบ', async () => {
   await page.setViewportSize({ width: 1280, height: 800 });
   api.staff.push({ id: id(12), name: 'ฝน', role: 'cashier', pin: '7316' });
   await page.goto(web.origin);
@@ -335,18 +335,18 @@ it('คนขายเห็นจำนวนที่ตรวจไม่ผ�
   expect(await sync()).toBe(true);
   await button(/^ฝน/).click();
   for (const digit of '7316') await button(digit).click();
-  await page.getByText('มี 2 รายการที่ระบบตรวจไม่ผ่าน').waitFor();
+  await button('ส่งครบแล้ว ต้องดูแล').click();
+  const panel = page.getByRole('dialog', { name: 'การส่งข้อมูล' });
+  await panel.getByText('มี 2 รายการที่ระบบตรวจไม่ผ่าน').waitFor();
   await expectAccessible(page);
   await shot('cashier');
-  await button('รับทราบ').click();
-  await page.getByText('รายการที่ระบบตรวจไม่ผ่าน').waitFor({ state: 'detached' });
 
   api.quarantined = 1;
   await sync();
-  api.quarantined = 2;
-  await sync();
-  await page.getByText('มี 2 รายการที่ระบบตรวจไม่ผ่าน').waitFor();
+  await panel.getByText('มี 1 รายการที่ระบบตรวจไม่ผ่าน').waitFor();
   api.quarantined = 0;
   await sync();
-  await page.getByText('รายการที่ระบบตรวจไม่ผ่าน').waitFor({ state: 'detached' });
+  await panel.getByText('รายการที่ระบบตรวจไม่ผ่าน').waitFor({ state: 'detached' });
+  await panel.getByRole('button', { name: 'ปิด' }).click();
+  await button('ส่งครบแล้ว').waitFor();
 });

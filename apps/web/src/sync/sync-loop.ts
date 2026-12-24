@@ -19,13 +19,16 @@ type SyncOptions = {
   onRevoked: () => void;
 };
 
-let current: { syncNow: () => Promise<boolean> } | null = null;
+let current: Record<'sendNow' | 'syncNow', () => Promise<boolean>> | null = null;
 
 /**
  * ส่งและดึงทันที คืนจริงเมื่อสำเร็จทั้งคู่ รอบนั้นเริ่มหลังเรียกเสมอ
  * จึงใช้หลังแก้ข้อมูลร้านเพื่อให้เครื่องนี้ได้ข้อมูลใหม่
  */
 export const syncNow = (): Promise<boolean> => current?.syncNow() ?? Promise.resolve(false);
+
+/** ส่งงานที่ค้างทันทีโดยไม่รอการดึง คืนจริงเมื่อส่งสำเร็จ */
+export const sendNow = (): Promise<boolean> => current?.sendNow() ?? Promise.resolve(false);
 
 /**
  * ส่งงานและดึงข้อมูลร้านเองตลอดที่เปิดแอป คืนฟังก์ชันสำหรับหยุด
@@ -84,7 +87,7 @@ export function startSync(database: DeviceDatabase, { onRevoked }: SyncOptions):
     error: () => {},
   });
 
-  const handle = { syncNow: syncAll };
+  const handle = { sendNow: pushing.now, syncNow: syncAll };
   const stop = () => {
     if (current === handle) current = null;
     pushing.stop();
