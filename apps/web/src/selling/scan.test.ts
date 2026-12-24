@@ -36,12 +36,12 @@ describe('แยกเครื่องสแกนออกจากคนใ�
   it('คนพิมพ์ค้างไว้แล้วสแกนต่อ ได้เฉพาะรหัสที่สแกน', () => {
     const reader = createKeyReader();
     reader.press(press('น'), 0, true);
-    reader.press(press('1'), 400, true);
+    reader.press(press('1'), 900, true);
     expect(type(water, 10, {}, reader)).toEqual({ code: water });
   });
 
-  it('รหัสขาดช่วงกลางทาง ไม่เดาจากส่วนท้าย', () => {
-    expect(type(water, 10, { slow: { 7: 80 } })).toBe('incomplete');
+  it.each([80, 350, 900])('รหัสขาดช่วงกลางทาง %i มิลลิวินาที ไม่เดาจากส่วนท้าย', (gap) => {
+    expect(type(water, 10, { slow: { 7: gap } })).toBe('incomplete');
   });
 
   it('สแกนสองครั้งติดกันได้สองรหัส', () => {
@@ -68,6 +68,14 @@ describe('สแกนขณะไม่ได้อยู่ในช่อง�
     ['สั้นเกินไป', '123', {}],
   ])('%s ต้องสแกนใหม่ และ Enter ไม่กดปุ่มที่โฟกัส', (_name, text, slow) => {
     expect(type(text, 10, { inField: false, slow })).toBe('incomplete');
+  });
+
+  it.each(['Tab', 'Enter'])('คนกดเว้นวรรคที่ปุ่มแล้วกด %s ไม่ใช่การสแกน', (key) => {
+    const reader = createKeyReader();
+    for (const time of [0, 200, 400]) reader.press(press(' ', 'Space'), time, false);
+    expect(reader.press(press(key), 600, false)).toBeNull();
+    reader.press(press(' ', 'Space'), 1000, false);
+    expect(type(water, 10, { inField: false, at: 1400 }, reader)).toEqual({ code: water });
   });
 
   it('Enter ที่เกินมาหลังสแกนไม่กดปุ่ม แต่ Enter ของคนยังกดได้', () => {
@@ -97,25 +105,32 @@ describe('อ่านจากตำแหน่งปุ่ม', () => {
 describe('กล้อง', () => {
   it('ถือค้างไว้นับครั้งเดียว เอาออกแล้วสแกนใหม่จึงนับอีก', () => {
     const next = createHoldGuard();
-    expect(next(['A'], 0, false)).toBe('A');
-    for (let time = 150; time < 5000; time += 150) expect(next(['A'], time, false)).toBeNull();
-    expect(next([], 5100, false)).toBeNull();
-    expect(next(['A'], 5400, false)).toBeNull();
-    expect(next(['A'], 7000, false)).toBe('A');
+    expect(next(['A'], 0, 'normal')).toBe('A');
+    for (let time = 150; time < 5000; time += 150) expect(next(['A'], time, 'normal')).toBeNull();
+    expect(next([], 5100, 'normal')).toBeNull();
+    expect(next(['A'], 5400, 'normal')).toBeNull();
+    expect(next(['A'], 7000, 'normal')).toBe('A');
   });
 
   it('หลายรหัสในภาพเดียวได้ทีละรหัส ไม่ซ้ำและไม่ตกหล่น', () => {
     const next = createHoldGuard();
-    expect(next(['A', 'B', 'B'], 0, false)).toBe('A');
-    expect(next(['A', 'B', 'B'], 150, false)).toBe('B');
-    expect(next(['A', 'B', 'B'], 300, false)).toBeNull();
+    expect(next(['A', 'B', 'B'], 0, 'normal')).toBe('A');
+    expect(next(['A', 'B', 'B'], 150, 'normal')).toBe('B');
+    expect(next(['A', 'B', 'B'], 300, 'normal')).toBeNull();
   });
 
   it('มีหน้าต่างเปิดอยู่ รอให้ของเดิมออกจากภาพก่อนจึงรับรหัสอื่น', () => {
     const next = createHoldGuard();
-    expect(next(['A', 'B'], 0, false)).toBe('A');
-    expect(next(['A', 'B'], 150, true)).toBeNull();
-    expect(next(['B'], 300, true)).toBeNull();
-    expect(next(['B'], 1700, true)).toBe('B');
+    expect(next(['A', 'B'], 0, 'normal')).toBe('A');
+    expect(next(['A', 'B'], 150, 'after-current')).toBeNull();
+    expect(next(['B'], 300, 'after-current')).toBeNull();
+    expect(next(['B'], 1700, 'after-current')).toBe('B');
+  });
+
+  it('พักอยู่ไม่รับรหัสใหม่ และได้รหัสนั้นเมื่อเลิกพัก', () => {
+    const next = createHoldGuard();
+    expect(next(['A', 'B'], 0, 'normal')).toBe('A');
+    expect(next(['B'], 3000, 'paused')).toBeNull();
+    expect(next(['B'], 3150, 'normal')).toBe('B');
   });
 });

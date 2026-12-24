@@ -174,8 +174,7 @@ describe('เครื่องสแกน', () => {
 
   it('ไม่ทิ้งตัวเลขไว้ในช่องค้นหา และคำที่พิมพ์ค้างยังอยู่', async () => {
     await search().pressSequentially('สบู่', { delay: 80 });
-    // คนวางมือจากแป้นพิมพ์แล้วจึงหยิบของมาสแกน
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(100);
     await scan('8850000000013');
     await bill().getByText('สแกนแล้ว').waitFor();
     expect(await search().inputValue()).toBe('สบู่');
@@ -221,6 +220,21 @@ describe('เครื่องสแกน', () => {
     await page.keyboard.press('Enter');
     await bill().getByText('อ่านบาร์โค้ดไม่ครบ').waitFor();
     expect(await lines()).toEqual(['โซดา 12.00 1', 'น้ำดื่ม 600 มล. 14.00 2']);
+  });
+
+  it('ใช้แป้นพิมพ์อย่างเดียวได้ เว้นวรรคแล้วกด Tab หรือ Enter ไม่ถูกนับเป็นการสแกน', async () => {
+    await tile('โซดา').focus();
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Enter');
+    expect(await lines()).toEqual(['โซดา 24.00 2']);
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Tab');
+    expect(await tile('ชาเขียวขวด').evaluate((item) => item === document.activeElement)).toBe(true);
+    await button('ลบ โซดา').focus();
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Tab');
+    await button('ย้อนกลับ').press('Enter');
+    expect(await lines()).toEqual(['โซดา 36.00 3']);
   });
 
   it('ไม่พบสินค้า บอกเลข ไม่เปลี่ยนบิล และสแกนชิ้นถัดไปได้เลย', async () => {

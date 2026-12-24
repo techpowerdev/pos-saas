@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Notice } from '../platform/index.ts';
 import { type CameraProblem, startCamera } from './camera.ts';
 import styles from './sale.module.css';
+import type { CameraMode } from './scan.ts';
 
 const problemTexts: Record<CameraProblem, string> = {
   unsupported:
@@ -11,7 +12,7 @@ const problemTexts: Record<CameraProblem, string> = {
 };
 
 /** ภาพจากกล้องพร้อมกรอบวางบาร์โค้ด กล้องปิดเมื่อออกจากหน้านี้ */
-export function CameraPanel(props: { isBusy: boolean; onCode: (code: string) => void }) {
+export function CameraPanel(props: { mode: CameraMode; onCode: (code: string) => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [problem, setProblem] = useState<CameraProblem | null>(null);
   const latest = useRef(props);
@@ -23,7 +24,7 @@ export function CameraPanel(props: { isBusy: boolean; onCode: (code: string) => 
     return startCamera(video.current, {
       onCode: (code) => latest.current.onCode(code),
       onProblem: setProblem,
-      isBusy: () => latest.current.isBusy,
+      mode: () => latest.current.mode,
     });
   }, []);
 

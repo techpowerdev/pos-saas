@@ -1,4 +1,4 @@
-import { createHoldGuard } from './scan.ts';
+import { type CameraMode, createHoldGuard } from './scan.ts';
 
 /** ยังไม่อยู่ในชนิดข้อมูลของ TypeScript */
 type BarcodeDetector = { detect(image: HTMLVideoElement): Promise<{ rawValue: string }[]> };
@@ -29,14 +29,13 @@ function problemOf(error: unknown): CameraProblem {
 type CameraEvents = {
   onCode: (code: string) => void;
   onProblem: (problem: CameraProblem) => void;
-  /** มีหน้าต่างเปิดรอคนอ่านอยู่หรือไม่ */
-  isBusy: () => boolean;
+  mode: () => CameraMode;
 };
 
 /** เปิดกล้องหลังและอ่านบาร์โค้ดต่อเนื่องจนกว่าจะสั่งหยุด */
 export function startCamera(
   video: HTMLVideoElement,
-  { onCode, onProblem, isBusy }: CameraEvents,
+  { onCode, onProblem, mode }: CameraEvents,
 ): () => void {
   let stopped = false;
   let stream: MediaStream | undefined;
@@ -73,7 +72,7 @@ export function startCamera(
       const found = await detector.detect(video).catch(() => []);
       if (stopped) return;
       const codes = found.map(({ rawValue }) => rawValue);
-      const code = nextCode(codes, performance.now(), isBusy());
+      const code = nextCode(codes, performance.now(), mode());
       if (code !== null) onCode(code);
       timer = setTimeout(scan, scanEveryMs);
     };

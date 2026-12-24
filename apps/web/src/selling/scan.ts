@@ -1,11 +1,10 @@
 /**
  * ในช่องพิมพ์ต้องแยกเครื่องสแกนจากคนด้วยความถี่ นอกช่องพิมพ์ไม่มีใครพิมพ์ จึงรอเครื่องที่ส่งช้าได้นานกว่า
- * ตัวอักษรที่มาช้ากว่า `gapMs` แต่ยังไม่เกิน `settleMs` ถือว่าเป็นรหัสเดียวกันที่ขาดช่วง
  */
-const limits = {
-  field: { gapMs: 50, settleMs: 300 },
-  page: { gapMs: 300, settleMs: 1000 },
-};
+const fieldGapMs = 50;
+const pageGapMs = 300;
+/** ตัวอักษรที่มาช้ากว่าเพดานข้างบนแต่ยังไม่เกินเท่านี้ ถือว่าเป็นรหัสเดียวกันที่ขาดช่วง */
+const settleMs = 1000;
 /** เครื่องสแกนบางรุ่นส่ง Enter สองครั้ง ครั้งหลังต้องไม่กดปุ่มที่โฟกัสอยู่ */
 const extraEndMs = 300;
 const minLength = 4;
@@ -41,16 +40,21 @@ export function createKeyReader() {
   let isBroken = false;
   let lastTime = Number.NEGATIVE_INFINITY;
   let endedAt = Number.NEGATIVE_INFINITY;
+  const isLate = (time: number, inField: boolean) =>
+    time - lastTime > (inField ? fieldGapMs : pageGapMs);
+  // ในช่องพิมพ์ ตัวเดียวที่ห่างจากตัวถัดไปคือคนพิมพ์ ไม่ใช่รหัสที่ขาดช่วง
   const isNew = (time: number, inField: boolean) =>
-    text === '' || time - lastTime > limits[inField ? 'field' : 'page'].settleMs;
+    text === '' ||
+    time - lastTime > settleMs ||
+    (inField && text.length === 1 && isLate(time, inField));
 
   const finish = (time: number, inField: boolean): KeyResult => {
     if (text === '' && time - endedAt <= extraEndMs) return 'ignore';
     if (isNew(time, inField)) return null;
-    const isLate = time - lastTime > limits[inField ? 'field' : 'page'].gapMs;
-    if (inField && (isLate || text.length < minLength)) return null;
+    const isLateEnd = isLate(time, inField);
+    if (inField && (isLateEnd || text.length < minLength)) return null;
     endedAt = time;
-    return isLate || isBroken || text.length < minLength ? 'incomplete' : { code: text };
+    return isLateEnd || isBroken || text.length < minLength ? 'incomplete' : { code: text };
   };
 
   return {
@@ -64,11 +68,13 @@ export function createKeyReader() {
         return result;
       }
       const character = scanCharacter(event);
+      // รหัสไม่ขึ้นต้นด้วยช่องว่าง นอกช่องพิมพ์คือคนกดปุ่มด้วยแป้นพิมพ์
+      if (character === ' ' && !inField && isNew(time, inField)) return null;
       if (character === null) text = '';
       else if (isNew(time, inField)) {
         text = character;
         isBroken = false;
-      } else if (time - lastTime > limits[inField ? 'field' : 'page'].gapMs) {
+      } else if (isLate(time, inField)) {
         text = character;
         isBroken = true;
       } else text += character;
@@ -80,15 +86,19 @@ export function createKeyReader() {
 
 /**
  * คืนรหัสที่เพิ่งเข้ามาในภาพทีละรหัส ถือสินค้าค้างไว้จึงไม่ถูกนับซ้ำ รหัสอื่นในภาพเดียวกันได้คิวในภาพถัดไป
- * เมื่อ `isBusy` (มีหน้าต่างรอคนอ่าน) รอให้ของเดิมออกจากภาพก่อน หน้าต่างจึงไม่ถูกของที่อยู่ข้างกันปิด
+ * `after-current` รอให้ของเดิมออกจากภาพก่อน หน้าต่างที่รอคนอ่านจึงไม่ถูกของที่อยู่ข้างกันปิด
+ * `paused` ไม่รับรหัสใหม่เลย รหัสที่ยังไม่รับได้คิวเมื่อเลิกพัก
  */
+export type CameraMode = 'normal' | 'after-current' | 'paused';
+
 export function createHoldGuard() {
   const lastSeen = new Map<string, number>();
-  return (codes: readonly string[], time: number, isBusy: boolean): string | null => {
+  return (codes: readonly string[], time: number, mode: CameraMode): string | null => {
     for (const [code, seen] of lastSeen) if (time - seen > releaseMs) lastSeen.delete(code);
     for (const code of codes) if (lastSeen.has(code)) lastSeen.set(code, time);
     const next = codes.find((code) => !lastSeen.has(code));
-    if (next === undefined || (isBusy && lastSeen.size > 0)) return null;
+    if (next === undefined || mode === 'paused') return null;
+    if (mode === 'after-current' && lastSeen.size > 0) return null;
     lastSeen.set(next, time);
     return next;
   };

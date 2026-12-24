@@ -17,6 +17,7 @@ import { addToCart, piecesInCart, quantityByProduct, removeLine, setQuantity } f
 import { type Catalog, findByBarcode, listProducts, type Product } from './catalog.ts';
 import { ProductGrid } from './product-grid.tsx';
 import styles from './sale.module.css';
+import type { CameraMode } from './scan.ts';
 import { useSavedCart } from './use-saved-cart.ts';
 import { useScanner } from './use-scanner.ts';
 import { WeightDialog } from './weight-dialog.tsx';
@@ -132,10 +133,15 @@ export function SalePage({ catalog, tax, savedLines, database }: SalePageProps) 
     if (product.sellBy === 'weight') return pick(product);
     change((now) => addToCart(now, product, 1000), `สแกนแล้ว: ${product.name}`);
   };
-  useScanner({
-    onScan: scan,
-    onIncomplete: () => say('อ่านบาร์โค้ดไม่ครบ ไม่ได้ใส่บิล สแกนอีกครั้ง'),
-  });
+  const askToScanAgain = () => {
+    if (popup?.name === 'weight') return setPopup({ ...popup, scanRejected: true });
+    setPopup(null);
+    // บิลไม่เปลี่ยน รายการที่เพิ่งลบจึงยังย้อนกลับได้
+    setSale((now) => ({ ...now, message: 'อ่านบาร์โค้ดไม่ครบ ไม่ได้ใส่บิล สแกนอีกครั้ง' }));
+  };
+  useScanner({ onScan: scan, onIncomplete: askToScanAgain });
+  let cameraMode: CameraMode = 'normal';
+  if (popup) cameraMode = popup.name === 'weight' ? 'paused' : 'after-current';
 
   const clearSearch = () => {
     setQuery('');
@@ -180,7 +186,7 @@ export function SalePage({ catalog, tax, savedLines, database }: SalePageProps) 
               กลับหน้าขาย
             </Button>
           </div>
-          <CameraPanel isBusy={popup !== null} onCode={scan} />
+          <CameraPanel mode={cameraMode} onCode={scan} />
           {phoneSnack}
           {openBill}
         </section>
