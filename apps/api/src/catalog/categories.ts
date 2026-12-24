@@ -116,7 +116,7 @@ export function registerCategories(app: FastifyInstance, database: Database): vo
         current.every(({ id }) => position.has(id));
       if (!isSameSet) throw categoryChanged();
 
-      for (const { id, sortOrder } of current) {
+      for (const { id, name, sortOrder } of current) {
         const next = position.get(id) ?? sortOrder;
         if (next === sortOrder) continue;
         await tx.query('UPDATE pos.categories SET sort_order = $2 WHERE id = $1', [id, next]);
@@ -124,7 +124,7 @@ export function registerCategories(app: FastifyInstance, database: Database): vo
           action: 'update',
           entity: 'category',
           id,
-          before: { sort_order: sortOrder },
+          before: { name, sort_order: sortOrder },
           after: { sort_order: next },
         });
       }

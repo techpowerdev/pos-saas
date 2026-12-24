@@ -1,4 +1,5 @@
 import type { AuditLog } from '@pos/core';
+import { formatBaht } from '../platform/index.ts';
 import { percentText } from './texts.ts';
 
 type Details = Exclude<AuditLog['after'], null>;
@@ -29,6 +30,37 @@ function staffUpdate(before: Details, after: Details): string {
   return `${changes.join(' และ') || 'แก้ข้อมูล'} ของ ${text(before, 'name')}`;
 }
 
+const bahtText = (details: Details, field: string) => {
+  const satang = number(details, field);
+  return satang === undefined ? 'ไม่ได้ใส่' : `${formatBaht(satang)} บาท`;
+};
+const PRODUCT_FIELDS = {
+  categoryId: 'หมวด',
+  sku: 'รหัสสินค้า',
+  sellBy: 'วิธีขาย',
+  unitName: 'หน่วย',
+  taxCategory: 'VAT',
+  trackStock: 'การตัดสต๊อก',
+  barcodes: 'บาร์โค้ด',
+};
+
+/** ราคาและต้นทุนบอกค่าก่อนและหลัง ช่องอื่นบอกว่าแก้ช่องไหน */
+function productUpdate(before: Details, after: Details): string {
+  const money = (field: string, label: string) =>
+    field in after && `${label}จาก ${bahtText(before, field)} เป็น ${bahtText(after, field)}`;
+  const others = Object.entries(PRODUCT_FIELDS).flatMap(([field, label]) =>
+    field in after ? [label] : [],
+  );
+  const changes = [
+    'name' in after && `เปลี่ยนชื่อเป็น ${text(after, 'name')}`,
+    money('priceSatang', 'ราคา'),
+    money('costSatang', 'ต้นทุน'),
+    'isAvailable' in after && (after.isAvailable ? 'กลับมาขาย' : 'หมดชั่วคราว'),
+    others.length > 0 && `แก้${others.join(' ')}`,
+  ].filter(Boolean);
+  return `แก้สินค้า ${text(before, 'name')}: ${changes.join(', ')}`;
+}
+
 /** งานที่เพิ่มเรื่องใหม่ในประวัติต้องเพิ่มข้อความที่นี่ด้วย */
 const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText> = {
   'shop.create': (_, after) => ({ what: `เปิดร้าน ${text(after, 'name')}` }),
@@ -44,6 +76,21 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   }),
   'device.enroll': (_, after) => ({ what: `จับคู่เครื่อง ${text(after, 'label')}` }),
   'device.revoke': (before) => ({ what: `ถอดเครื่อง ${text(before, 'label')}` }),
+  'product.create': (_, after) => ({
+    what: `เพิ่มสินค้า ${text(after, 'name')} ราคา ${bahtText(after, 'priceSatang')}`,
+  }),
+  'product.update': (before, after) => ({ what: productUpdate(before, after) }),
+  'product.archive': (before) => ({ what: `เลิกขาย ${text(before, 'name')}` }),
+  'category.create': (_, after) => ({ what: `เพิ่มหมวด ${text(after, 'name')}` }),
+  'category.update': (before, after) => ({
+    what:
+      'name' in after
+        ? `เปลี่ยนชื่อหมวด ${text(before, 'name')} เป็น ${text(after, 'name')}`
+        : `ย้ายลำดับหมวด ${text(before, 'name')}`,
+  }),
+  'category.archive': (before, after) => ({
+    what: `เลิกใช้หมวด ${text(before, 'name')} สินค้า ${number(after, 'uncategorizedProducts') ?? 0} รายการไม่มีหมวด`,
+  }),
   'order.discount': (_, after) => ({
     what: `ลดราคาบิล ${text(after, 'receiptNo')}`,
     amountSatang: number(after, 'discountSatang'),

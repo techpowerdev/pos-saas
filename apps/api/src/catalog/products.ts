@@ -279,7 +279,8 @@ export function registerProducts(app: FastifyInstance, database: Database): void
         action: 'update',
         entity: 'product',
         id,
-        before: forAudit(before, changed),
+        // ชื่ออยู่ด้วยเสมอ ประวัติจึงบอกได้ว่าเป็นสินค้าตัวไหน
+        before: { name: before.name, ...forAudit(before, changed) },
         after: forAudit(after, changed),
       });
       return readProduct(tx, id);

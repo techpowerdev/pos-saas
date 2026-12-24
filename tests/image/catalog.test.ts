@@ -378,6 +378,16 @@ describe('สิทธิ์', () => {
     expect(rows.map((row) => row.device_id)).toEqual([null, deviceId]);
   });
 
+  it('แก้แค่ราคา ประวัติยังบอกชื่อสินค้า', async () => {
+    const product = await addProduct({ priceSatang: 100 });
+    await edit(product, { priceSatang: 200 });
+    const [, updated] = await history(product.id);
+    expect(updated).toMatchObject({
+      before: { name: product.name, price_satang: 100 },
+      after: { price_satang: 200 },
+    });
+  });
+
   it('ใช้รหัสสินค้าและหมวดของอีกร้านไม่ได้', async () => {
     const category = await addCategory('ของร้านนี้');
     const product = await addProduct({ categoryId: category.id, barcodes: ['12121212'] });
