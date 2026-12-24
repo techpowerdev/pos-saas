@@ -83,8 +83,8 @@ export function enrollDevice(
       database.close();
       throw error;
     }
-    // ถูกปฏิเสธได้โดยไม่ถือว่าผิดพลาด ดูผลได้จาก storageStatus
-    await navigator.storage?.persist?.().catch(() => false);
+    // ไม่รอคำตอบ เพราะเบราว์เซอร์บางตัวถามผู้ใช้ก่อน ดูผลได้จาก storageStatus
+    void navigator.storage?.persist?.().catch(() => false);
     return database;
   });
 }

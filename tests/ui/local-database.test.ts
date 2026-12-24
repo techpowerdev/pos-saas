@@ -611,6 +611,20 @@ describe('จับคู่และรุ่นของแอป', () => {
     expect(kept).toBe(1);
   });
 
+  it('จับคู่เสร็จและแท็บอื่นเปิดได้ แม้ยังไม่ได้ตอบคำขอเก็บข้อมูลถาวร', async () => {
+    const other = await openPage();
+    await page.evaluate(async () => {
+      navigator.storage.persist = () => new Promise(() => {});
+      await storageTest.enrollDevice(storageTest.testDevice(2, 2));
+    });
+    const opened = await other.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      return database && (await storageTest.readShop(database)).device.deviceId;
+    });
+    const expected = await page.evaluate(() => storageTest.testDevice(2, 2).deviceId);
+    expect(opened).toBe(expected);
+  });
+
   it('แอปปิดกลางการเปลี่ยนเครื่อง เปิดใหม่แล้วเปลี่ยนต่อให้จบ', async () => {
     const result = await page.evaluate(async () => {
       const { enrollDevice, openCurrentDevice, readShop, testDevice } = storageTest;
