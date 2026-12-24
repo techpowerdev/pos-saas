@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { type AccountOptions, logSms, registerAccount, type SendSms } from './account/index.ts';
+import { registerCatalog } from './catalog/index.ts';
 import {
   loggerOptions,
   registerErrorHandlers,
@@ -51,6 +52,7 @@ export function createApp(options: AppOptions): FastifyInstance {
   registerHealthRoutes(app, [account.database, account.auth]);
   registerAccount(app, { ...account, sendSms: sendSms ?? logSms(app.log) });
   registerSync(app, account.database);
+  registerCatalog(app, account.database);
   if (webDir) app.register(fastifyStatic, { root: webDir });
   return app;
 }

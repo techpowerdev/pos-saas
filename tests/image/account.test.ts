@@ -684,7 +684,12 @@ it('ทุกการเปลี่ยนพนักงาน PIN เคร�
 });
 
 describe('ใครเรียก API ไหนได้', () => {
-  type Shop = Awaited<ReturnType<typeof openShop>> & { cashierId: string; deviceId: string };
+  type Shop = Awaited<ReturnType<typeof openShop>> & {
+    cashierId: string;
+    deviceId: string;
+    productId: string;
+    categoryId: string;
+  };
   let own: Shop;
   let other: Shop;
   let clients: Record<'nobody' | 'device' | 'pin' | 'otp', Client>;
@@ -694,7 +699,11 @@ describe('ใครเรียก API ไหนได้', () => {
       const shop = await openShop();
       const { body } = await shop.owner.post('/v1/staff', { name: 'คนขายลับ', pin: '4829' });
       const { device, deviceId } = await enroll(shop.owner, shop.registerId);
-      return { ...shop, cashierId: body.id as string, deviceId, device };
+      const [categoryId, productId] = [randomUUID(), randomUUID()];
+      await shop.owner.post('/v1/categories', { id: categoryId, name: 'หมวดลับ' });
+      const product = { id: productId, name: 'สินค้าลับ', priceSatang: 100, costSatang: 50 };
+      await shop.owner.post('/v1/products', { ...product, categoryId, barcodes: ['88500001'] });
+      return { ...shop, cashierId: body.id as string, deviceId, device, categoryId, productId };
     };
     const mine = await prepare();
     own = mine;
@@ -745,6 +754,22 @@ describe('ใครเรียก API ไหนได้', () => {
       `/v1/sync/pull?from=0&shop_id=${shop.shopId}&device_id=${shop.deviceId}`,
     ],
     'PATCH /v1/staff/:id': (shop) => [`/v1/staff/${shop.cashierId}`, { name: 'ถูกแก้' }],
+    'GET /v1/catalog': (shop) => [`/v1/catalog?shopId=${shop.shopId}`],
+    'GET /v1/products/:id': (shop) => [`/v1/products/${shop.productId}`],
+    'POST /v1/products': (shop) => [
+      '/v1/products',
+      { id: randomUUID(), name: 'ใหม่', priceSatang: 100, categoryId: shop.categoryId },
+    ],
+    'PATCH /v1/products/:id': (shop) => [
+      `/v1/products/${shop.productId}`,
+      { rev: 1, name: 'ถูกแก้' },
+    ],
+    'POST /v1/categories': () => ['/v1/categories', { id: randomUUID(), name: 'ใหม่' }],
+    'PATCH /v1/categories/:id': (shop) => [
+      `/v1/categories/${shop.categoryId}`,
+      { rev: 1, name: 'ถูกแก้' },
+    ],
+    'PUT /v1/categories/order': (shop) => ['/v1/categories/order', { ids: [shop.categoryId] }],
   };
   // Fastify เพิ่ม HEAD ให้ทุก GET และใช้ตัวตรวจสิทธิ์เดียวกัน
   const routes = () => app.apiRoutes.filter((route) => route.method !== 'HEAD');
@@ -762,9 +787,15 @@ describe('ใครเรียก API ไหนได้', () => {
     const snapshot = () =>
       Promise.all(
         [
-          ...['staff', 'registers', 'devices', 'audit_logs'].map(
-            (table) => `${table} WHERE shop_id`,
-          ),
+          ...[
+            'staff',
+            'registers',
+            'devices',
+            'audit_logs',
+            'products',
+            'categories',
+            'product_barcodes',
+          ].map((table) => `${table} WHERE shop_id`),
           'shops WHERE id',
         ].map((rows) => admin(`SELECT * FROM pos.${rows} = $1 ORDER BY id`, [other.shopId])),
       );
@@ -775,6 +806,8 @@ describe('ใครเรียก API ไหนได้', () => {
       other.ownerId,
       other.cashierId,
       other.deviceId,
+      other.productId,
+      other.categoryId,
     ];
     // logout ไม่รับข้อมูลใด และ enroll จบ session จึงทำท้ายสุด
     const last = 'POST /v1/devices/enroll';
