@@ -3,6 +3,8 @@ export type LocalErrorCode =
   | 'device_replaced'
   | 'enrollment_conflict'
   | 'operation_conflict'
+  | 'no_doc_series'
+  | 'tab_replaced'
   | 'invalid_data'
   | 'wrong_shop'
   | 'wrong_device'

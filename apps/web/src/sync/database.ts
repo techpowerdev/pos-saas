@@ -1,6 +1,7 @@
-import type { DeviceProfile, PullResponse, PushResult } from '@pos/core';
+import type { DeviceProfile, DocType, PullResponse, PushResult } from '@pos/core';
 import { Dexie, type EntityTable, type Table } from 'dexie';
 import { LocalError } from './local-error.ts';
+import { TAB_ID } from './sale-tab.ts';
 
 type Row<Name extends keyof PullResponse> = PullResponse[Name] extends (infer Item)[]
   ? Item
@@ -29,7 +30,12 @@ export type NewOperation = {
   payload: JsonValue;
 };
 
+/** เลขที่ออกให้เอกสารหนึ่งใบ */
+export type IssuedDocument = { seriesId: string; docType: DocType; prefix: string; docNo: number };
+
 export type Operation = NewOperation & {
+  /** เลขที่ออกพร้อมงานนี้ สั่งซ้ำจึงได้เลขเดิม ไม่ส่งขึ้นเซิร์ฟเวอร์เพราะอยู่ในเนื้อหาแล้ว */
+  document?: IssuedDocument;
   /** ลำดับงานของเครื่องนี้ เริ่มที่ 1 และไม่ข้าม */
   seq: number;
   /** มีค่าเท่า `seq` จนกว่าจะส่งสำเร็จ แล้วจึงถูกลบ ดัชนีนี้จึงมีเฉพาะงานที่ยังไม่ส่ง */
@@ -88,6 +94,10 @@ type State = {
   sync: SyncRecord;
   /** บิลที่ทำอยู่ งานปิดบิลต้องล้างใน transaction เดียวกับที่บันทึกบิล ไม่งั้นบิลที่จ่ายแล้วกลับมาให้ขายซ้ำ */
   cart: readonly CartLine[];
+  /** เลขล่าสุดที่ออกแล้วของแต่ละชุดเลข */
+  docNumbers: Record<string, number>;
+  /** แท็บที่ขายอยู่ การเขียนที่เกี่ยวกับบิลต้องตรวจด้วย `requireSaleTab` */
+  saleTab: string;
 };
 type StateRow = { [Key in keyof State]: { key: Key; value: State[Key] } }[keyof State];
 
@@ -157,6 +167,12 @@ export class DeviceDatabase extends Dexie {
     const device = await this.requireDevice();
     if (await this.readState('replacedBy')) throw new LocalError('device_replaced');
     return device;
+  }
+
+  /** เรียกใน transaction ก่อนเขียนข้อมูลของหน้าขาย แท็บที่ถูกแย่งสิทธิ์อาจยังไม่รู้ตัว (ADR A5-02) */
+  async requireSaleTab(): Promise<void> {
+    await this.requireActiveDevice();
+    if ((await this.readState('saleTab')) !== TAB_ID) throw new LocalError('tab_replaced');
   }
 }
 

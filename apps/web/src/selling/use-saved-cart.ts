@@ -18,6 +18,9 @@ const unsaved = new WeakMap<DeviceDatabase, Lines>();
 export const loadCart = async (database: DeviceDatabase): Promise<Lines> =>
   unsaved.get(database) ?? readCart(database);
 
+/** ใช้เมื่อแท็บอื่นขายคั่นแล้ว บิลที่ค้างในแท็บนี้จึงเก่ากว่าในเครื่อง */
+export const forgetUnsavedCart = (database: DeviceDatabase) => void unsaved.delete(database);
+
 async function save(database: DeviceDatabase, lines: Lines): Promise<LocalErrorCode | null> {
   unsaved.set(database, lines);
   try {
@@ -29,14 +32,19 @@ async function save(database: DeviceDatabase, lines: Lines): Promise<LocalErrorC
   return null;
 }
 
-/** บันทึกทุกครั้งที่บิลเปลี่ยนโดยไม่ให้การแตะรอ และลองใหม่เองจนสำเร็จ คืนสาเหตุถ้าครั้งล่าสุดบันทึกไม่ได้ */
+/** บันทึกทุกครั้งที่บิลเปลี่ยนโดยไม่ให้การแตะรอ และลองใหม่เองจนสำเร็จ คืนสาเหตุถ้าครั้งล่าสุดบันทึกไม่ได้ และหยุดเมื่อแท็บอื่นขายแทนแล้ว */
 export function useSavedCart(
   database: DeviceDatabase,
   lines: Lines,
   loaded: Lines,
+  onTabReplaced: () => void,
 ): LocalErrorCode | null {
   const [problem, setProblem] = useState<LocalErrorCode | null>(null);
   const isFirst = useRef(true);
+  const tabReplaced = useRef(onTabReplaced);
+  useEffect(() => {
+    tabReplaced.current = onTabReplaced;
+  });
   useEffect(() => {
     const isAlreadySaved = isFirst.current && lines === loaded && !unsaved.has(database);
     isFirst.current = false;
@@ -47,6 +55,7 @@ export function useSavedCart(
       const result = await save(database, lines);
       // ผลของครั้งก่อนที่มาช้าไม่ทับผลของครั้งล่าสุด
       if (!isCurrent) return;
+      if (result === 'tab_replaced') return tabReplaced.current();
       setProblem(result);
       if (result) timer = setTimeout(run, RETRY_MS);
     };

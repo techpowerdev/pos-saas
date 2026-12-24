@@ -28,7 +28,7 @@ const goods: Goods[] = [
 ];
 const categories = ['เครื่องดื่ม', 'ขนม', 'ของใช้', 'ของสด'];
 
-export const scenarios = ['vat', 'no-vat', 'no-rate', 'not-ready'] as const;
+export const scenarios = ['vat', 'no-vat', 'no-rate', 'not-ready', 'no-series'] as const;
 export type Scenario = (typeof scenarios)[number];
 
 export function shopData(scenario: Scenario, deviceId: string, total: number): PullResponse {
@@ -37,7 +37,11 @@ export function shopData(scenario: Scenario, deviceId: string, total: number): P
   return {
     ...page,
     deviceId,
-    context: { ...page.context, ...(scenario === 'no-rate' && { vatRates: [] }) },
+    context: {
+      ...page.context,
+      ...(scenario === 'no-rate' && { vatRates: [] }),
+      ...(scenario === 'no-series' && { docSeries: [] }),
+    },
     shops: [
       {
         id: page.shopId,

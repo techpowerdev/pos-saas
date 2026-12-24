@@ -6,6 +6,7 @@ export type {
   DeviceAccess,
   DeviceDatabase,
   EnrolledDevice,
+  IssuedDocument,
   NewOperation,
   Operation,
   PinAttempts,
@@ -18,8 +19,10 @@ export {
   readDeviceAccess,
   saveDeviceProfile,
 } from './device-access.ts';
+export { recordWithDocument } from './document-number.ts';
 export { LocalError, type LocalErrorCode } from './local-error.ts';
 export { countPending, readPending, recordOperations } from './operations.ts';
+export { holdSaleTab, type SaleTabHold, type SaleTabState } from './sale-tab.ts';
 export {
   applyPull,
   type PullProgress,
@@ -30,4 +33,5 @@ export {
   watchShopData,
 } from './shop-data.ts';
 export { startSync, syncNow } from './sync-loop.ts';
+export { useSaleTab } from './use-sale-tab.ts';
 export { useSyncStatus } from './use-sync-status.ts';

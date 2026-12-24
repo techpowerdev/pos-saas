@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Notice } from '../platform/index.ts';
+import { Button, Card, Notice } from '../platform/index.ts';
 import {
   type CartLine,
   type DeviceDatabase,
@@ -7,15 +7,16 @@ import {
   readPullProgress,
   readShop,
   syncNow,
+  useSaleTab,
   watchShopData,
 } from '../sync/index.ts';
 import { buildCatalog, type Catalog } from './catalog.ts';
 import styles from './sale.module.css';
 import { SalePage, type TaxInfo } from './sale-page.tsx';
-import { loadCart } from './use-saved-cart.ts';
+import { forgetUnsavedCart, loadCart } from './use-saved-cart.ts';
 
 type State =
-  | { name: 'loading' | 'not-ready' | 'failed' }
+  | { name: 'loading' | 'not-ready' | 'no-doc-series' | 'failed' }
   | { name: 'ready'; catalog: Catalog; tax: TaxInfo; savedLines: readonly CartLine[] };
 
 async function load(database: DeviceDatabase): Promise<State> {
@@ -27,6 +28,9 @@ async function load(database: DeviceDatabase): Promise<State> {
     loadCart(database),
   ]);
   if (!shop || !context) return { name: 'not-ready' };
+  if (!context.docSeries.some(({ docType }) => docType === 'receipt')) {
+    return { name: 'no-doc-series' };
+  }
   return {
     name: 'ready',
     catalog: buildCatalog(rows),
@@ -38,14 +42,65 @@ async function load(database: DeviceDatabase): Promise<State> {
 /** หน้าขาย อ่านข้อมูลจากในเครื่องเท่านั้น จึงใช้ได้ตอนไม่มีเน็ต */
 export function SaleScreen({ database }: { database: DeviceDatabase }) {
   // เปลี่ยนเครื่องแล้วเริ่มหน้าใหม่ บิลของเครื่องเดิมจึงไม่ตามไปอยู่ในฐานของเครื่องใหม่
-  return <LoadedSale key={database.name} database={database} />;
+  return <SaleTab key={database.name} database={database} />;
 }
 
-function LoadedSale({ database }: { database: DeviceDatabase }) {
+/** ขายได้ทีละแท็บ เพื่อไม่ให้รับเงินบิลเดียวกันสองครั้ง (ADR A5-02) */
+function SaleTab({ database }: { database: DeviceDatabase }) {
+  const { state, takeOver, restart } = useSaleTab(database);
+  switch (state.name) {
+    case 'opening':
+      return <Opening />;
+    case 'selling':
+      return <LoadedSale database={database} isResumed={state.isResumed} onTabReplaced={restart} />;
+    case 'elsewhere':
+      return (
+        <div className={styles.message}>
+          <Card>
+            <div className={styles.lock}>
+              <h1>แอปเปิดอยู่ในอีกแท็บ</h1>
+              <p>
+                ขายได้ทีละแท็บ
+                <br />
+                บิลที่ทำค้างไว้จะตามมาที่แท็บนี้
+              </p>
+              <Button variant="next" onClick={takeOver}>
+                ใช้แท็บนี้แทน
+              </Button>
+            </div>
+          </Card>
+        </div>
+      );
+    case 'failed':
+      return <OpenFailed onRetry={restart} />;
+  }
+}
+
+const Opening = () => <p className={styles.message}>กำลังเปิดหน้าขาย</p>;
+
+function OpenFailed({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className={styles.message}>
+      <Notice tone="error">
+        เปิดหน้าขายไม่สำเร็จ เพราะใช้ข้อมูลในเครื่องไม่ได้ อย่าลบแอปหรือล้างข้อมูล บิลที่ปิดแล้วยังอยู่ในเครื่อง ลองใหม่อีกครั้ง
+      </Notice>
+      <Button onClick={onRetry}>ลองใหม่</Button>
+    </div>
+  );
+}
+
+type LoadedSaleProps = {
+  database: DeviceDatabase;
+  isResumed: boolean;
+  onTabReplaced: () => void;
+};
+
+function LoadedSale({ database, isResumed, onTabReplaced }: LoadedSaleProps) {
   const [state, setState] = useState<State>({ name: 'loading' });
   const [attempt, setAttempt] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: กดลองใหม่คือเริ่มอ่านใหม่ทั้งหมด
   useEffect(() => {
+    if (!isResumed) forgetUnsavedCart(database);
     let latest = 0;
     const fail = () => setState((now) => (now.name === 'ready' ? now : { name: 'failed' }));
     const reload = async () => {
@@ -64,7 +119,7 @@ function LoadedSale({ database }: { database: DeviceDatabase }) {
       latest += 1;
       stop();
     };
-  }, [database, attempt]);
+  }, [database, isResumed, attempt]);
   const retry = () => {
     void syncNow();
     setAttempt((now) => now + 1);
@@ -72,9 +127,18 @@ function LoadedSale({ database }: { database: DeviceDatabase }) {
 
   if (state.name === 'ready') {
     const { catalog, tax, savedLines } = state;
-    return <SalePage catalog={catalog} tax={tax} savedLines={savedLines} database={database} />;
+    return (
+      <SalePage
+        catalog={catalog}
+        tax={tax}
+        savedLines={savedLines}
+        database={database}
+        onTabReplaced={onTabReplaced}
+      />
+    );
   }
-  if (state.name === 'loading') return <p className={styles.message}>กำลังเปิดหน้าขาย</p>;
+  if (state.name === 'loading') return <Opening />;
+  if (state.name === 'failed') return <OpenFailed onRetry={retry} />;
   return (
     <div className={styles.message}>
       {state.name === 'not-ready' ? (
@@ -82,10 +146,7 @@ function LoadedSale({ database }: { database: DeviceDatabase }) {
           ยังไม่พร้อมขาย เครื่องนี้ยังรับข้อมูลร้านไม่ครบ ต่อเน็ตไว้ ได้ครบแล้วหน้าขายจะเปิดเอง
         </Notice>
       ) : (
-        <Notice tone="error">
-          เปิดหน้าขายไม่สำเร็จ เพราะอ่านข้อมูลในเครื่องไม่ได้ อย่าลบแอปหรือล้างข้อมูล บิลที่ปิดแล้วยังอยู่ในเครื่อง
-          ลองใหม่อีกครั้ง
-        </Notice>
+        <Notice tone="error">ยังขายไม่ได้ เครื่องนี้ไม่มีชุดเลขบิล ต่อเน็ตแล้วให้เจ้าของร้านจับคู่เครื่องนี้ใหม่</Notice>
       )}
       <Button onClick={retry}>ลองใหม่</Button>
     </div>
