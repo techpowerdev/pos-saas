@@ -8,10 +8,10 @@ export function registerHealthRoutes(app: FastifyInstance, database: Database): 
 
   app.get('/readyz', async (request, reply) => {
     try {
-      await database.query('SELECT 1');
+      await database.ping();
       return { status: 'ok' };
     } catch (error) {
-      request.log.warn({ err: error }, 'database is not reachable');
+      request.log.warn({ err: error }, 'database is not usable');
       const body: ApiError = {
         code: 'database_unavailable',
         message: 'ต่อฐานข้อมูลไม่ได้',

@@ -10,18 +10,30 @@ services:
     volumes:
       - db-data:/var/lib/postgresql
       - ./scripts/db:/scripts:ro
+      # PostgreSQL รันสองไฟล์นี้เฉพาะตอนสร้างฐานข้อมูลครั้งแรก
+      - ./scripts/db/roles.sql:/docker-entrypoint-initdb.d/1-roles.sql:ro
+      - ./scripts/db/local-passwords.sql:/docker-entrypoint-initdb.d/2-local-passwords.sql:ro
     healthcheck:
       # ต่อผ่าน TCP เพราะระหว่างสร้างฐานข้อมูลครั้งแรก PostgreSQL เปิดรับแค่ socket
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pos"]
       interval: 1s
       retries: 60
+  migrate:
+    image: pos-saas
+    pull_policy: never # ใช้ image ที่ app สร้าง
+    command: [node, migrate.cjs]
+    healthcheck: { disable: true }
+    environment:
+      MIGRATION_DATABASE_URL: postgres://pos_owner:pos-local-only@db:5432/pos
+    depends_on:
+      db: { condition: service_healthy }
   app:
     image: pos-saas
     build: .
     environment:
-      DATABASE_URL: postgres://pos:pos-local-only@db:5432/pos
+      DATABASE_URL: postgres://pos_app:pos-local-only@db:5432/pos
     ports: ["127.0.0.1:${APP_PORT:-3000}:3000"]
     depends_on:
-      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
 volumes:
   db-data:

@@ -19,7 +19,8 @@ docker compose up --build
 ```sh
 npm ci
 cp .env.example .env
-docker compose up -d db
+docker compose up -d --wait db
+npm run db:migrate
 npm run dev:api   # หน้าต่างที่หนึ่ง
 npm run dev:web   # หน้าต่างที่สอง
 ```
@@ -36,6 +37,7 @@ npm run dev:web   # หน้าต่างที่สอง
 
 | ที่ | หน้าที่ |
 |---|---|
+| `apps/api/migrations` | โครงฐานข้อมูล ไฟล์ที่รวมแล้วห้ามแก้ ให้เพิ่มไฟล์ใหม่ |
 | `packages/core` | สูตรและรูปแบบข้อมูลที่ใช้ร่วมกัน |
 | `apps/api` | API และตัวส่งไฟล์หน้าเว็บ |
 | `apps/web` | หน้าขายและหลังร้าน |

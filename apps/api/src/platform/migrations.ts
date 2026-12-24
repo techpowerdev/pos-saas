@@ -1,0 +1,72 @@
+import { createHash } from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Client } from 'pg';
+
+const filePattern = /^\d{4}-[a-z0-9-]+\.sql$/;
+/** เลขคงที่ของระบบนี้ ใช้กันการรัน migration ซ้อนกัน */
+const lockKey = 7_032_001;
+
+type Migration = { name: string; sql: string; checksum: string };
+
+async function readMigrations(directory: string): Promise<Migration[]> {
+  const names = (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort();
+  if (names.length === 0) throw new Error('ไม่พบไฟล์ migration');
+  return Promise.all(
+    names.map(async (name) => {
+      if (!filePattern.test(name)) throw new Error(`${name}: ชื่อต้องเป็นแบบ 0002-add-tables.sql`);
+      // Windows อาจเปลี่ยนตัวขึ้นบรรทัดตอน checkout ลายนิ้วมือจึงต้องไม่ขึ้นกับมัน
+      const sql = (await readFile(join(directory, name), 'utf8')).replaceAll('\r\n', '\n');
+      return { name, sql, checksum: createHash('sha256').update(sql).digest('hex') };
+    }),
+  );
+}
+
+async function apply(client: Client, { name, sql, checksum }: Migration): Promise<void> {
+  await client.query('BEGIN');
+  try {
+    await client.query(sql);
+    await client.query('INSERT INTO meta.migrations (name, checksum) VALUES ($1, $2)', [
+      name,
+      checksum,
+    ]);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw new Error(`${name}: ${error instanceof Error ? error.message : 'ไม่สำเร็จ'}`, {
+      cause: error,
+    });
+  }
+}
+
+/** รันไฟล์ที่ยังไม่เคยรันตามลำดับ แล้วคืนชื่อไฟล์ที่รันในครั้งนี้ */
+export async function migrate(connectionString: string, directory: string): Promise<string[]> {
+  const migrations = await readMigrations(directory);
+  const client = new Client({ connectionString, connectionTimeoutMillis: 10_000 });
+  // การเชื่อมต่อที่หลุดระหว่างรันจะทำให้คำสั่งที่รออยู่ล้มเหลวเอง
+  client.on('error', () => {});
+  await client.connect();
+  try {
+    await client.query('SELECT pg_advisory_lock($1)', [lockKey]);
+    // ตั้งหลังได้ล็อกของเราแล้ว เพื่อให้ตัวที่รันซ้อนรอได้ แต่ไม่รอตารางที่กำลังรับบิลนานเกินไป
+    await client.query("SET lock_timeout = '5s'");
+    await client.query('CREATE SCHEMA IF NOT EXISTS meta');
+    await client.query(`CREATE TABLE IF NOT EXISTS meta.migrations (
+      name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
+    const { rows } = await client.query<{ name: string; checksum: string }>(
+      'SELECT name, checksum FROM meta.migrations',
+    );
+    const applied = new Map(rows.map((row) => [row.name, row.checksum]));
+
+    for (const { name, checksum } of migrations) {
+      if (applied.has(name) && applied.get(name) !== checksum) {
+        throw new Error(`${name}: ไฟล์ถูกแก้หลังจากรันไปแล้ว ให้เพิ่มไฟล์ใหม่แทน`);
+      }
+    }
+    const pending = migrations.filter(({ name }) => !applied.has(name));
+    for (const migration of pending) await apply(client, migration);
+    return pending.map(({ name }) => name);
+  } finally {
+    await client.end();
+  }
+}

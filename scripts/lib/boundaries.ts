@@ -30,6 +30,9 @@ export function checkBoundaries(path: string, source: string): string[] {
       if (specifier.startsWith('@pos/') && specifier !== '@pos/core') {
         problems.push(`${path}: เรียกข้ามส่วนได้เฉพาะ @pos/core ไม่ใช่ ${specifier}`);
       }
+      if (specifier === 'pg' && from.group !== 'platform') {
+        problems.push(`${path}: เข้าถึงข้อมูลร้านผ่าน withShop ของ platform เท่านั้น ไม่ใช่ pg โดยตรง`);
+      }
       const isTest = /\.test\.tsx?$/.test(path);
       if (from.part === 'packages/core' && !isTest && specifier !== 'zod') {
         problems.push(`${path}: core ใช้ได้เฉพาะ zod ไม่ใช่ ${specifier}`);

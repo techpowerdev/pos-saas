@@ -1,19 +1,19 @@
 import { createApp } from './app.ts';
-import { createPool, loadConfig, shutdownOnSignal } from './platform/index.ts';
+import { createDatabase, loadConfig, shutdownOnSignal } from './platform/index.ts';
 
 async function main(): Promise<void> {
   const config = loadConfig(process.env);
-  const pool = createPool(config.DATABASE_URL, (error) =>
+  const database = createDatabase(config.DATABASE_URL, (error) =>
     app.log.error({ err: error }, 'idle database connection failed'),
   );
-  const app = createApp({ database: pool, logLevel: config.LOG_LEVEL, webDir: config.WEB_DIR });
+  const app = createApp({ database, logLevel: config.LOG_LEVEL, webDir: config.WEB_DIR });
 
   shutdownOnSignal({
     timeoutMs: config.SHUTDOWN_TIMEOUT_MS,
     onError: (error) => app.log.error({ err: error }, 'shutdown failed'),
     close: async () => {
       await app.close();
-      await pool.end();
+      await database.close();
     },
   });
 
