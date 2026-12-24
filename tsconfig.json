@@ -1,5 +1,6 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": { "lib": ["ES2023"], "types": ["node"] },
-  "include": ["apps/api/src", "scripts", "tests", "vitest.config.ts"]
+  "include": ["apps/api/src", "scripts", "tests", "vitest.config.ts"],
+  "exclude": ["tests/ui"]
 }

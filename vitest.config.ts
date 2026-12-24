@@ -10,6 +10,15 @@ export default defineConfig({
         },
       },
       {
+        // ต้องติดตั้งเบราว์เซอร์ก่อนด้วย npx playwright install chromium
+        test: {
+          name: 'ui',
+          include: ['tests/ui/**/*.test.ts'],
+          testTimeout: 30_000,
+          hookTimeout: 60_000,
+        },
+      },
+      {
         // ต้องมี Docker และ build image ไว้ก่อนด้วย docker compose build
         test: {
           name: 'image',

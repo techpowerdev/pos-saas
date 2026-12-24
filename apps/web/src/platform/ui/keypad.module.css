@@ -1,0 +1,14 @@
+.keypad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  font-size: var(--text-2xl);
+}
+
+.key {
+  display: grid;
+}
+
+.key > * {
+  width: 100%;
+}

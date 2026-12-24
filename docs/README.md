@@ -8,9 +8,11 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | ชนิด | เรื่อง | สถานะ |
 |---|---|---|
 | spec | [T4 วางโครงโปรเจกต์](specs/platform/T4-project-setup.md) | รอตรวจ |
+| spec | [T5 ชิ้นส่วนหน้าจอกลาง](specs/platform/T5-ui-kit.md) | รอตรวจ |
 | ADR | [เริ่มด้วย PWA](adr/platform/T4-01-pwa-first.md) | ยอมรับ |
 | ADR | [เทคโนโลยีหลัก](adr/platform/T4-02-core-stack.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [image เดียวและแบ่งโค้ดตามกลุ่ม](adr/platform/T4-03-single-image.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
+| ADR | [CSS ธรรมดาและฟอนต์ในแอป](adr/platform/T5-01-plain-css.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 
 ## ข้อมูลในเครื่องและการส่งบิล (sync)
 

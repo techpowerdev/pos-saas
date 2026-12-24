@@ -1,0 +1,77 @@
+.card {
+  min-width: 0;
+  padding: 20px;
+  border-radius: var(--radius-card);
+  background: var(--paper);
+  box-shadow: var(--shadow-card);
+}
+
+.notice {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-note);
+  background: var(--info-soft);
+  color: #143a78;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.notice[data-tone="error"] {
+  background: var(--bad-soft);
+  color: #86180f;
+}
+
+.noticeBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.snackbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 16px;
+  border-radius: var(--radius-control);
+  background: var(--brand);
+  color: #fff;
+  font-size: var(--text-sm);
+}
+
+.snackbarText {
+  flex: 1;
+  min-width: 0;
+}
+
+.undo {
+  min-height: 48px;
+  padding: 4px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--mango);
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sync {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  box-shadow: var(--shadow-control);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sync[data-waiting] {
+  background: var(--info);
+  box-shadow: none;
+  color: #fff;
+}
