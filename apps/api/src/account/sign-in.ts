@@ -23,15 +23,15 @@ const knownBrowser = (keyed: Keyed, phone: string) =>
   keyed('known-browser', phone).toString('base64url');
 
 /**
- * โควตารหัส SMS ของเบอร์หนึ่งแยกเป็นสองกอง คนนอกที่รู้เบอร์จึงใช้โควตาของเจ้าของหมดไม่ได้
- * known คือเบราว์เซอร์ที่เคยยืนยันเบอร์นี้ หรือเครื่องขายของร้านที่เบอร์นี้เป็นเจ้าของ
+ * โควตารหัส SMS ของเบอร์หนึ่งแยกเป็นกอง คนนอกหรือคนขายที่รู้เบอร์จึงใช้โควตาบนมือถือของเจ้าของหมดไม่ได้
+ * known คือเบราว์เซอร์ที่เคยยืนยันเบอร์นี้ ส่วนเครื่องขายของร้านที่เบอร์นี้เป็นเจ้าของมีกองของตัวเอง
  */
 async function quotaOf(
   tx: ShopTransaction,
   keyed: Keyed,
   request: FastifyRequest,
   phone: string,
-): Promise<'known' | 'stranger'> {
+): Promise<string> {
   const cookie = readCookie(request, 'known') ?? '';
   if (sameBytes(Buffer.from(cookie), Buffer.from(knownBrowser(keyed, phone)))) return 'known';
   const { device } = request.identity;
@@ -41,7 +41,7 @@ async function quotaOf(
      WHERE a.phone_e164 = $1 AND m.shop_id = $2`,
     [phone, device.shopId],
   );
-  return rowCount ? 'known' : 'stranger';
+  return rowCount ? `device:${device.deviceId}` : 'stranger';
 }
 
 const wrongCodesPerPhone = (keyed: Keyed, quota: string, phone: string): Limit => ({

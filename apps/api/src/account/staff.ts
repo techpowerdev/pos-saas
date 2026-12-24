@@ -56,7 +56,10 @@ export function registerStaff(app: FastifyInstance, deps: AccountDeps): void {
 
     // จบ session อื่นทั้งก่อนและหลังบันทึก ถ้าล่มกลางทาง session จาก PIN เก่าก็ไม่ค้าง
     const endOthers = () => auth.withAuth((tx) => endOtherSessions(tx, request, accountId));
-    if (pinHash && id === staffId && method === 'otp') await endOthers();
+    if (pinHash && id === staffId && method === 'otp') {
+      parse(pinSchema('owner'), change.pin);
+      await endOthers();
+    }
     const updated = await database.withShop(shopId, async (tx): Promise<Staff> => {
       const { rows } = await tx.query<Staff>(
         `SELECT id, name, role FROM pos.staff WHERE id = $1 AND archived_at IS NULL FOR UPDATE`,

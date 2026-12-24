@@ -63,7 +63,7 @@ async function send<T>(
 let ending: Promise<void> | null = null;
 /** รวมคำสั่งที่ซ้อนกันเป็นครั้งเดียว คำตอบที่มาช้าจึงไม่ลบ session ที่เพิ่งเริ่มใหม่ */
 const logout = () => {
-  ending ??= send(done, 'POST', '/v1/auth/logout')
+  ending ??= send(done, 'POST', '/v1/auth/logout', undefined, 5000)
     .then(() => deviceStore.setOwnerMustEnd(false))
     .finally(() => {
       ending = null;

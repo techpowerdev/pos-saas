@@ -145,6 +145,7 @@ describe('สมัครและสร้างร้าน', () => {
       { pin: '123456' },
       { name: ' ' },
       { name: 'ร้าน\u0000' },
+      { name: 'ร้าน\ud800' },
       { businessType: 'restaurant' },
     ]) {
       const reply = await owner.post('/v1/shops', { ...newShop, ...bad });
@@ -610,6 +611,32 @@ describe('ลืม PIN และพนักงาน', () => {
     expect((await owner.patch(`/v1/staff/${ownerId}`, { pin: '937104' })).status).toBe(200);
     expect((await lost.get('/v1/staff')).status).toBe(401);
     expect((await owner.get('/v1/staff')).status).toBe(200);
+  });
+
+  it('คนขายใส่รหัส SMS ผิดบนเครื่องขาย ไม่กันมือถือของเจ้าของ', async () => {
+    const { owner, phone, registerId } = await openShop();
+    const { device } = await enroll(owner, registerId);
+    const expire = () => admin('DELETE FROM auth.rate_limits WHERE hits = 1');
+    for (let round = 0; round < 4; round += 1) {
+      const { body } = await device.post('/v1/auth/otp', { phone });
+      for (let i = 0; i < 5; i += 1) {
+        await device.post('/v1/auth/otp/verify', {
+          challengeId: body.challengeId,
+          code: wrongCode(lastCode()),
+        });
+      }
+      await expire();
+    }
+    expect((await signIn(device, phone)).body.code).toBe('otp_limit');
+    expect((await signIn(owner, phone)).status).toBe(200);
+  });
+
+  it('PIN ใหม่ที่ผิดรูปแบบถูกปฏิเสธโดยไม่จบ session อื่น', async () => {
+    const { owner, registerId, ownerId } = await openShop();
+    const { device } = await enroll(owner, registerId);
+    await device.post('/v1/auth/pin', { staffId: ownerId, pin: ownerPin });
+    expect((await owner.patch(`/v1/staff/${ownerId}`, { pin: '4829' })).status).toBe(400);
+    expect((await device.get('/v1/staff')).status).toBe(200);
   });
 
   it('PIN ต้องยาวตามบทบาท เลิกใช้คนขายได้ แต่เลิกใช้เจ้าของไม่ได้', async () => {
