@@ -46,24 +46,31 @@ export function Snackbar({ message, onUndo }: SnackbarProps) {
   );
 }
 
-type SyncStatusProps = { online: boolean; waiting: number; onClick: () => void };
+type SyncStatusProps = {
+  /** เบราว์เซอร์บอกว่าไม่มีเน็ต ถ้าบอกว่ามีก็ยังไม่แน่ว่าใช้ได้ จึงไม่ขึ้นคำว่าออนไลน์ */
+  isOffline: boolean;
+  waiting: number;
+  needsAttention: boolean;
+  onClick: () => void;
+};
 
-function syncText(online: boolean, waiting: number): string {
-  if (waiting > 0) return `${online ? 'ออนไลน์' : 'ออฟไลน์'} รอส่ง ${waiting} บิล`;
-  return online ? 'ออนไลน์ ส่งครบแล้ว' : 'ออฟไลน์ ส่งครบแล้ว';
-}
-
-/** ป้ายสถานะการส่งข้อมูล ต้องอยู่ทุกหน้าหลัก แตะเพื่อดูบิลที่รอส่ง */
-export function SyncStatus({ online, waiting, onClick }: SyncStatusProps) {
+/** ป้ายสถานะการส่งข้อมูล ต้องอยู่ทุกหน้าหลัก แตะเพื่อดูรายละเอียด */
+export function SyncStatus({ isOffline, waiting, needsAttention, onClick }: SyncStatusProps) {
+  const sent = waiting > 0 ? `รอส่ง ${waiting.toLocaleString('en')} รายการ` : 'ส่งครบแล้ว';
   return (
     <button
       type="button"
       className={styles.sync}
-      data-waiting={!online || waiting > 0 ? '' : undefined}
+      data-waiting={isOffline || waiting > 0 ? '' : undefined}
+      data-attention={needsAttention ? '' : undefined}
       onClick={onClick}
     >
-      <Icon name="cloud" size={22} />
-      {syncText(online, waiting)}
+      <Icon name={needsAttention ? 'warning' : 'cloud'} size={22} />
+      <span>
+        {isOffline && 'ออฟไลน์ '}
+        {sent}
+        {needsAttention && ' ต้องดูแล'}
+      </span>
     </button>
   );
 }

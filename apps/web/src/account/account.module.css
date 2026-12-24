@@ -162,12 +162,13 @@
 
 .pageHead > div {
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.pageHead span {
+.pageHead > div span {
   color: var(--ink-2);
   font-size: var(--text-sm);
 }
@@ -375,6 +376,20 @@
 
   .audit td[data-label]:not(:empty, [data-label=""])::before {
     content: attr(data-label) " ";
+  }
+}
+
+/* ชื่อร้าน ป้ายรอส่ง และปุ่มออกไม่พอในแถวเดียว ป้ายจึงอยู่แถวล่าง */
+@media (max-width: 599px) {
+  .pageHead {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+
+  .pageHead > button:not(:last-child) {
+    flex-basis: 100%;
+    order: 1;
+    min-height: 48px;
   }
 }
 

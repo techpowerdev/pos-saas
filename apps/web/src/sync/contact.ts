@@ -38,6 +38,8 @@ export function noteClock(database: DeviceDatabase): Promise<void> {
 export type SyncStatus = {
   /** งานที่ยังไม่ส่ง รวมงานใน `stuck` */
   pending: number;
+  /** เวลาที่เกิดของงานเก่าสุดที่ยังไม่ส่ง (มิลลิวินาที) */
+  oldestPendingAt: number | null;
   /** งานที่เซิร์ฟเวอร์ไม่รับคำขอ ลองใหม่เองเรื่อย ๆ แต่ควรให้คนดู */
   stuck: number;
   /** งานที่ถึงเซิร์ฟเวอร์แล้วแต่ตรวจไม่ผ่าน และเจ้าของยังไม่ได้จัดการ */
@@ -57,8 +59,10 @@ export function readSyncStatus(database: DeviceDatabase): Promise<SyncStatus> {
       const now = Date.now();
       const record = await readRecord(database, now);
       const { stuck, quarantined, contactAt, clockSkewMs } = record;
+      const oldest = await database.operations.orderBy('pendingSeq').first();
       return {
         pending: await database.operations.orderBy('pendingSeq').count(),
+        oldestPendingAt: oldest ? Date.parse(oldest.occurredAt) : null,
         stuck,
         quarantined,
         contactAt,

@@ -150,8 +150,17 @@ function Gallery() {
           </Part>
           <Part title="สถานะและข้อความ">
             <div className={styles.row}>
-              <SyncStatus online waiting={0} onClick={() => setDialogOpen(true)} />
-              <SyncStatus online={false} waiting={3} onClick={() => setDialogOpen(true)} />
+              {[
+                { isOffline: false, waiting: 0, needsAttention: false },
+                { isOffline: true, waiting: 3, needsAttention: false },
+                { isOffline: false, waiting: 3, needsAttention: true },
+              ].map((status) => (
+                <SyncStatus
+                  key={`${status.isOffline}${status.needsAttention}`}
+                  {...status}
+                  onClick={() => setDialogOpen(true)}
+                />
+              ))}
             </div>
             <Notice>ดูในแอปธนาคารของร้านว่าเงินเข้าแล้ว ก่อนกดปิดบิล</Notice>
             <Notice tone="error" icon="print">

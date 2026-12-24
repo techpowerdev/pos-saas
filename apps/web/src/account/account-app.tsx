@@ -2,7 +2,7 @@ import type { DeviceProfile } from '@pos/core';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Notice, useLeaveGuard } from '../platform/index.ts';
 import { SaleScreen } from '../selling/index.ts';
-import { startSync } from '../sync/index.ts';
+import { SyncPill, startSync } from '../sync/index.ts';
 import styles from './account.module.css';
 import { ApiError, api, messageOf } from './api.ts';
 import { CatalogTab, type OwnerSignIn } from './catalog-tab.tsx';
@@ -253,12 +253,18 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
     <Page
       title={profile.shop.name}
       detail={detail}
+      status={<DeviceSyncPill />}
       exit={<Button onClick={lock}>เปลี่ยนคนขาย</Button>}
       fullScreen
     >
       <DeviceSale />
     </Page>
   );
+}
+
+function DeviceSyncPill() {
+  const { database } = useDeviceDatabase();
+  return database && <SyncPill database={database} />;
 }
 
 /** หน้าขายบนฐานข้อมูลที่แอปเปิดไว้แล้ว */
@@ -310,6 +316,7 @@ function OwnerPages(props: OwnerPagesProps) {
     <Page
       title={title}
       detail={detail}
+      status={currentDeviceId && <DeviceSyncPill />}
       exit={<Button onClick={() => leave(props.onExit)}>{props.exitLabel}</Button>}
       fullScreen={tab === 'sale'}
       nav={
@@ -356,6 +363,8 @@ function OwnerPages(props: OwnerPagesProps) {
 type PageProps = {
   title: string;
   detail: string;
+  /** ป้ายรอส่ง มีเฉพาะเครื่องขาย */
+  status?: ReactNode;
   exit: ReactNode;
   nav?: ReactNode;
   /** เนื้อหาสูงเท่าที่จอเหลือและเลื่อนเอง ใช้กับหน้าขาย */
@@ -364,7 +373,7 @@ type PageProps = {
 };
 
 /** โครงหน้าหลังเข้าใช้ ใช้จนกว่าจะมีเมนูหลัก */
-function Page({ title, detail, exit, nav, fullScreen, children }: PageProps) {
+function Page({ title, detail, status, exit, nav, fullScreen, children }: PageProps) {
   return (
     <div className={styles.page} data-full-screen={fullScreen ? '' : undefined}>
       <header className={styles.pageHead}>
@@ -372,6 +381,7 @@ function Page({ title, detail, exit, nav, fullScreen, children }: PageProps) {
           <strong>{title}</strong>
           <span>{detail}</span>
         </div>
+        {status}
         {exit}
       </header>
       {nav}
