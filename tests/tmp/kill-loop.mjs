@@ -15,10 +15,43 @@ const url = `http://localhost:${new URL(server.resolvedUrls.local[0]).port}/stor
 const out = '/tmp/k/evidence';
 mkdirSync(out, { recursive: true });
 const sh = (command) => spawnSync('sh', ['-c', command]).stdout.toString();
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k += 1) c = c & 1 ? (c >>> 1) ^ 0x82f63b78 : c >>> 1;
+  return c >>> 0;
+});
+const crc32c = (bytes) => (bytes.reduce((c, b) => crcTable[(c ^ b) & 255] ^ (c >>> 8), 0xffffffff) ^ 0xffffffff) >>> 0;
+/** หาบันทึกแรกที่เสียในไฟล์ log ของ LevelDB */
+function checkLog(file) {
+  const b = readFileSync(file);
+  let p = 0;
+  let good = 0;
+  while (p + 7 <= b.length) {
+    if (32768 - (p % 32768) < 7) { p += 32768 - (p % 32768); continue; }
+    const length = b.readUInt16LE(p + 4);
+    const end = p + 7 + length;
+    if (end > b.length) return `ท้ายไฟล์ขาดที่ ${p} จาก ${b.length} ต้องการถึง ${end}`;
+    const c = crc32c(b.subarray(p + 6, end));
+    const masked = (((c >>> 15) | (c << 17)) + 0xa282ead8) >>> 0;
+    if (masked !== b.readUInt32LE(p)) return `เสียกลางไฟล์ที่ ${p} จาก ${b.length} หลังบันทึกที่ดี ${good} รายการ หัวบอกยาว ${length} แต่ที่ ${p + 7} เป็น ${b.subarray(p + 7, p + 21).toString('hex')}`;
+    good += 1;
+    p = end;
+  }
+  return `ดีทั้งไฟล์ ${good} รายการ`;
+}
+const checkLogs = (dir) => sh(`ls ${dir}/Default/IndexedDB/*/*.log 2>/dev/null`).split('\n').filter(Boolean).map((f) => `${f.split('/').pop()}: ${checkLog(f)}`).join('\n');
+const browsers = {
+  playwright: {},
+  'chrome-leveldb': { channel: 'chrome' },
+  'chrome-default': { channel: 'chrome', ignoreDefaultArgs: ['--disable-field-trial-config'] },
+};
 const list = (dir) => sh(`cd ${dir}/Default 2>/dev/null && find IndexedDB WebStorage -printf '%p %s %TT %i\\n' | sort`);
 const end = Date.now() + seconds * 1000;
 let kills = 0;
 let lost = 0;
+let torn = 0;
+let version = '';
+let files = '';
 console.log(sh('df -h /tmp; free -m; nproc; uname -a'));
 
 async function work() {
@@ -31,9 +64,11 @@ async function work() {
       const log = `${profile}.log`;
       rmSync(log, { force: true });
       context = await chromium.launchPersistentContext(profile, {
+        ...browsers[process.env.BROWSER],
         args: ['--enable-logging', `--log-file=${log}`, '--vmodule=*indexed_db*=3,*quota*=3,*leveldb*=3'],
       });
       logs.push(log);
+      version = context.browser()?.version() ?? version;
       context.setDefaultTimeout(20_000);
       page = await context.newPage();
       page.on('console', (message) => appendFileSync(log, `console ${message.text()}\n`));
@@ -62,6 +97,9 @@ async function work() {
       }
       const previousLog = existsSync(`${profile}.log`) ? readFileSync(`${profile}.log`) : '';
       const beforeList = list(profile);
+      const checked = checkLogs(before);
+      if (checked.includes('ขาด')) torn += 1;
+      files = beforeList;
       await open();
       const count = await page.evaluate(async () => {
         const database = await storageTest.openCurrentDevice();
@@ -75,7 +113,7 @@ async function work() {
         const target = `${out}/${process.env.SHARD}-${lost}`;
         mkdirSync(target, { recursive: true });
         const after = list(profile);
-        const report = `หาย รอบ ${round} เหลือ ${count}\nโปรเซสค้าง:\n${alive}\nก่อนเปิด:\n${beforeList}\nหลังเปิด:\n${after}\nLOG:\n${sh(`tail -n 50 ${profile}/Default/IndexedDB/*/LOG*`)}`;
+        const report = `หาย รอบ ${round} เหลือ ${count}\nโปรเซสค้าง:\n${alive}\nตรวจ log ก่อนเปิด:\n${checked}\nก่อนเปิด:\n${beforeList}\nหลังเปิด:\n${after}\nLOG:\n${sh(`tail -n 50 ${profile}/Default/IndexedDB/*/LOG*`)}`;
         console.log(report);
         writeFileSync(`${target}/report.txt`, report);
         writeFileSync(`${target}/browser-before.log`, previousLog);
@@ -90,6 +128,6 @@ async function work() {
   }
 }
 await Promise.all(Array.from({ length: workers }, work));
-console.log(`ปิด ${kills} หาย ${lost}`);
+console.log(`ผล ${process.env.BROWSER} ${version} ปิด ${kills} หาย ${lost} ท้ายไฟล์ขาดหลังปิด ${torn}\n${files}`);
 await server.close();
 process.exit(0);

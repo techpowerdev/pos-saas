@@ -14,8 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
-        workers: [1, 4]
+        shard: [1, 2, 3, 4]
+        workers: [4]
+        browser: [playwright, chrome-leveldb, chrome-default]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -24,7 +25,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps --only-shell chromium
       - run: node tests/tmp/kill-loop.mjs 420 ${{ matrix.workers }}
-        env: { SHARD: '${{ matrix.shard }}-${{ matrix.workers }}' }
+        env: { SHARD: '${{ matrix.shard }}-${{ matrix.workers }}', BROWSER: '${{ matrix.browser }}' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: 'evidence-${{ matrix.shard }}-${{ matrix.workers }}', path: /tmp/k/evidence, if-no-files-found: ignore }
+        with: { name: 'evidence-${{ matrix.browser }}-${{ matrix.shard }}-${{ matrix.workers }}', path: /tmp/k/evidence, if-no-files-found: ignore }
