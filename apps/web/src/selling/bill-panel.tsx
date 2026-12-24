@@ -13,6 +13,7 @@ import {
 import type { CartChannel, CartLine } from '../sync/index.ts';
 import { formatQuantity, modifierNames } from './cart.ts';
 import styles from './sale.module.css';
+import { type OnHandByProduct, oversoldText } from './stock.ts';
 
 export type Snack = { message: string; onUndo?: () => void };
 
@@ -37,6 +38,8 @@ type BillPanelProps = {
   /** `null` คือร้านนี้ไม่ใช้ */
   channel: CartChannel | null;
   totals: Totals;
+  /** คงเหลือของสินค้าที่บิลนี้ขายเกิน */
+  oversold: OnHandByProduct;
   snack: Snack | null;
   warning: ReactNode;
   onBack: () => void;
@@ -47,7 +50,7 @@ type BillPanelProps = {
 };
 
 export function BillPanel(props: BillPanelProps) {
-  const { lines, channel, totals, snack, warning } = props;
+  const { lines, channel, totals, oversold, snack, warning } = props;
   const { onBack, onChannel, onQuantity, onRemove, onPay } = props;
   const bill = totals.status === 'ok' ? totals.bill : null;
   const vatRateBp = bill?.vatRateBp ?? null;
@@ -91,6 +94,11 @@ export function BillPanel(props: BillPanelProps) {
             const options = modifierNames(line);
             // เมนูเดียวกันอยู่ได้หลายแถว ปุ่มจึงบอกตัวเลือกด้วย
             const title = options ? `${line.name} ${options}` : line.name;
+            const onHand = oversold.get(line.productId);
+            // เตือนครั้งเดียวที่แถวท้ายของสินค้านั้น
+            const isLastOfProduct = !lines.some(
+              ({ productId }, other) => other > index && productId === line.productId,
+            );
             return (
               <li key={line.id} className={styles.line}>
                 <div className={styles.lineHead}>
@@ -124,6 +132,9 @@ export function BillPanel(props: BillPanelProps) {
                     />
                   </span>
                 </div>
+                {onHand !== undefined && isLastOfProduct && (
+                  <p className={styles.lineOversold}>{oversoldText(onHand)}</p>
+                )}
               </li>
             );
           })}

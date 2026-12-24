@@ -1,7 +1,8 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { Button, formatPrice } from '../platform/index.ts';
+import { Button, formatPrice, formatQuantity } from '../platform/index.ts';
 import type { Product } from './catalog.ts';
 import styles from './sale.module.css';
+import type { OnHandByProduct } from './stock.ts';
 
 /**
  * วาดเพิ่มครั้งละเท่านี้เมื่อเลื่อนใกล้ถึงท้าย ร้านที่มีสินค้าหลายพันจึงไม่ต้องวาดทั้งหมดทุกครั้ง
@@ -12,9 +13,16 @@ const PAGE_SIZE = 30;
 /** พยัญชนะตัวแรกของชื่อ เพราะสระหน้าอย่าง "เ" ตัวเดียวอ่านไม่รู้เรื่อง */
 const initialOf = (name: string) => /[ก-ฮA-Za-z0-9]/.exec(name)?.[0].toUpperCase() ?? '';
 
-type TileProps = { product: Product; quantity: number; onPick: (product: Product) => void };
+type TileProps = {
+  product: Product;
+  quantity: number;
+  /** มีเมื่อใกล้หมด */
+  lowMilli: number | undefined;
+  onPick: (product: Product) => void;
+};
 
-const ProductTile = memo(function ProductTile({ product, quantity, onPick }: TileProps) {
+const ProductTile = memo(function ProductTile(props: TileProps) {
+  const { product, quantity, lowMilli, onPick } = props;
   const { name, priceSatang, sellBy, unitName, isAvailable } = product;
   return (
     <button
@@ -37,6 +45,9 @@ const ProductTile = memo(function ProductTile({ product, quantity, onPick }: Til
             {sellBy === 'weight' && `/${unitName}`}
           </span>
           {!isAvailable && <span className={styles.soldOut}>หมด</span>}
+          {isAvailable && lowMilli !== undefined && (
+            <span className={styles.lowStock}>เหลือ {formatQuantity(lowMilli)}</span>
+          )}
         </span>
       </span>
       {quantity > 0 && (
@@ -52,6 +63,8 @@ const ProductTile = memo(function ProductTile({ product, quantity, onPick }: Til
 type GridProps = {
   products: readonly Product[];
   quantities: ReadonlyMap<string, number>;
+  /** คงเหลือของสินค้าที่ใกล้หมด */
+  lowStock: OnHandByProduct;
   onPick: (product: Product) => void;
   /** มีเมื่อกำลังค้นหาอยู่ */
   onClearSearch: (() => void) | null;
@@ -59,7 +72,7 @@ type GridProps = {
 
 /** ใส่ `key` ใหม่เมื่อเปลี่ยนหมวดหรือคำค้น เพื่อเริ่มจากบนสุด */
 export const ProductGrid = memo(function ProductGrid(props: GridProps) {
-  const { products, quantities, onPick, onClearSearch } = props;
+  const { products, quantities, lowStock, onPick, onClearSearch } = props;
   const [limit, setLimit] = useState(PAGE_SIZE);
   const scroller = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -95,6 +108,7 @@ export const ProductGrid = memo(function ProductGrid(props: GridProps) {
             key={product.id}
             product={product}
             quantity={quantities.get(product.id) ?? 0}
+            lowMilli={lowStock.get(product.id)}
             onPick={onPick}
           />
         ))}

@@ -41,7 +41,7 @@ const slowestClicks = async (): Promise<number[]> =>
   ).toSorted((a, b) => b - a);
 
 it('ร้านมีสินค้า 2,000 รายการ แตะแล้วจอเปลี่ยนภายใน 100 มิลลิวินาที เมื่อหน่วงซีพียู 6 เท่า', async () => {
-  await page.goto(`${web.url}?products=2000`);
+  await page.goto(`${web.url}?products=2000&stock=low`);
   await page.getByRole('textbox', { name: 'ค้นหาสินค้า' }).waitFor();
   // ของชิ้นที่ยังขายอยู่ 20 อย่าง ใส่ 10 อย่างหลังไว้ก่อน แล้ววัดตอนแตะ 10 อย่างแรกซึ่งเห็นบนจอโดยไม่ต้องเลื่อน
   const grid = page.locator('[class*="gridScroll"]');
@@ -75,6 +75,8 @@ it('ร้านมีสินค้า 2,000 รายการ แตะแ�
   );
   expect(await lines.count()).toBe(20);
   expect(await lines.locator('[aria-live="polite"]').filter({ hasText: /^4$/ }).count()).toBe(10);
+  // ใส่อย่างละ 4 จากที่เหลือ 3 คำเตือนจึงถูกวัดด้วย
+  expect(await lines.filter({ hasText: 'เหลือในสต๊อก 3 แต่ขายต่อได้' }).count()).toBe(10);
   expect(slow.length).toBeGreaterThan(0);
   // ยอมให้เกินได้ 2 ครั้งใน 40 เพราะเครื่องที่รันชุดทดสอบอาจสะดุดเอง
   expect(slow[2] ?? 0).toBeLessThanOrEqual(100);

@@ -58,8 +58,9 @@ export async function startWeb() {
 /** ไม่ล้นจอ จุดกดไม่เล็กกว่า 48 px และผ่านกฎ WCAG AA ของ axe */
 export async function expectAccessible(page: Page): Promise<void> {
   const { overflowing, small } = await page.evaluate(() => {
-    // แถบหมวดเลื่อนซ้ายขวาได้โดยตั้งใจ
-    const scrolls = (element: Element) => element.closest('[class*="categories"]') !== null;
+    // แถบหมวดเลื่อนซ้ายขวาได้โดยตั้งใจ ส่วน srOnly มีไว้ให้โปรแกรมอ่านจอเท่านั้น
+    const scrolls = (element: Element) =>
+      element.closest('[class*="categories"], [class*="srOnly"]') !== null;
     const describe = (element: Element) =>
       element.getAttribute('aria-label') ?? element.textContent ?? '';
     const visible = [...document.querySelectorAll('button, input, select')].filter(

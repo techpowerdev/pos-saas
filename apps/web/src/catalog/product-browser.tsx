@@ -1,9 +1,8 @@
-import type { Catalog, CatalogProduct } from '@pos/core';
+import { type Catalog, type CatalogProduct, isLow } from '@pos/core';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Card, formatPrice, formatQuantity, TextField } from '../platform/index.ts';
 import { byName, searchable, searchTextOf } from '../selling/index.ts';
 import styles from './catalog.module.css';
-import { isLow } from './stock-text.ts';
 
 /** วาดเพิ่มครั้งละเท่านี้เมื่อเลื่อนใกล้ถึงท้าย */
 const PAGE_SIZE = 60;

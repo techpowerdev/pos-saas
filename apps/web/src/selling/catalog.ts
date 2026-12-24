@@ -18,6 +18,7 @@ export type ModifierGroup = CatalogRows['modifierGroups'][number] & { modifiers:
 export type Catalog = {
   categories: Category[];
   products: Product[];
+  byId: Map<string, Product>;
   byBarcode: Map<string, Product>;
   /** ข้อความที่ใช้ค้นหาของสินค้าแต่ละตัว */
   searchText: Map<string, string>;
@@ -87,6 +88,7 @@ export function buildCatalog(rows: CatalogRows): Catalog {
     products: products.toSorted(
       (a, b) => orderOf(a) - orderOf(b) || a.sortOrder - b.sortOrder || byName(a.name, b.name),
     ),
+    byId,
     byBarcode,
     modifierGroups: groupsByProduct(rows),
     searchText: new Map(

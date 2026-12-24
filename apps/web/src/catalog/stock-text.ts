@@ -1,4 +1,4 @@
-import type { CatalogProduct, StockKind } from '@pos/core';
+import type { StockKind } from '@pos/core';
 import { formatQuantity } from '../platform/index.ts';
 
 export const KIND_NAMES: Record<StockKind, string> = {
@@ -21,11 +21,6 @@ export const reasonName = (reason: string) =>
   Object.hasOwn(REASON_NAMES, reason) ? REASON_NAMES[reason] : 'เรื่องอื่น';
 
 export const signed = (milli: number) => `${milli > 0 ? '+' : ''}${formatQuantity(milli)}`;
-
-export const isLow = (
-  { trackStock, lowStockMilli }: Pick<CatalogProduct, 'trackStock' | 'lowStockMilli'>,
-  onHandMilli: number | null,
-) => trackStock && lowStockMilli !== null && onHandMilli !== null && onHandMilli <= lowStockMilli;
 
 const timeFormat = new Intl.DateTimeFormat('th-TH', {
   day: 'numeric',
