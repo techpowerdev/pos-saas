@@ -1,14 +1,8 @@
-import {
-  AUDIT_TOPICS,
-  type AuditLog,
-  type AuditPage,
-  auditQuerySchema,
-  fromJsonNames,
-} from '@pos/core';
+import { AUDIT_TOPICS, type AuditLog, type AuditPage, auditQuerySchema } from '@pos/core';
 import type { FastifyInstance } from 'fastify';
 import type { AccountDeps } from './account.ts';
 import { ownerOf } from './identity.ts';
-import { parse } from './validate.ts';
+import { parseQuery } from './validate.ts';
 
 const PAGE_SIZE = 50;
 
@@ -25,9 +19,7 @@ type Row = {
 
 export function registerAuditLogs(app: FastifyInstance, { database }: AccountDeps): void {
   app.get('/v1/audit-logs', { config: { access: 'owner' } }, (request) => {
-    // Fastify ให้ query เป็น object ชนิดพิเศษ ถ้าไม่คัดลอกก่อน fromJsonNames จะไม่แปลงชื่อช่อง
-    const query = parse(auditQuerySchema, fromJsonNames({ ...(request.query as object) }));
-    const { from, to, staffId, topic, cursor } = query;
+    const { from, to, staffId, topic, cursor } = parseQuery(auditQuerySchema, request.query);
     return database.withShop(ownerOf(request).shopId, async (tx): Promise<AuditPage> => {
       // เวลาของ cursor ให้ฐานข้อมูลอ่านเอง เพราะ Date ของ JavaScript ตัดไมโครวินาทีทิ้ง
       const { rows } = await tx.query<Row>(

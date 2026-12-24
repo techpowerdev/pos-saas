@@ -261,6 +261,11 @@ describe.each([360, 1280])('จอกว้าง %i px', (width) => {
     await button('เลิกใช้').last().click();
     await page.getByRole('dialog').getByRole('button', { name: 'เลิกใช้' }).click();
     await heading('นก').waitFor({ state: 'detached' });
+
+    // ยังเลือกดูประวัติของคนที่เลิกใช้แล้วได้
+    await button('ดูประวัติการทำงาน').click();
+    await page.getByLabel('คน', { exact: true }).selectOption('นก (เลิกใช้แล้ว)');
+    await expect.poll(() => api.auditQuery.staff_id).toBe(api.archivedStaff[0]?.id);
   });
 
   it('ตั้งเพดานส่วนลด แล้วเครื่องนี้ใช้ค่าใหม่ทันที', async () => {
@@ -503,6 +508,25 @@ describe('ให้เจ้าของอนุมัติ', () => {
     await expect.poll(approvals).toEqual([null]);
     await page.waitForTimeout(500);
     expect(await approvals()).toEqual([null]);
+  });
+
+  it('พิมพ์ PIN จากแป้นพิมพ์แล้วกด Enter ก็ได้รับอนุมัติ', async () => {
+    await openApproval();
+    await button('ขออนุมัติ').click();
+    await page.getByText('PIN 6 หลัก').waitFor();
+    await page.keyboard.type('482915');
+    await page.keyboard.press('Enter');
+    await expect.poll(approvals).toMatchObject([{ approvedBy: ownerId }]);
+  });
+
+  it('เครื่องถูกถอดขณะหน้าขออนุมัติเปิดอยู่ PIN ถูกก็ไม่ได้รับอนุมัติ', async () => {
+    await openApproval();
+    await button('ขออนุมัติ').click();
+    await page.getByText('PIN 6 หลัก').waitFor();
+    await inDeviceStore('await deviceStore.markRevoked();');
+    await typePin('482915');
+    await alert().getByText('เครื่องนี้ถูกถอดออกจากร้านแล้ว').waitFor();
+    expect(await approvals()).toEqual([]);
   });
 
   it('ใส่ผิดนับรวมกับหน้าล็อก ครบ 5 ครั้งแล้วพักทั้งสองหน้า', async () => {

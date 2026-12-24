@@ -1,4 +1,9 @@
-import { DISCOUNT_CAP_CHOICES_BP, type ShopSettings, type Staff } from '@pos/core';
+import {
+  DISCOUNT_CAP_CHOICES_BP,
+  type ListedStaff,
+  type ShopSettings,
+  type Staff,
+} from '@pos/core';
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Card, ChoiceGroup, Dialog, Notice, TextField } from '../platform/index.ts';
 import styles from './account.module.css';
@@ -23,7 +28,7 @@ type StaffPageProps = {
 };
 
 export function StaffPage({ onEnded, onChanged }: StaffPageProps) {
-  const [staff, setStaff] = useState<Staff[] | null>(null);
+  const [staff, setStaff] = useState<ListedStaff[] | null>(null);
   const [settings, setSettings] = useState<ShopSettings | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
   const [showAudit, setShowAudit] = useState(false);
@@ -62,33 +67,35 @@ export function StaffPage({ onEnded, onChanged }: StaffPageProps) {
     <>
       <h1>พนักงาน</h1>
       {error && !open && <Notice tone="error">{error}</Notice>}
-      {staff?.map((person) => (
-        <Card key={person.id}>
-          <div className={styles.item}>
-            <div>
-              <h2>{person.name}</h2>
-              <p className={styles.detail}>
-                {roleNames[person.role]}{' '}
-                {person.role === 'owner' ? 'เห็นทุกอย่าง' : 'ไม่เห็นต้นทุน กำไร และรายงาน'}
-              </p>
-            </div>
-            <div className={styles.actions}>
-              <Button disabled={busy} onClick={() => setOpen({ type: 'pin', person })}>
-                เปลี่ยน PIN
-              </Button>
-              {person.role === 'cashier' && (
-                <Button
-                  variant="danger"
-                  disabled={busy}
-                  onClick={() => setOpen({ type: 'archive', person })}
-                >
-                  เลิกใช้
+      {staff
+        ?.filter((person) => !person.archived)
+        .map((person) => (
+          <Card key={person.id}>
+            <div className={styles.item}>
+              <div>
+                <h2>{person.name}</h2>
+                <p className={styles.detail}>
+                  {roleNames[person.role]}{' '}
+                  {person.role === 'owner' ? 'เห็นทุกอย่าง' : 'ไม่เห็นต้นทุน กำไร และรายงาน'}
+                </p>
+              </div>
+              <div className={styles.actions}>
+                <Button disabled={busy} onClick={() => setOpen({ type: 'pin', person })}>
+                  เปลี่ยน PIN
                 </Button>
-              )}
+                {person.role === 'cashier' && (
+                  <Button
+                    variant="danger"
+                    disabled={busy}
+                    onClick={() => setOpen({ type: 'archive', person })}
+                  >
+                    เลิกใช้
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
-        </Card>
-      ))}
+          </Card>
+        ))}
       {staff && (
         <Button disabled={busy} onClick={() => setOpen({ type: 'add' })}>
           เพิ่มพนักงาน

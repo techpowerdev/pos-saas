@@ -1,4 +1,4 @@
-import type { AuditLog, AuditQuery, AuditTopic, Staff } from '@pos/core';
+import type { AuditLog, AuditQuery, AuditTopic, ListedStaff } from '@pos/core';
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button, Card, formatBaht, Notice } from '../platform/index.ts';
 import styles from './account.module.css';
@@ -22,7 +22,7 @@ const PERIODS = {
 type Period = keyof typeof PERIODS;
 
 type Loaded = { entries: AuditLog[]; nextCursor: string | null };
-type AuditPageProps = { staff: Staff[]; onBack: () => void; onEnded: () => void };
+type AuditPageProps = { staff: ListedStaff[]; onBack: () => void; onEnded: () => void };
 
 /** ใครทำอะไร เมื่อไร และใครอนุมัติ ดูได้เฉพาะตอนมีเน็ต */
 export function AuditPage({ staff, onBack, onEnded }: AuditPageProps) {
@@ -57,9 +57,9 @@ export function AuditPage({ staff, onBack, onEnded }: AuditPageProps) {
           onChange={(value) => choose({ staffId: value || undefined })}
         >
           <option value="">ทุกคน</option>
-          {staff.map(({ id, name }) => (
+          {staff.map(({ id, name, archived }) => (
             <option key={id} value={id}>
-              {name}
+              {archived ? `${name} (เลิกใช้แล้ว)` : name}
             </option>
           ))}
         </Select>

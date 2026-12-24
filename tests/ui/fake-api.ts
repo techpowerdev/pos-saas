@@ -29,6 +29,8 @@ export class FakeApi {
   online = true;
   shopName = 'ร้านสมมติ';
   registers: Register[] = [{ id: id(1), code: '01', name: 'จุดคิดเงิน 1', device: null }];
+  /** คนที่เลิกใช้แล้ว */
+  archivedStaff: Staff[] = [];
   staff: (Staff & { pin: string })[] = [
     { id: id(11), name: 'เจ้าของสมมติ', role: 'owner', pin: '482915' },
   ];
@@ -154,7 +156,11 @@ export class FakeApi {
     }
     if (!this.me.owner) return FakeApi.refuse(401, 'owner_required', 'กรุณาเข้าใช้ใหม่');
     if (path === 'GET /v1/registers') return { json: { registers: this.registers } };
-    if (path === 'GET /v1/staff') return { json: { staff: this.staff } };
+    if (path === 'GET /v1/staff') {
+      const archived = this.archivedStaff.map((person) => ({ ...person, archived: true }));
+      const all = query.get('include_archived') === 'true';
+      return { json: { staff: [...this.staff, ...(all ? archived : [])] } };
+    }
     if (path === 'GET /v1/shop/settings') return { json: { discountCapBp: this.discountCapBp } };
     if (path === 'PATCH /v1/shop/settings') {
       this.discountCapBp = Number(body.discountCapBp);
@@ -179,7 +185,10 @@ export class FakeApi {
     }
     const person = find();
     if (person) {
-      if (body.archived) this.staff = this.staff.filter((item) => item !== person);
+      if (body.archived) {
+        this.staff = this.staff.filter((item) => item !== person);
+        this.archivedStaff.push(person);
+      }
       if (body.pin) person.pin = String(body.pin);
       return { json: person };
     }

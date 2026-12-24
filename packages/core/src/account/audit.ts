@@ -14,6 +14,8 @@ export type AuditTopic = keyof typeof AUDIT_TOPICS;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** ช่วงวันที่ยาวสุดที่เปิดดูได้ในครั้งเดียว นับวันแรกและวันสุดท้ายด้วย */
 export const MAX_AUDIT_DAYS = 92;
+/** ฐานข้อมูลไม่มีปี 0 */
+const FIRST_AUDIT_DAY = '2000-01-01';
 
 export const auditQuerySchema = z
   .object({
@@ -27,6 +29,7 @@ export const auditQuerySchema = z
     /** รหัสของรายการสุดท้ายที่ได้ */
     cursor: id.optional(),
   })
+  .refine(({ from }) => from >= FIRST_AUDIT_DAY, 'วันที่ไม่ถูกต้อง')
   .refine(({ from, to }) => {
     const days = ((to ? Date.parse(to) : Date.now()) - Date.parse(from)) / DAY_MS;
     return (to === undefined || days >= 0) && days < MAX_AUDIT_DAYS;

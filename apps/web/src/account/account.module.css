@@ -258,6 +258,7 @@
 }
 
 .approval {
+  outline: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;

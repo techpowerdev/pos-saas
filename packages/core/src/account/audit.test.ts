@@ -18,6 +18,7 @@ it('ดูประวัติได้ช่วงละไม่เกิน 
   expect(accepts({ from: '2026-01-02', to: '2026-01-01' })).toBe(false);
   expect(accepts({ from: daysAgo(30) })).toBe(true);
   expect(accepts({ from: daysAgo(100) })).toBe(false);
+  expect(accepts({ from: '0000-01-01', to: '0000-01-01' })).toBe(false);
   for (const from of [undefined, '', '2026-02-30', '01/01/2026']) {
     expect(accepts({ from }), String(from)).toBe(false);
   }
@@ -50,4 +51,8 @@ it('ข้อมูลเข้าใช้ที่แอปรุ่นก่�
   expect(deviceProfileSchema.parse(stored).shop.discountCapBp).toBe(1000);
   const newer = { ...stored, shop: { ...stored.shop, discountCapBp: 0 } };
   expect(deviceProfileSchema.parse(newer).shop.discountCapBp).toBe(0);
+  for (const discountCapBp of [null, 20_000, '500']) {
+    const broken = { ...stored, shop: { ...stored.shop, discountCapBp } };
+    expect(deviceProfileSchema.parse(broken).shop.discountCapBp).toBe(1000);
+  }
 });

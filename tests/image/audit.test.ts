@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type AuditLog, auditPageSchema, deviceProfileSchema } from '@pos/core';
+import { type AuditLog, auditPageSchema, deviceProfileSchema, staffListSchema } from '@pos/core';
 import { afterAll, describe, expect, it } from 'vitest';
 import { audit } from '../../apps/api/src/account/index.ts';
 import { type Client, createHelpers, ownerPin, startApp } from './account-client.ts';
@@ -62,6 +62,21 @@ describe('เพดานส่วนลดของคนขาย', () => {
     expect(rows).toEqual([{ settings: { receipt_footer: 'ขอบคุณ', discount_cap_bp: 2000 } }]);
   });
 
+  it('ค่าในฐานข้อมูลที่ใช้ไม่ได้ เครื่องยังทำงานด้วย 10% และเจ้าของแก้กลับได้', async () => {
+    const { owner, registerId, shopId } = await openShop();
+    const { device } = await enroll(owner, registerId);
+    for (const broken of ['null', '20000']) {
+      await sql('UPDATE pos.shops SET settings = $2::jsonb WHERE id = $1', [
+        shopId,
+        `{"discount_cap_bp":${broken}}`,
+      ]);
+      expect((await device.get('/v1/device')).body.shop.discountCapBp).toBe(1000);
+      expect((await owner.get('/v1/shop/settings')).body).toEqual({ discountCapBp: 1000 });
+      const changed = await owner.patch('/v1/shop/settings', { discountCapBp: 500 });
+      expect(changed.body).toEqual({ discountCapBp: 500 });
+    }
+  });
+
   it('ไม่รับค่านอกตัวเลือก และคนขายที่ใช้เครื่องแก้ไม่ได้', async () => {
     const { owner, registerId } = await openShop();
     for (const change of [{ discountCapBp: 1500 }, { discountCapBp: '1000' }, {}]) {
@@ -91,6 +106,18 @@ describe('ประวัติ', () => {
       }),
     );
     await owner.patch(`/v1/staff/${cashier.id}`, { archived: true });
+    const names = async (url: string) =>
+      staffListSchema
+        .parse((await owner.get(url)).body)
+        .staff.map(({ name, archived }) => [name, archived]);
+    expect(await names('/v1/staff')).toEqual([['เจ้าของสมมติ', false]]);
+    expect(await names('/v1/staff?include_archived=true')).toEqual([
+      ['เจ้าของสมมติ', false],
+      ['ฝน', true],
+    ]);
+    expect(await actions(owner, `from=2026-03-10&to=2026-03-10&staff_id=${cashier.id}`)).toEqual([
+      'order.discount',
+    ]);
 
     const { entries } = await logs(owner, 'from=2026-03-10&to=2026-03-10');
     expect(entries).toMatchObject([
@@ -209,6 +236,7 @@ describe('ประวัติ', () => {
       '',
       'from=2026-02-30',
       'from=2020-01-01',
+      'from=0000-01-01&to=0000-01-01',
       'from=2026-03-10&to=2026-03-09',
       'from=2026-03-10&to=2026-03-10&topic=secret',
       'from=2026-03-10&to=2026-03-10&cursor=1',

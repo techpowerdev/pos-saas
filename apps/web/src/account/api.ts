@@ -118,7 +118,8 @@ export const api = {
   enrollmentCode: (registerId: string) =>
     call(enrollmentCodeSchema, 'POST', '/v1/devices/enrollment-codes', { registerId }),
   revokeDevice: (id: string) => call(done, 'POST', `/v1/devices/${id}/revoke`),
-  staff: async () => (await call(staffListSchema, 'GET', '/v1/staff')).staff,
+  /** รวมคนที่เลิกใช้แล้ว เพราะหน้าประวัติยังต้องเลือกดูได้ */
+  staff: async () => (await call(staffListSchema, 'GET', '/v1/staff?include_archived=true')).staff,
   addStaff: (person: { name: string; pin: string }) =>
     call(staffSchema, 'POST', '/v1/staff', person),
   updateStaff: (id: string, change: { pin: string } | { archived: true }) =>

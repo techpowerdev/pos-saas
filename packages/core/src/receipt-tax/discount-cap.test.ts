@@ -49,6 +49,15 @@ it.each([-1, 10_001, 0.5, Number.NaN])('ไม่รับเพดาน %s', (
   expect(() => exceeds([item(100)], undefined, capBp)).toThrow('invalid_rate');
 });
 
+it('ไม่รับส่วนลดติดลบที่ใช้หักกลบส่วนลดอื่น', () => {
+  const line = { grossSatang: 10_000, lineDiscountSatang: -5000 };
+  const plain = { grossSatang: 10_000, lineDiscountSatang: 0 };
+  const check = (bill: Parameters<typeof exceedsDiscountCap>[0]) => () =>
+    exceedsDiscountCap(bill, 1000);
+  expect(check({ lines: [line, plain], billDiscountSatang: 6000 })).toThrow('invalid_amount');
+  expect(check({ lines: [plain], billDiscountSatang: -1 })).toThrow('invalid_amount');
+});
+
 it('บิลสุ่ม: ลดเท่าเพดานพอดีผ่านเสมอ และเพิ่มอีก 1 สตางค์ต้องอนุมัติ', () => {
   const random = createRandom(4);
   for (let round = 0; round < 2000; round += 1) {

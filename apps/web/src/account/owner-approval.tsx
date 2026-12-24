@@ -10,6 +10,8 @@ import { checkOwnerPin } from './unlock.ts';
 
 type Owner = DeviceProfile['staff'][number];
 
+const REVOKED_TEXT = 'เครื่องนี้ถูกถอดออกจากร้านแล้ว อนุมัติไม่ได้';
+
 export type ApprovalRequest = {
   /** สิ่งที่กำลังจะอนุมัติ เช่น "ลดทั้งบิล 15%" */
   title: string;
@@ -62,7 +64,10 @@ type ApprovalDialogProps = {
 function ApprovalDialog({ request, onFinish }: ApprovalDialogProps) {
   const [owner, setOwner] = useState<Owner>();
   const [problem, setProblem] = useState<string | null>(null);
+  const subject = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
+    // เบราว์เซอร์โฟกัสปุ่มปิดให้ ถ้าไม่ย้าย การกด Enter หลังพิมพ์ PIN จะปิดหน้าต่าง
+    subject.current?.focus();
     // อ่านใหม่ทุกครั้ง PIN ที่เพิ่งเปลี่ยนจึงใช้ได้ทันที
     deviceStore.access().then(
       ({ profile, revoked }) => {
@@ -80,6 +85,8 @@ function ApprovalDialog({ request, onFinish }: ApprovalDialogProps) {
       if (!owner) return null;
       const result = await checkOwnerPin(owner, pin);
       if (result === 'correct') {
+        // เครื่องอาจเพิ่งรู้ว่าถูกถอดระหว่างที่หน้านี้เปิดอยู่
+        if ((await deviceStore.access()).revoked) return REVOKED_TEXT;
         onFinish({ approvedBy: owner.id, approvedAt: new Date().toISOString() });
       }
       return result === 'wrong' ? WRONG_PIN_TEXT : null;
@@ -88,7 +95,7 @@ function ApprovalDialog({ request, onFinish }: ApprovalDialogProps) {
 
   return (
     <Dialog title="ให้เจ้าของใส่ PIN" onClose={() => onFinish(null)}>
-      <p className={styles.approval}>
+      <p ref={subject} tabIndex={-1} className={styles.approval}>
         <span>{request.title}</span>
         <strong>{formatBaht(request.amountSatang)} บาท</strong>
       </p>

@@ -14,6 +14,13 @@ export function exceedsDiscountCap(bill: DiscountedBill, capBp: number): boolean
   assertInteger(capBp, 0, 'invalid_rate', 'capBp');
   if (capBp > FULL_RATE_BP) throw new MoneyError('invalid_rate', 'capBp');
 
+  // ส่วนลดติดลบจะหักกลบส่วนลดอื่นจนดูเหมือนไม่เกินเพดาน
+  assertInteger(bill.billDiscountSatang, 0, 'invalid_amount', 'billDiscountSatang');
+  for (const [index, line] of bill.lines.entries()) {
+    const field = `lines.${index}.lineDiscountSatang`;
+    assertInteger(line.lineDiscountSatang, 0, 'invalid_amount', field);
+  }
+
   const allowed = (satang: number) => multiplyDivide(satang, capBp, FULL_RATE_BP);
   const { lines, billDiscountSatang } = bill;
   if (lines.some((line) => line.lineDiscountSatang > allowed(line.grossSatang))) return true;
