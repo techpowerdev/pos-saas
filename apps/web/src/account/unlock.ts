@@ -2,7 +2,7 @@ import { type DeviceProfile, verifyPin } from '@pos/core';
 import type { PinAttempts } from '../sync/index.ts';
 import { ApiError, api } from './api.ts';
 import { deviceStore } from './device-store.ts';
-import { countAttempt, noAttempts, pauseSeconds } from './pin-attempts.ts';
+import { countAttempt, noAttempts, pauseSeconds, uncountAttempt } from './pin-attempts.ts';
 
 type StaffWithPin = DeviceProfile['staff'][number];
 
@@ -25,7 +25,9 @@ export async function unlock(person: StaffWithPin, pin: string): Promise<UnlockR
   const online = person.role === 'owner' ? await askServer(person.id, pin) : 'offline';
   if (typeof online === 'object') {
     // เซิร์ฟเวอร์ไม่ได้ตรวจ PIN ครั้งนี้ จึงไม่นับ
-    await deviceStore.changeAttempts(person.id, () => before);
+    await deviceStore.changeAttempts(person.id, (attempts) =>
+      uncountAttempt(attempts, before, now),
+    );
     return online;
   }
   const correct = online === 'offline' ? await verifyPin(pin, person.pinHash) : online === 'ok';

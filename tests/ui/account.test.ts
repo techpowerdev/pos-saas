@@ -411,6 +411,38 @@ describe('เครื่องกับเซิร์ฟเวอร์รู�
     expect(api.me.device?.deviceId).not.toBe(before);
   });
 
+  it('ข้อมูลในเครื่องหายขณะสิทธิ์เจ้าของค้างอยู่ ไม่เข้าหน้าเจ้าของเอง', async () => {
+    api.enrollDevice();
+    api.signInAs('otp');
+    await open();
+    await alert().getByText('ข้อมูลร้านในเครื่องนี้หายไป').waitFor();
+    expect(api.me.owner).toBeNull();
+  });
+
+  it('แท็บที่เปิดก่อนจับคู่ใช้เครื่องที่อีกแท็บจับคู่ได้', async () => {
+    api.online = false;
+    await open();
+    await button('ลองใหม่').waitFor();
+    const first = page;
+    api.online = true;
+    page = await context.newPage();
+    await openEnrolled();
+    await first.getByRole('button', { name: 'ลองใหม่' }).click();
+    await first.getByRole('heading', { name: 'ใครกำลังขาย' }).waitFor();
+    await first.close();
+  });
+
+  it('พื้นที่ในเครื่องไม่พอ บอกก่อนใช้รหัสจับคู่', async () => {
+    await page.addInitScript(() => {
+      navigator.storage.estimate = async () => ({ usage: 99_000_000, quota: 100_000_000 });
+    });
+    await open();
+    await button('จับคู่เครื่องนี้กับร้าน').click();
+    await pair();
+    await alert().getByText('พื้นที่ในเครื่องเต็ม').waitFor();
+    expect(api.calls).not.toContain('POST /v1/devices/enroll');
+  });
+
   it('อีกแท็บจับคู่ใหม่แล้ว แท็บเดิมเปลี่ยนไปใช้ร้านใหม่เอง', async () => {
     await openEnrolled();
     const other = await context.newPage();

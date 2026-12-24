@@ -22,7 +22,7 @@ type View =
   | { name: 'device'; profile: DeviceProfile };
 
 /** ตัดสินว่าเปิดแอปแล้วต้องเจอหน้าไหน จากตัวตนที่เซิร์ฟเวอร์เห็น หรือจากที่เครื่องจำไว้ตอนไม่มีเน็ต */
-async function findView(): Promise<View> {
+async function findView(justSignedIn: boolean): Promise<View> {
   try {
     const { device, owner } = await api.me();
     // ฐานข้อมูลของเครื่องนี้หายไปแล้ว ขายต่อด้วยรหัสเครื่องเดิมไม่ได้เพราะลำดับงานจะซ้ำ
@@ -35,8 +35,11 @@ async function findView(): Promise<View> {
     }
     if (device?.status === 'revoked') await deviceStore.markRevoked();
     else await deviceStore.forget();
-    // สิทธิ์จาก PIN ใช้ได้เฉพาะหลังหน้าล็อก ซึ่งเครื่องที่ข้อมูลหายไม่มีแล้ว
-    if (dataLost && owner?.method !== 'otp') return { name: 'pair', dataLost };
+    // เครื่องที่ข้อมูลหายไม่มีหน้าล็อกกัน สิทธิ์เจ้าของที่ค้างอยู่จึงใช้ไม่ได้ ต้องเพิ่งยืนยันเบอร์
+    if (dataLost && !(owner && justSignedIn)) {
+      if (owner) await api.endOwner();
+      return { name: 'pair', dataLost };
+    }
     if (owner?.shop) return { name: 'owner', shopName: owner.shop.name };
     if (owner) return { name: 'create-shop' };
     return { name: device ? 'revoked' : 'sign-in' };
@@ -58,12 +61,13 @@ const refreshMs = 60_000;
 export function AccountApp() {
   const [view, setView] = useState<View>({ name: 'loading' });
   const goPair = () => setView({ name: 'pair', dataLost: false });
-  const start = useCallback(async () => {
+  const load = useCallback(async (justSignedIn: boolean) => {
     // เปิดหน้าล็อกจากข้อมูลในเครื่องทันที แล้วค่อยปรับตามเซิร์ฟเวอร์
     const stored = await storedView().catch(() => null);
     if (stored?.name === 'device') setView(stored);
-    setView(await findView());
+    setView(await findView(justSignedIn));
   }, []);
+  const start = useCallback(() => load(false), [load]);
   useEffect(() => {
     start();
   }, [start]);
@@ -90,7 +94,7 @@ export function AccountApp() {
           title="ใส่เบอร์โทรของเจ้าของร้าน"
           lead="เราจะส่งรหัส 6 ตัวทาง SMS ใช้ได้ทั้งสมัครใหม่และเข้าร้านเดิม ไม่ต้องตั้งรหัสผ่าน"
         >
-          <PhoneSignIn onDone={start} />
+          <PhoneSignIn onDone={() => load(true)} />
           <Button onClick={goPair}>จับคู่เครื่องนี้กับร้าน</Button>
         </Screen>
       );

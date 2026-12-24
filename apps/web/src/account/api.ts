@@ -100,6 +100,7 @@ export const api = {
   createShop: (shop: CreateShop) => call(done, 'POST', '/v1/shops', shop),
   device: () => call(deviceProfileSchema, 'GET', '/v1/device'),
   async enroll(target: { code: string } | { registerId: string }) {
+    await deviceStore.requireSpace();
     const body = { ...target, label: deviceLabel() };
     await deviceStore.enroll(await call(enrolledSchema, 'POST', '/v1/devices/enroll', body));
   },

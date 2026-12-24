@@ -10,6 +10,7 @@ import {
   type PinAttempts,
   readDeviceAccess,
   saveDeviceProfile,
+  storageStatus,
 } from '../sync/index.ts';
 import { noAttempts } from './pin-attempts.ts';
 
@@ -20,6 +21,9 @@ import { noAttempts } from './pin-attempts.ts';
  */
 const ownerMustEndKey = 'pos.owner-must-end';
 
+/** พอสำหรับสร้างฐานข้อมูลและเก็บข้อมูลร้านชุดแรก */
+const minimumFreeBytes = 20 * 1024 * 1024;
+
 const reload = () => location.reload();
 /** อีกแท็บเปลี่ยนเครื่องหรือข้อมูลถูกล้างไปแล้ว หน้านี้จึงใช้ต่อไม่ได้ */
 const outdated = ['device_replaced', 'wrong_device', 'not_enrolled'];
@@ -27,10 +31,15 @@ const outdated = ['device_replaced', 'wrong_device', 'not_enrolled'];
 let opening: Promise<DeviceDatabase | null> | null = null;
 
 function open(): Promise<DeviceDatabase | null> {
-  opening ??= openCurrentDevice({ onOutdated: reload }).catch((error) => {
-    opening = null;
-    throw error;
-  });
+  if (!opening) {
+    const started = openCurrentDevice({ onOutdated: reload });
+    opening = started;
+    // ไม่จำว่ายังไม่ได้จับคู่หรือเปิดไม่ได้ เพราะอีกแท็บอาจจับคู่ให้ทีหลัง
+    const forget = () => {
+      if (opening === started) opening = null;
+    };
+    started.then((database) => database ?? forget(), forget);
+  }
   return opening;
 }
 
@@ -66,6 +75,15 @@ export const deviceStore = {
         return { profile: result.success ? result.data : null, revoked };
       },
     ),
+
+  /** ตรวจก่อนใช้รหัสจับคู่ เพราะรหัสใช้ได้ครั้งเดียวและเครื่องเดิมจะถูกถอดทันที */
+  async requireSpace(): Promise<void> {
+    await open();
+    const { usageBytes, quotaBytes } = await storageStatus();
+    if (quotaBytes !== undefined && quotaBytes - (usageBytes ?? 0) < minimumFreeBytes) {
+      throw new LocalError('storage_full');
+    }
+  },
 
   /** เริ่มใช้เครื่องที่เพิ่งจับคู่ ฐานของเครื่องเดิมและงานที่ยังไม่ส่งยังอยู่ */
   async enroll(device: Enrolled): Promise<void> {
