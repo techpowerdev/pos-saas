@@ -53,9 +53,9 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
             ? {
                 id: row.device_id,
                 label: row.label,
-                enrolled_at: row.enrolled_at.toISOString(),
-                last_seen_at: row.last_seen_at?.toISOString() ?? null,
-                pending_ops: row.pending_ops,
+                enrolledAt: row.enrolled_at.toISOString(),
+                lastSeenAt: row.last_seen_at?.toISOString() ?? null,
+                pendingOps: row.pending_ops,
               }
             : null,
         }),
@@ -96,7 +96,7 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
   });
 
   app.post('/v1/devices/enrollment-codes', { config: { access: 'owner-otp' } }, async (request) => {
-    const { register_id: registerId } = parse(enrollmentCodeRequestSchema, request.body);
+    const { registerId } = parse(enrollmentCodeRequestSchema, request.body);
     const { shopId, staffId } = ownerOf(request);
     await database.withShop(shopId, (tx) => requireRegister(tx, registerId));
 
@@ -120,7 +120,7 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
     });
     // บังเอิญซ้ำกับรหัสของร้านอื่นที่ยังใช้ได้ โอกาสราวหนึ่งในร้อยล้าน
     if (!expiresAt) throw new AppError(503, 'try_again', 'สร้างรหัสไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
-    return { code, expires_at: expiresAt.toISOString() };
+    return { code, expiresAt: expiresAt.toISOString() };
   });
 
   app.post('/v1/devices/enroll', { config: { access: 'public' } }, async (request, reply) => {
@@ -129,11 +129,9 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
       throw new AppError(409, 'device_enrolled', 'เครื่องนี้จับคู่อยู่แล้ว ต้องให้เจ้าของถอดเครื่องก่อน');
     }
     const target =
-      'code' in input
-        ? await useCode(request, input.code)
-        : ownRegister(request, input.register_id);
+      'code' in input ? await useCode(request, input.code) : ownRegister(request, input.registerId);
 
-    const deviceId = await database.withShop(target.shopId, (tx) =>
+    const { deviceId, branchId } = await database.withShop(target.shopId, (tx) =>
       replaceDevice(tx, { ...target, label: input.label }),
     );
     const { token, hash } = createToken();
@@ -148,9 +146,10 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
     clearCookie(reply, 'session');
     setDeviceCookie(reply, token);
     const body: Enrolled = {
-      shop_id: target.shopId,
-      device_id: deviceId,
-      register_id: target.registerId,
+      shopId: target.shopId,
+      branchId,
+      registerId: target.registerId,
+      deviceId,
     };
     return reply.status(201).send(body);
   });
@@ -227,8 +226,9 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
     return database.withShop(shopId, async (tx): Promise<DeviceProfile> => {
       const { rows } = await tx.query<{ profile: Omit<DeviceProfile, 'staff'> }>(
         `SELECT jsonb_build_object(
-           'shop', jsonb_build_object('id', s.id, 'name', s.name, 'business_type', s.business_type),
-           'register', jsonb_build_object('id', r.id, 'code', r.code, 'name', r.name),
+           'shop', jsonb_build_object('id', s.id, 'name', s.name, 'businessType', s.business_type),
+           'register', jsonb_build_object('id', r.id, 'branchId', r.branch_id,
+             'code', r.code, 'name', r.name),
            'device', jsonb_build_object('id', d.id, 'label', d.label)) AS profile
          FROM pos.shops s
          JOIN pos.registers r ON r.shop_id = s.id AND r.id = $1
@@ -236,7 +236,7 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
         [registerId, deviceId],
       );
       const { rows: staff } = await tx.query<DeviceProfile['staff'][number]>(
-        `SELECT id, name, role, pin_hash FROM pos.staff
+        `SELECT id, name, role, pin_hash AS "pinHash" FROM pos.staff
          WHERE archived_at IS NULL ORDER BY role DESC, id`,
       );
       if (!rows[0]) throw new Error('ไม่พบข้อมูลของเครื่อง');
@@ -246,20 +246,21 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
 }
 
 async function requireRegister(tx: ShopTransaction, registerId: string, lock = false) {
-  const { rowCount } = await tx.query(
-    `SELECT 1 FROM pos.registers WHERE id = $1 AND archived_at IS NULL ${lock ? 'FOR UPDATE' : ''}`,
+  const { rows } = await tx.query<{ branch_id: string }>(
+    `SELECT branch_id FROM pos.registers WHERE id = $1 AND archived_at IS NULL ${lock ? 'FOR UPDATE' : ''}`,
     [registerId],
   );
-  if (rowCount === 0) throw noRegister();
+  if (!rows[0]) throw noRegister();
+  return rows[0].branch_id;
 }
 
 /** จุดคิดเงินมีเครื่องที่ใช้งานได้เครื่องเดียว เครื่องเดิมจึงถูกถอดในการบันทึกเดียวกัน */
 async function replaceDevice(
   tx: ShopTransaction,
   target: { shopId: string; registerId: string; staffId: string | null; label: string },
-): Promise<string> {
+): Promise<{ deviceId: string; branchId: string }> {
   const { shopId, registerId, staffId, label } = target;
-  await requireRegister(tx, registerId, true);
+  const branchId = await requireRegister(tx, registerId, true);
   const { rows: replaced } = await tx.query<{ id: string; label: string; pending_ops: number }>(
     `UPDATE pos.devices SET revoked_at = now() WHERE register_id = $1 AND revoked_at IS NULL
      RETURNING id, label, pending_ops`,
@@ -281,5 +282,5 @@ async function replaceDevice(
     before: { replaced: replaced[0] ?? null },
     after: { label, register_id: registerId },
   });
-  return deviceId;
+  return { deviceId, branchId };
 }

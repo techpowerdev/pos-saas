@@ -87,9 +87,9 @@ export class Client {
 export const ownerPin = '482915';
 export const newShop = {
   name: 'ร้านสมมติ',
-  business_type: 'cafe',
+  businessType: 'cafe',
   vat: { registered: false },
-  owner_name: 'เจ้าของสมมติ',
+  ownerName: 'เจ้าของสมมติ',
   pin: ownerPin,
 };
 
@@ -99,7 +99,7 @@ export function createHelpers({ app, sms }: Pick<ReturnType<typeof startApp>, 'a
   async function signIn(client: Client, phone: string) {
     const { body } = await client.post('/v1/auth/otp', { phone });
     return client.post('/v1/auth/otp/verify', {
-      challenge_id: body.challenge_id,
+      challengeId: body.challengeId,
       code: lastCode(),
     });
   }
@@ -122,7 +122,7 @@ export function createHelpers({ app, sms }: Pick<ReturnType<typeof startApp>, 'a
   }
 
   async function newCode(owner: Client, registerId: string): Promise<string> {
-    const { body } = await owner.post('/v1/devices/enrollment-codes', { register_id: registerId });
+    const { body } = await owner.post('/v1/devices/enrollment-codes', { registerId });
     return body.code;
   }
 
@@ -130,7 +130,7 @@ export function createHelpers({ app, sms }: Pick<ReturnType<typeof startApp>, 'a
     const device = new Client(app);
     const code = await newCode(owner, registerId);
     const { body } = await device.post('/v1/devices/enroll', { code, label: 'แท็บเล็ตสมมติ' });
-    return { device, deviceId: body.device_id as string };
+    return { device, deviceId: body.deviceId as string };
   }
 
   return { lastCode, signIn, openShop, newCode, enroll };

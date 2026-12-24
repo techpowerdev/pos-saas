@@ -64,7 +64,7 @@ describe('ข้อผิดพลาด', () => {
     expect(apiErrorSchema.parse(response.json()).code).toBe('bad_request');
   });
 
-  it('ข้อผิดพลาดภายในไม่หลุดไปถึงผู้ใช้ และค้นใน log ได้ด้วย request_id', async () => {
+  it('ข้อผิดพลาดภายในไม่หลุดไปถึงผู้ใช้ และค้นใน log ได้ด้วย requestId', async () => {
     const lines = start(healthy);
     app.get('/boom', async () => {
       throw new Error('secret table name');
@@ -72,8 +72,8 @@ describe('ข้อผิดพลาด', () => {
     const response = await app.inject('/boom');
     expect(response.statusCode).toBe(500);
     expect(response.body).not.toContain('secret table name');
-    const { request_id } = apiErrorSchema.parse(response.json());
-    expect(lines.some((line) => line.includes(request_id) && line.includes('secret table'))).toBe(
+    const { requestId } = apiErrorSchema.parse(response.json());
+    expect(lines.some((line) => line.includes(requestId) && line.includes('secret table'))).toBe(
       true,
     );
   });

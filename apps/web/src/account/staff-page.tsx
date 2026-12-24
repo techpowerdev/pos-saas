@@ -1,0 +1,150 @@
+import type { Staff } from '@pos/core';
+import { useCallback, useEffect, useState } from 'react';
+import { Button, Card, Dialog, Notice, TextField } from '../platform/index.ts';
+import styles from './account.module.css';
+import { api } from './api.ts';
+import { useNewPin } from './new-pin.tsx';
+import { useOwnerTask } from './owner-task.tsx';
+import { Form } from './screen.tsx';
+import { roleNames } from './texts.ts';
+
+type Open = { type: 'add' } | { type: 'pin' | 'archive'; person: Staff };
+
+type StaffPageProps = {
+  onEnded: () => void;
+  /** ให้เครื่องนี้รับ PIN ใหม่ทันที */
+  onChanged: () => Promise<void>;
+};
+
+export function StaffPage({ onEnded, onChanged }: StaffPageProps) {
+  const [staff, setStaff] = useState<Staff[] | null>(null);
+  const [open, setOpen] = useState<Open | null>(null);
+  const { busy, error, run, confirm } = useOwnerTask(onEnded);
+
+  const load = useCallback(async () => setStaff(await api.staff()), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: โหลดครั้งเดียวเมื่อเปิดหน้า
+  useEffect(() => {
+    run(load);
+  }, []);
+
+  const save = (change: () => Promise<unknown>) =>
+    run(async () => {
+      await change();
+      setOpen(null);
+      await load();
+      await onChanged();
+    });
+  const close = () => setOpen(null);
+
+  return (
+    <>
+      <h1>พนักงาน</h1>
+      {error && !open && <Notice tone="error">{error}</Notice>}
+      {staff?.map((person) => (
+        <Card key={person.id}>
+          <div className={styles.item}>
+            <div>
+              <h2>{person.name}</h2>
+              <p className={styles.detail}>
+                {roleNames[person.role]}{' '}
+                {person.role === 'owner' ? 'เห็นทุกอย่าง' : 'ไม่เห็นต้นทุน กำไร และรายงาน'}
+              </p>
+            </div>
+            <div className={styles.actions}>
+              <Button disabled={busy} onClick={() => setOpen({ type: 'pin', person })}>
+                เปลี่ยน PIN
+              </Button>
+              {person.role === 'cashier' && (
+                <Button
+                  variant="danger"
+                  disabled={busy}
+                  onClick={() => setOpen({ type: 'archive', person })}
+                >
+                  เลิกใช้
+                </Button>
+              )}
+            </div>
+          </div>
+        </Card>
+      ))}
+      {staff && (
+        <Button disabled={busy} onClick={() => setOpen({ type: 'add' })}>
+          เพิ่มพนักงาน
+        </Button>
+      )}
+
+      {open?.type === 'add' && (
+        <Dialog title="เพิ่มพนักงาน" onClose={close}>
+          <PinForm
+            staffRole="cashier"
+            withName
+            busy={busy}
+            error={error}
+            onSubmit={(pin, name) => save(() => api.addStaff({ name, pin }))}
+          />
+        </Dialog>
+      )}
+      {open?.type === 'pin' && (
+        <Dialog title={`เปลี่ยน PIN ของ ${open.person.name}`} onClose={close}>
+          <PinForm
+            staffRole={open.person.role}
+            busy={busy}
+            error={error}
+            onSubmit={(pin) => save(() => api.updateStaff(open.person.id, { pin }))}
+          />
+        </Dialog>
+      )}
+      {open?.type === 'archive' && (
+        <Dialog title={`เลิกใช้ ${open.person.name}`} onClose={close}>
+          <p>{open.person.name} จะเข้าใช้ไม่ได้ ส่วนบิลและประวัติเดิมยังอยู่ครบ</p>
+          <p>เครื่องที่ไม่มีเน็ตจะยังรับ PIN เดิมจนกว่าจะต่อเน็ต</p>
+          {error && <Notice tone="error">{error}</Notice>}
+          <Button
+            variant="danger"
+            disabled={busy}
+            onClick={() => save(() => api.updateStaff(open.person.id, { archived: true }))}
+          >
+            เลิกใช้
+          </Button>
+        </Dialog>
+      )}
+      {confirm}
+    </>
+  );
+}
+
+type PinFormProps = {
+  staffRole: Staff['role'];
+  withName?: boolean;
+  busy: boolean;
+  error: string | null;
+  onSubmit: (pin: string, name: string) => void;
+};
+
+function PinForm({ staffRole, withName = false, busy, error, onSubmit }: PinFormProps) {
+  const [name, setName] = useState('');
+  const newPin = useNewPin(staffRole);
+  return (
+    <Form
+      submit="บันทึก"
+      busy={busy}
+      disabled={withName && name.trim() === ''}
+      error={error}
+      onSubmit={() => {
+        const pin = newPin.check();
+        if (pin) onSubmit(pin, name);
+      }}
+    >
+      {withName && (
+        <TextField
+          label="ชื่อที่ใช้เรียก"
+          maxLength={120}
+          autoComplete="off"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      )}
+      {newPin.fields}
+    </Form>
+  );
+}

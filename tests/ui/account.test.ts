@@ -1,0 +1,358 @@
+import type { BrowserContext, Page } from 'playwright';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { FakeApi, pairingCode, smsCode } from './fake-api.ts';
+import { expectAccessible, startWeb } from './web.ts';
+
+let web: Awaited<ReturnType<typeof startWeb>>;
+let context: BrowserContext;
+let page: Page;
+let api: FakeApi;
+const pageErrors: Error[] = [];
+
+beforeAll(async () => {
+  web = await startWeb();
+});
+afterAll(() => web?.close());
+
+beforeEach(async () => {
+  pageErrors.length = 0;
+  api = new FakeApi();
+  context = await web.browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await api.attach(context);
+  await openPage();
+});
+afterEach(async () => {
+  await context.close();
+  expect(pageErrors).toEqual([]);
+});
+
+/** ปิดแล้วเปิดแอปใหม่ ข้อมูลในเครื่องยังอยู่ */
+async function openPage() {
+  await page?.close();
+  page = await context.newPage();
+  page.on('pageerror', (error) => pageErrors.push(error));
+}
+const open = () => page.goto(web.origin);
+
+const button = (name: string | RegExp) =>
+  page.getByRole('button', { name, exact: typeof name === 'string' });
+const field = (label: string) => page.getByLabel(label, { exact: true });
+const heading = (name: string) => page.getByRole('heading', { name, exact: true });
+const alert = () => page.getByRole('alert');
+
+async function signIn(code = smsCode) {
+  await field('เบอร์โทร').fill('0812345678');
+  await button('ส่งรหัสทาง SMS').click();
+  await field('รหัสจาก SMS').fill(code);
+  await button('ไปต่อ').click();
+}
+async function fillNewPin(length: number, pin: string, again = pin) {
+  await field(`PIN ใหม่ ${length} หลัก`).fill(pin);
+  await field('ใส่ PIN ใหม่อีกครั้ง').fill(again);
+}
+async function typePin(pin: string) {
+  for (const digit of pin) await button(digit).click();
+}
+async function openEnrolled() {
+  api.enrollDevice();
+  api.staff.push({
+    id: '00000000-0000-4000-8000-000000000012',
+    name: 'ฝน',
+    role: 'cashier',
+    pin: '7316',
+  });
+  await open();
+  await heading('ใครกำลังขาย').waitFor();
+}
+
+describe.each([360, 1280])('จอกว้าง %i px', (width) => {
+  let shots = 0;
+  beforeEach(async () => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+  });
+  async function look(name: string) {
+    await page.evaluate(() => document.fonts.ready);
+    await expectAccessible(page);
+    const order = String(++shots).padStart(2, '0');
+    await page.screenshot({
+      path: `test-results/ui/account-${width}-${order}-${name}.png`,
+      fullPage: true,
+    });
+  }
+
+  it('สมัคร สร้างร้าน เลือกขายด้วยเครื่องนี้ แล้วใส่ PIN', async () => {
+    await open();
+    await heading('ใส่เบอร์โทรของเจ้าของร้าน').waitFor();
+    await look('phone');
+    await field('เบอร์โทร').fill('021234567');
+    await button('ส่งรหัสทาง SMS').click();
+    await page.getByText('ใส่เบอร์มือถือ 10 หลัก').waitFor();
+    expect(api.calls).not.toContain('POST /v1/auth/otp');
+
+    await signIn('000000');
+    await alert().getByText('รหัสไม่ถูกต้อง').waitFor();
+    await look('code');
+    await field('รหัสจาก SMS').fill(smsCode);
+    await button('ไปต่อ').click();
+
+    await heading('ร้านของคุณ').waitFor();
+    await button('ไปต่อ').click();
+    await page.getByText('กรุณาใส่ชื่อ').waitFor();
+    await field('ชื่อร้าน').fill('ร้านกาแฟตัวอย่าง');
+    await button(/^ค้าปลีก/).click();
+    await look('shop');
+    await button('ไปต่อ').click();
+
+    await button(/^จด VAT แล้ว/).click();
+    await field('ชื่อผู้เสียภาษี').fill('บริษัท ตัวอย่าง จำกัด');
+    await field('เลขประจำตัวผู้เสียภาษี 13 หลัก').fill('1234567890120');
+    await field('ที่อยู่ตามใบทะเบียน').fill('ที่อยู่ตัวอย่าง');
+    await button('ไปต่อ').click();
+    await page.getByText('เลขประจำตัวผู้เสียภาษีไม่ถูกต้อง').waitFor();
+    await look('vat');
+    await field('เลขประจำตัวผู้เสียภาษี 13 หลัก').fill('1-2345-67890-12-1');
+    await button('ไปต่อ').click();
+
+    await field('ชื่อของคุณ').fill('เจ้าของสมมติ');
+    await fillNewPin(6, '123456');
+    await button('สร้างร้าน').click();
+    await page.getByText('เลขซ้ำหรือเลขเรียงเดาง่ายเกินไป').waitFor();
+    await fillNewPin(6, '482915', '482916');
+    await button('สร้างร้าน').click();
+    await page.getByText('PIN สองช่องไม่ตรงกัน').waitFor();
+    await look('owner-pin');
+    await fillNewPin(6, '482915');
+    await button('สร้างร้าน').click();
+
+    await heading('ร้านพร้อมแล้ว จะขายด้วยเครื่องไหน').waitFor();
+    await look('choose-device');
+    await button('ขายด้วยเครื่องนี้').click();
+    await heading('ร้านกาแฟตัวอย่าง').waitFor();
+    await look('lock');
+    await typePin('482915');
+    await heading('เครื่องขาย').waitFor();
+    await page.getByText('Chrome (เครื่องนี้)').waitFor();
+    await look('devices');
+  });
+
+  it('จับคู่เครื่องที่สอง และเครื่องที่ถูกถอด', async () => {
+    await open();
+    await button('จับคู่เครื่องนี้กับร้าน').click();
+    await field('รหัสจับคู่ 8 หลัก').fill('0000-0000');
+    await button('จับคู่เครื่อง').click();
+    await alert().getByText('รหัสไม่ถูกต้องหรือหมดอายุ').waitFor();
+    await look('pair');
+    await field('รหัสจับคู่ 8 หลัก').fill(pairingCode);
+    expect(await field('รหัสจับคู่ 8 หลัก').inputValue()).toBe('4729-6135');
+    await button('จับคู่เครื่อง').click();
+    await heading('ใครกำลังขาย').waitFor();
+
+    if (api.me.device) api.me.device.status = 'revoked';
+    await openPage();
+    await page.setViewportSize({ width, height: 800 });
+    await open();
+    await heading('เครื่องนี้ถูกถอดออกจากร้านแล้ว').waitFor();
+    await look('revoked');
+    await button('ใส่รหัสจับคู่ใหม่').click();
+    await heading('จับคู่เครื่องนี้กับร้าน').waitFor();
+  });
+
+  it('ลืม PIN เจ้าของแล้วตั้งใหม่ด้วย SMS', async () => {
+    await openEnrolled();
+    await button('ลืม PIN').click();
+    await signIn();
+    await fillNewPin(6, '937104');
+    await look('forgot-pin');
+    await button('ตั้ง PIN ใหม่').click();
+    await button('กลับไปใส่ PIN').click();
+    await typePin('937104');
+    await heading('เครื่องขาย').waitFor();
+  });
+
+  it('พนักงาน: เพิ่ม เปลี่ยน PIN และเลิกใช้', async () => {
+    await openEnrolled();
+    await typePin('482915');
+    await button('พนักงาน').click();
+    await button('เพิ่มพนักงาน').click();
+    await field('ชื่อที่ใช้เรียก').fill('นก');
+    await fillNewPin(4, '5082');
+    await look('add-staff');
+    await button('บันทึก').click();
+    await heading('นก').waitFor();
+    await look('staff');
+
+    // คนใหม่เข้าใช้เครื่องนี้ได้ทันที
+    await button('เปลี่ยนคนขาย').click();
+    await button(/^นก/).click();
+    await typePin('5082');
+    await page.getByText('จุดคิดเงิน 1: นก (คนขาย)').waitFor();
+    expect(await page.getByRole('navigation').count()).toBe(0);
+    await look('cashier');
+
+    await button('เปลี่ยนคนขาย').click();
+    await button(/^เจ้าของสมมติ/).click();
+    await typePin('482915');
+    await button('พนักงาน').click();
+    await button('เลิกใช้').last().click();
+    await page.getByRole('dialog').getByRole('button', { name: 'เลิกใช้' }).click();
+    await heading('นก').waitFor({ state: 'detached' });
+  });
+
+  it('เจ้าของสร้างรหัสให้เครื่องอื่น และเห็นเมื่อเครื่องนั้นจับคู่แล้ว', async () => {
+    api.signInAs('otp');
+    await open();
+    await button('สร้างรหัสจับคู่').click();
+    await page.getByText('4729-6135').waitFor();
+    await look('pairing-code');
+    const { me } = api;
+    api.enrollDevice();
+    api.me = me;
+    await page.getByText('จับคู่กับ Android Chrome แล้ว').waitFor();
+    await button('ปิด').click();
+    await button('เปลี่ยนเครื่อง').click();
+    await page.getByText('เครื่องเดิมขายต่อได้จนกว่าเครื่องใหม่จะใส่รหัส').waitFor();
+    await look('replace-device');
+  });
+});
+
+describe('เข้าใช้ด้วย PIN', () => {
+  it('ไม่มีเน็ตก็เข้าได้ทั้งคนขายและเจ้าของ แม้ปิดแล้วเปิดแอปใหม่', async () => {
+    await openEnrolled();
+    api.online = false;
+    await openPage();
+    await open();
+    await button(/^ฝน/).click();
+    await typePin('7316');
+    await page.getByText('จุดคิดเงิน 1: ฝน (คนขาย)').waitFor();
+    await button('เปลี่ยนคนขาย').click();
+    await button(/^เจ้าของสมมติ/).click();
+    await typePin('482915');
+    await page.getByText('ตอนนี้ไม่มีเน็ต').waitFor();
+  });
+
+  it('ผิด 5 ครั้งพัก 1 นาที ปิดแอปแล้วเปิดใหม่ก็ยังพัก และไม่กระทบคนอื่น', async () => {
+    await openEnrolled();
+    api.online = false;
+    await button(/^ฝน/).click();
+    for (let i = 0; i < 4; i += 1) {
+      await typePin('0000');
+      await alert().getByText('PIN ไม่ถูกต้อง').waitFor();
+      await page.getByRole('img', { name: 'ใส่แล้ว 0 หลัก' }).waitFor();
+    }
+    await typePin('0000');
+    await alert().getByText('ใส่ PIN ผิดหลายครั้ง').waitFor();
+
+    await openPage();
+    await page.clock.install();
+    await open();
+    await button(/^ฝน/).click();
+    await alert().getByText('ใส่ PIN ผิดหลายครั้ง').waitFor();
+    await typePin('7316');
+    expect(await page.getByRole('img', { name: 'ใส่แล้ว 0 หลัก' }).count()).toBe(1);
+    await button(/^เจ้าของสมมติ/).click();
+    expect(await alert().count()).toBe(0);
+
+    await button(/^ฝน/).click();
+    await page.clock.runFor(61_000);
+    await alert().waitFor({ state: 'detached' });
+    await typePin('7316');
+    await page.getByText('จุดคิดเงิน 1: ฝน (คนขาย)').waitFor();
+  });
+
+  it('พิมพ์จากแป้นพิมพ์ได้ และลบตัวท้ายได้', async () => {
+    await openEnrolled();
+    await button(/^ฝน/).click();
+    await page.keyboard.type('739');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('16');
+    await page.getByText('จุดคิดเงิน 1: ฝน (คนขาย)').waitFor();
+  });
+
+  it('เซิร์ฟเวอร์ไม่ให้ใช้ PIN แล้วบอกเหตุผล และไม่นับเป็นครั้งที่ผิดในเครื่อง', async () => {
+    await openEnrolled();
+    api.overrides.set(
+      'POST /v1/auth/pin',
+      FakeApi.refuse(429, 'pin_limit', 'กรุณายืนยันด้วยรหัสทาง SMS'),
+    );
+    for (let i = 0; i < 6; i += 1) {
+      await typePin('482915');
+      await alert().getByText('กรุณายืนยันด้วยรหัสทาง SMS').waitFor();
+      await page.getByRole('img', { name: 'ใส่แล้ว 0 หลัก' }).waitFor();
+    }
+    api.overrides.clear();
+    await typePin('482915');
+    await heading('เครื่องขาย').waitFor();
+  });
+});
+
+describe('สิทธิ์เจ้าของบนเครื่องขาย', () => {
+  it('ล็อกตอนไม่มีเน็ตแล้วสิทธิ์เจ้าของจบก่อนคำขอถัดไป', async () => {
+    await openEnrolled();
+    await typePin('482915');
+    await heading('เครื่องขาย').waitFor();
+    api.online = false;
+    await button('เปลี่ยนคนขาย').click();
+    await heading('ใครกำลังขาย').waitFor();
+    expect(api.me.owner, 'เซิร์ฟเวอร์ยังไม่รู้').not.toBeNull();
+
+    await openPage();
+    api.calls.length = 0;
+    api.online = true;
+    await open();
+    await heading('ใครกำลังขาย').waitFor();
+    expect(api.calls[0]).toBe('POST /v1/auth/logout');
+    expect(api.me.owner).toBeNull();
+  });
+
+  it('งานที่ต้องใช้ SMS ขอยืนยันแล้วทำต่อให้ และถอดเครื่องนี้แล้วออกทันที', async () => {
+    await openEnrolled();
+    await typePin('482915');
+    await button('ถอดเครื่อง').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'ถอดเครื่อง' }).click();
+    await heading('ยืนยันว่าเป็นเจ้าของ').waitFor();
+    expect(api.me.device?.status).toBe('active');
+    await signIn();
+    await heading('เครื่องนี้ถูกถอดออกจากร้านแล้ว').waitFor();
+  });
+
+  it('สิทธิ์หมดอายุแล้วกลับไปหน้าใส่ PIN', async () => {
+    await openEnrolled();
+    await typePin('482915');
+    await heading('เครื่องขาย').waitFor();
+    api.me.owner = null;
+    await button('พนักงาน').click();
+    await heading('ใครกำลังขาย').waitFor();
+  });
+});
+
+describe('เปิดแอปและสมัครเมื่อมีปัญหา', () => {
+  it('ไม่มีเน็ตและยังไม่เคยจับคู่ บอกให้ลองใหม่ และไปต่อได้', async () => {
+    api.online = false;
+    await open();
+    await page.getByText('ต่อเซิร์ฟเวอร์ไม่ได้').waitFor();
+    api.online = true;
+    await button('ลองใหม่').click();
+    await heading('ใส่เบอร์โทรของเจ้าของร้าน').waitFor();
+  });
+
+  it('สร้างร้านแล้วเน็ตหลุดก่อนได้คำตอบ กดซ้ำแล้วไปต่อได้', async () => {
+    api.signInAs('otp', false);
+    await open();
+    await field('ชื่อร้าน').fill('ร้านสมมติ');
+    await button('ไปต่อ').click();
+    await button('ไปต่อ').click();
+    await field('ชื่อของคุณ').fill('เจ้าของสมมติ');
+    await fillNewPin(6, '482915');
+    api.online = false;
+    await button('สร้างร้าน').click();
+    await alert().getByText('ต่อเซิร์ฟเวอร์ไม่ได้').waitFor();
+    api.online = true;
+    api.signInAs('otp');
+    api.overrides.set('POST /v1/shops', FakeApi.refuse(409, 'shop_exists', 'เบอร์นี้มีร้านอยู่แล้ว'));
+    await button('สร้างร้าน').click();
+    await heading('ร้านพร้อมแล้ว จะขายด้วยเครื่องไหน').waitFor();
+    await button('ขายด้วยเครื่องอื่น').click();
+    await heading('เครื่องขาย').waitFor();
+  });
+});

@@ -10,7 +10,7 @@
 docker compose up --build
 ```
 
-แล้วเปิด <http://localhost:3000> ต้องเห็นคำว่า "ระบบพร้อมใช้งาน" หยุดด้วย Ctrl+C และลบข้อมูลที่ลองด้วย `docker compose down -v`
+แล้วเปิด <http://localhost:3000> สมัครด้วยเบอร์มือถือสมมติ รหัส SMS อยู่ใน `docker compose logs app` หยุดด้วย Ctrl+C และลบข้อมูลที่ลองด้วย `docker compose down -v`
 
 ## พัฒนา
 
@@ -21,7 +21,7 @@ npm ci
 cp .env.example .env
 docker compose up -d --wait db
 npm run db:migrate
-npm run dev:api   # หน้าต่างที่หนึ่ง
+npm run dev:api   # หน้าต่างที่หนึ่ง รหัส SMS พิมพ์ที่นี่
 npm run dev:web   # หน้าต่างที่สอง
 ```
 

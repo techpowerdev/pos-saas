@@ -22,7 +22,7 @@ describe('สมัครและสร้างร้าน', () => {
     const { registers } = registerListSchema.parse((await owner.get('/v1/registers')).body);
     expect(registers).toMatchObject([{ code: '01', device: null }]);
     const { staff } = staffListSchema.parse((await owner.get('/v1/staff')).body);
-    expect(staff).toMatchObject([{ role: 'owner', name: newShop.owner_name }]);
+    expect(staff).toMatchObject([{ role: 'owner', name: newShop.ownerName }]);
   });
 
   it('ร้านที่จด VAT เก็บข้อมูลผู้เสียภาษี และเริ่มใช้วันนี้ตามเวลาไทย', async () => {
@@ -30,8 +30,8 @@ describe('สมัครและสร้างร้าน', () => {
     await signIn(owner, newPhone());
     const vat = {
       registered: true,
-      legal_name: 'บริษัท สมมติ จำกัด',
-      tax_id: '1234567890121',
+      legalName: 'บริษัท สมมติ จำกัด',
+      taxId: '1234567890121',
       address: 'ที่อยู่สมมติ',
     };
     const { body } = await owner.post('/v1/shops', { ...newShop, vat });
@@ -40,7 +40,7 @@ describe('สมัครและสร้างร้าน', () => {
        FROM pos.shop_tax_profiles WHERE shop_id = $1`,
       [body.id],
     );
-    expect(rows).toEqual([{ vat_registered: true, tax_id: vat.tax_id, today: true }]);
+    expect(rows).toEqual([{ vat_registered: true, tax_id: vat.taxId, today: true }]);
   });
 
   it('กดสร้างพร้อมกันหลายครั้งได้ร้านเดียว', async () => {
@@ -103,7 +103,7 @@ describe('สมัครและสร้างร้าน', () => {
   it('ข้อมูลไม่ครบบอกจุดที่ผิดเป็นภาษาไทย และไม่สร้างร้าน', async () => {
     const owner = new Client(app);
     await signIn(owner, newPhone());
-    for (const bad of [{ pin: '123456' }, { name: ' ' }, { business_type: 'restaurant' }]) {
+    for (const bad of [{ pin: '123456' }, { name: ' ' }, { businessType: 'restaurant' }]) {
       const reply = await owner.post('/v1/shops', { ...newShop, ...bad });
       expect(reply.status).toBe(400);
       expect(reply.body.message).toMatch(/[ก-๙]/);
@@ -115,54 +115,54 @@ describe('สมัครและสร้างร้าน', () => {
 describe('รหัส SMS', () => {
   const request = async (client = new Client(app), phone = newPhone()) => {
     const { body } = await client.post('/v1/auth/otp', { phone });
-    return { client, phone, challenge_id: body.challenge_id as string, code: lastCode() };
+    return { client, phone, challengeId: body.challengeId as string, code: lastCode() };
   };
-  const verify = (client: Client, challenge_id: string, code: string) =>
-    client.post('/v1/auth/otp/verify', { challenge_id, code });
+  const verify = (client: Client, challengeId: string, code: string) =>
+    client.post('/v1/auth/otp/verify', { challengeId, code });
   /** ข้ามเวลารอหนึ่งนาที */
   const skipCooldown = () =>
     admin(`DELETE FROM auth.rate_limits WHERE expires_at <= now() + interval '1 minute'`);
 
   it('ใช้ได้ครั้งเดียว แม้ส่งพร้อมกัน', async () => {
-    const { client, challenge_id, code } = await request();
+    const { client, challengeId, code } = await request();
     const replies = await Promise.all(
-      Array.from({ length: 5 }, () => verify(client.copy(), challenge_id, code)),
+      Array.from({ length: 5 }, () => verify(client.copy(), challengeId, code)),
     );
     expect(replies.filter((reply) => reply.status === 200)).toHaveLength(1);
-    expect((await verify(client, challenge_id, code)).body.code).toBe('otp_expired');
+    expect((await verify(client, challengeId, code)).body.code).toBe('otp_expired');
   });
 
   it('หมดอายุใน 5 นาที', async () => {
-    const { client, challenge_id, code } = await request();
+    const { client, challengeId, code } = await request();
     const [row] = await admin(
       `UPDATE auth.otp_challenges SET expires_at = now()
        WHERE id = $1 RETURNING extract(epoch FROM created_at + interval '5 minutes' - now()) > 0 AS fresh`,
-      [challenge_id],
+      [challengeId],
     );
     expect(row).toEqual({ fresh: true });
-    expect((await verify(client, challenge_id, code)).body.code).toBe('otp_expired');
+    expect((await verify(client, challengeId, code)).body.code).toBe('otp_expired');
   });
 
   it('ใส่ผิด 5 ครั้งแล้วรหัสที่ถูกก็ใช้ไม่ได้ แม้ลองพร้อมกัน', async () => {
-    const { client, challenge_id, code } = await request();
+    const { client, challengeId, code } = await request();
     const replies = await Promise.all(
-      Array.from({ length: 12 }, () => verify(client, challenge_id, wrongCode(code))),
+      Array.from({ length: 12 }, () => verify(client, challengeId, wrongCode(code))),
     );
     expect(replies.filter((reply) => reply.body.code === 'otp_wrong')).toHaveLength(5);
-    expect((await verify(client, challenge_id, code)).body.code).toBe('otp_expired');
+    expect((await verify(client, challengeId, code)).body.code).toBe('otp_expired');
   });
 
   it('ขอรหัสใหม่แล้วจำนวนที่ใส่ผิดไม่เริ่มนับใหม่', async () => {
     const phone = newPhone();
     for (let round = 0; round < 4; round += 1) {
-      const { client, challenge_id, code } = await request(new Client(app), phone);
+      const { client, challengeId, code } = await request(new Client(app), phone);
       for (let attempt = 0; attempt < 5; attempt += 1) {
-        await verify(client, challenge_id, wrongCode(code));
+        await verify(client, challengeId, wrongCode(code));
       }
       await skipCooldown();
     }
-    const { client, challenge_id, code } = await request(new Client(app), phone);
-    expect((await verify(client, challenge_id, code)).body.code).toBe('otp_limit');
+    const { client, challengeId, code } = await request(new Client(app), phone);
+    expect((await verify(client, challengeId, code)).body.code).toBe('otp_limit');
   });
 
   it('ขอซ้ำใน 1 นาทีไม่ได้ และเกิน 5 ครั้งต่อชั่วโมงไม่ได้', async () => {
@@ -276,9 +276,11 @@ describe('จับคู่เครื่อง', () => {
       ),
     );
     expect(replies.map((reply) => reply.status).sort()).toEqual([201, 400, 400, 400, 400]);
-    expect(replies.find((reply) => reply.status === 201)?.body).toMatchObject({
-      shop_id: shopId,
-      register_id: registerId,
+    expect(replies.find((reply) => reply.status === 201)?.body).toEqual({
+      shopId,
+      branchId: expect.any(String),
+      registerId,
+      deviceId: expect.any(String),
     });
   });
 
@@ -336,7 +338,7 @@ describe('จับคู่เครื่อง', () => {
     const devices = [new Client(app), tablet];
     const replies = await Promise.all([
       devices[0]?.post('/v1/devices/enroll', { code, label: 'ก' }),
-      devices[1]?.post('/v1/devices/enroll', { register_id: registerId, label: 'ข' }),
+      devices[1]?.post('/v1/devices/enroll', { registerId, label: 'ข' }),
     ]);
     expect(replies.map((reply) => reply?.status)).toEqual([201, 201]);
     const statuses = await Promise.all(
@@ -348,7 +350,7 @@ describe('จับคู่เครื่อง', () => {
   it('ถอดเครื่องแล้วคำขอถัดไปถูกปฏิเสธ รวมถึงสิทธิ์เจ้าของที่เปิดค้างบนเครื่องนั้น', async () => {
     const { owner, registerId, ownerId } = await openShop();
     const { device, deviceId } = await enroll(owner, registerId);
-    await device.post('/v1/auth/pin', { staff_id: ownerId, pin: ownerPin });
+    await device.post('/v1/auth/pin', { staffId: ownerId, pin: ownerPin });
     expect((await device.get('/v1/staff')).status).toBe(200);
     expect((await owner.post(`/v1/devices/${deviceId}/revoke`)).status).toBe(200);
     expect((await owner.post(`/v1/devices/${deviceId}/revoke`)).status, 'กดซ้ำได้').toBe(200);
@@ -359,7 +361,7 @@ describe('จับคู่เครื่อง', () => {
   it('เจ้าของใช้เครื่องตัวเองเป็นเครื่องขาย แล้วสิทธิ์เจ้าของในเครื่องนั้นจบทันที', async () => {
     const { owner, registerId } = await openShop();
     const stolen = owner.copy();
-    const reply = await owner.post('/v1/devices/enroll', { register_id: registerId, label: 'ก' });
+    const reply = await owner.post('/v1/devices/enroll', { registerId, label: 'ก' });
     expect(reply.status).toBe(201);
     expect((await owner.get('/v1/me')).body).toMatchObject({
       device: { status: 'active' },
@@ -386,14 +388,14 @@ describe('จับคู่เครื่อง', () => {
     const { body } = await device.get('/v1/device');
     expect(body.register).toMatchObject({ id: registerId, code: '01' });
     expect(body.staff.map((person: { role: string }) => person.role)).toEqual(['owner', 'cashier']);
-    expect(await verifyPin(ownerPin, body.staff[0].pin_hash)).toBe(true);
-    expect(await verifyPin('4829', body.staff[1].pin_hash)).toBe(true);
+    expect(await verifyPin(ownerPin, body.staff[0].pinHash)).toBe(true);
+    expect(await verifyPin('4829', body.staff[1].pinHash)).toBe(true);
   });
 });
 
 describe('PIN เจ้าของบนเครื่องขาย', () => {
-  const pinAt = (device: Client, staff_id: string, pin: string) =>
-    device.post('/v1/auth/pin', { staff_id, pin });
+  const pinAt = (device: Client, staffId: string, pin: string) =>
+    device.post('/v1/auth/pin', { staffId, pin });
   const wrong = '000000';
 
   it('เปิดงานประจำวันได้ 30 นาที แต่จับคู่เครื่องและแก้ PIN เจ้าของไม่ได้', async () => {
@@ -404,7 +406,7 @@ describe('PIN เจ้าของบนเครื่องขาย', () => 
     expect((await device.post('/v1/staff', { name: 'คนขาย', pin: '4829' })).status).toBe(201);
     const blocked = [
       await device.post('/v1/registers', { name: 'จุดใหม่' }),
-      await device.post('/v1/devices/enrollment-codes', { register_id: registerId }),
+      await device.post('/v1/devices/enrollment-codes', { registerId }),
       await device.patch(`/v1/staff/${ownerId}`, { pin: '937104' }),
     ];
     expect(blocked.map((item) => item.body.code)).toEqual(Array(3).fill('otp_required'));
@@ -480,7 +482,7 @@ describe('ลืม PIN และพนักงาน', () => {
   it('เปลี่ยน PIN เจ้าของแล้วสิทธิ์ที่เปิดด้วย PIN เก่าจบทันที', async () => {
     const { owner, registerId, ownerId } = await openShop();
     const { device } = await enroll(owner, registerId);
-    await device.post('/v1/auth/pin', { staff_id: ownerId, pin: ownerPin });
+    await device.post('/v1/auth/pin', { staffId: ownerId, pin: ownerPin });
     await owner.patch(`/v1/staff/${ownerId}`, { pin: '937104' });
     expect((await device.get('/v1/staff')).status).toBe(401);
   });
@@ -542,7 +544,7 @@ describe('ใครเรียก API ไหนได้', () => {
     own = mine;
     other = await prepare();
     const pin = mine.device.copy();
-    await pin.post('/v1/auth/pin', { staff_id: mine.ownerId, pin: ownerPin });
+    await pin.post('/v1/auth/pin', { staffId: mine.ownerId, pin: ownerPin });
     clients = { nobody: new Client(app), device: mine.device, pin, otp: mine.owner };
   });
 
@@ -551,26 +553,26 @@ describe('ใครเรียก API ไหนได้', () => {
     'POST /v1/auth/otp': () => ['/v1/auth/otp', { phone: newPhone() }],
     'POST /v1/auth/otp/verify': () => [
       '/v1/auth/otp/verify',
-      { challenge_id: randomUUID(), code: '482915' },
+      { challengeId: randomUUID(), code: '482915' },
     ],
-    'POST /v1/auth/pin': (shop) => ['/v1/auth/pin', { staff_id: shop.ownerId, pin: ownerPin }],
+    'POST /v1/auth/pin': (shop) => ['/v1/auth/pin', { staffId: shop.ownerId, pin: ownerPin }],
     'POST /v1/auth/logout': () => ['/v1/auth/logout'],
     'GET /v1/me': () => ['/v1/me'],
-    'POST /v1/shops': (shop) => ['/v1/shops', { ...newShop, shop_id: shop.shopId }],
-    'GET /v1/registers': (shop) => [`/v1/registers?shop_id=${shop.shopId}`],
-    'POST /v1/registers': (shop) => ['/v1/registers', { name: 'จุด', shop_id: shop.shopId }],
+    'POST /v1/shops': (shop) => ['/v1/shops', { ...newShop, shopId: shop.shopId }],
+    'GET /v1/registers': (shop) => [`/v1/registers?shopId=${shop.shopId}`],
+    'POST /v1/registers': (shop) => ['/v1/registers', { name: 'จุด', shopId: shop.shopId }],
     'POST /v1/devices/enrollment-codes': (shop) => [
       '/v1/devices/enrollment-codes',
-      { register_id: shop.registerId },
+      { registerId: shop.registerId },
     ],
     'POST /v1/devices/enroll': (shop) => [
       '/v1/devices/enroll',
-      { register_id: shop.registerId, label: 'ก' },
+      { registerId: shop.registerId, label: 'ก' },
     ],
     'POST /v1/devices/:id/revoke': (shop) => [`/v1/devices/${shop.deviceId}/revoke`],
-    'GET /v1/device': (shop) => [`/v1/device?shop_id=${shop.shopId}`],
-    'GET /v1/staff': (shop) => [`/v1/staff?shop_id=${shop.shopId}`],
-    'POST /v1/staff': (shop) => ['/v1/staff', { name: 'ใหม่', pin: '4829', shop_id: shop.shopId }],
+    'GET /v1/device': (shop) => [`/v1/device?shopId=${shop.shopId}`],
+    'GET /v1/staff': (shop) => [`/v1/staff?shopId=${shop.shopId}`],
+    'POST /v1/staff': (shop) => ['/v1/staff', { name: 'ใหม่', pin: '4829', shopId: shop.shopId }],
     'PATCH /v1/staff/:id': (shop) => [`/v1/staff/${shop.cashierId}`, { name: 'ถูกแก้' }],
   };
   // Fastify เพิ่ม HEAD ให้ทุก GET และใช้ตัวตรวจสิทธิ์เดียวกัน
@@ -632,7 +634,7 @@ describe('ใครเรียก API ไหนได้', () => {
     for (const { method, url, access } of order) {
       // การใส่ PIN จบ session เดิม จึงเปิดใหม่ก่อนทุกข้อ
       const signedIn = await clients.pin.post('/v1/auth/pin', {
-        staff_id: own.ownerId,
+        staffId: own.ownerId,
         pin: ownerPin,
       });
       expect(signedIn.status).toBe(200);
@@ -684,7 +686,7 @@ it('ฐานข้อมูลและ log ไม่มีเบอร์ ร�
   const code = await newCode(owner, registerId);
   const device = new Client(app);
   await device.post('/v1/devices/enroll', { code, label: 'ก' });
-  await device.post('/v1/auth/pin', { staff_id: ownerId, pin: ownerPin });
+  await device.post('/v1/auth/pin', { staffId: ownerId, pin: ownerPin });
   await owner.get(`/v1/staff?phone=${phone}`);
   const tokens = [...owner.cookies.values(), ...device.cookies.values()];
   expect(tokens).toHaveLength(3);

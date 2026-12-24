@@ -108,11 +108,11 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
       await auth.withAuth((tx) => clear(tx, [cooldown]));
       throw new AppError(502, 'sms_failed', 'ส่ง SMS ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
     }
-    return { challenge_id: outcome.id };
+    return { challengeId: outcome.id };
   });
 
   app.post('/v1/auth/otp/verify', { config: { access: 'public' } }, async (request, reply) => {
-    const { challenge_id: id, code } = parse(otpVerifySchema, request.body);
+    const { challengeId: id, code } = parse(otpVerifySchema, request.body);
     const { device } = request.identity;
     const boundDevice = device?.status === 'active' ? device : null;
 
@@ -175,7 +175,7 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
   });
 
   app.post('/v1/auth/pin', { config: { access: 'device' } }, async (request, reply) => {
-    const { staff_id: staffId, pin } = parse(ownerPinSchema, request.body);
+    const { staffId, pin } = parse(ownerPinSchema, request.body);
     const device = deviceOf(request);
     const wrongPin = new AppError(400, 'pin_wrong', 'PIN ไม่ถูกต้อง');
     const owner = await database.withShop(device.shopId, async (tx) => {
@@ -237,13 +237,13 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
     return {
       device: device && {
         status: device.status,
-        shop_id: device.shopId,
-        device_id: device.deviceId,
-        register_id: device.registerId,
+        shopId: device.shopId,
+        deviceId: device.deviceId,
+        registerId: device.registerId,
       },
       owner: owner && {
         method: owner.method,
-        expires_at: owner.expiresAt.toISOString(),
+        expiresAt: owner.expiresAt.toISOString(),
         shop: shop && name ? { id: shop.shopId, name } : null,
       },
     };

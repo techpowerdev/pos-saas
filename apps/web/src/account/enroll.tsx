@@ -1,0 +1,78 @@
+import { useState } from 'react';
+import { Button, Notice, TextField } from '../platform/index.ts';
+import { api } from './api.ts';
+import { Form, onlyDigits, Screen, useTask } from './screen.tsx';
+
+const grouped = (digits: string) =>
+  digits.length > 4 ? `${digits.slice(0, 4)}-${digits.slice(4)}` : digits;
+
+type PairDeviceProps = { onDone: () => void; onOwner: () => void };
+
+/** เครื่องที่ยังไม่ได้จับคู่ใส่รหัสจากเจ้าของ */
+export function PairDevice({ onDone, onOwner }: PairDeviceProps) {
+  const [code, setCode] = useState('');
+  const { busy, error, run } = useTask();
+  return (
+    <Screen
+      title="จับคู่เครื่องนี้กับร้าน"
+      lead="เจ้าของเปิดแอปในมือถือ ไปที่เมนูเครื่องขาย แล้วกดสร้างรหัสจับคู่ รหัสใช้ได้ครั้งเดียว"
+    >
+      <Form
+        submit="จับคู่เครื่อง"
+        busy={busy}
+        disabled={code.length < 8}
+        error={error}
+        onSubmit={() =>
+          run(async () => {
+            await api.enroll({ code });
+            onDone();
+          })
+        }
+      >
+        <TextField
+          label="รหัสจับคู่ 8 หลัก"
+          inputMode="numeric"
+          autoComplete="off"
+          value={grouped(code)}
+          onChange={(event) => setCode(onlyDigits(event.target.value, 8))}
+        />
+        <Notice>
+          ถ้าใช้แทนเครื่องเดิม ให้เครื่องเดิมส่งบิลให้ครบก่อน บิลที่ยังไม่ส่งจะไม่ย้ายมา และเลขบิลจะเริ่มชุดใหม่
+        </Notice>
+      </Form>
+      <Button onClick={onOwner}>ฉันเป็นเจ้าของ เข้าด้วยเบอร์โทร</Button>
+    </Screen>
+  );
+}
+
+type ChooseDeviceProps = { onEnrolled: () => void; onOther: () => void };
+
+/** ขั้นสุดท้ายหลังสร้างร้าน */
+export function ChooseDevice({ onEnrolled, onOther }: ChooseDeviceProps) {
+  const { busy, error, run } = useTask();
+  const enrollThis = () =>
+    run(async () => {
+      const [register] = await api.registers();
+      if (register) await api.enroll({ registerId: register.id });
+      onEnrolled();
+    });
+  return (
+    <Screen title="ร้านพร้อมแล้ว จะขายด้วยเครื่องไหน" lead="เพิ่มหรือเปลี่ยนเครื่องทีหลังได้">
+      <Form submit="ขายด้วยเครื่องนี้" busy={busy} error={error} onSubmit={enrollThis} />
+      <Button disabled={busy} onClick={onOther}>
+        ขายด้วยเครื่องอื่น
+      </Button>
+    </Screen>
+  );
+}
+
+type RevokedDeviceProps = { onPair: () => void };
+
+export function RevokedDevice({ onPair }: RevokedDeviceProps) {
+  return (
+    <Screen title="เครื่องนี้ถูกถอดออกจากร้านแล้ว" lead="กรุณาติดต่อเจ้าของร้านถ้ายังต้องใช้เครื่องนี้ขาย">
+      <Notice>บิลที่ยังไม่ได้ส่งยังอยู่ในเครื่องนี้ อย่าล้างข้อมูลเบราว์เซอร์จนกว่าเจ้าของจะตรวจแล้ว</Notice>
+      <Button onClick={onPair}>ใส่รหัสจับคู่ใหม่</Button>
+    </Screen>
+  );
+}

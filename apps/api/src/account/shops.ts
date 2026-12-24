@@ -50,7 +50,7 @@ async function createShop(
 ): Promise<string> {
   const created = await tx.query(
     `INSERT INTO pos.shops (id, name, business_type) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-    [shopId, input.name, input.business_type],
+    [shopId, input.name, input.businessType],
   );
   if (created.rowCount === 0) return resumeShop(tx, pinHash, input);
 
@@ -68,7 +68,7 @@ async function createShop(
   const { rows: staff } = await tx.query<{ id: string }>(
     `INSERT INTO pos.staff (shop_id, id, account_id, name, role, pin_hash)
      VALUES ($1, uuidv7(), $2, $3, 'owner', $4) RETURNING id`,
-    [shopId, accountId, input.owner_name, pinHash],
+    [shopId, accountId, input.ownerName, pinHash],
   );
   const staffId = staff[0]?.id ?? '';
   await audit(tx, {
@@ -77,7 +77,7 @@ async function createShop(
     action: 'shop.create',
     entity: 'shop',
     entityId: shopId,
-    after: { name: input.name, business_type: input.business_type, vat: input.vat.registered },
+    after: { name: input.name, business_type: input.businessType, vat: input.vat.registered },
   });
   return staffId;
 }
@@ -90,25 +90,25 @@ async function resumeShop(
 ): Promise<string> {
   const { rows } = await tx.query<{ shop_id: string; id: string }>(
     `UPDATE pos.staff SET name = $1, pin_hash = $2 WHERE role = 'owner' RETURNING shop_id, id`,
-    [input.owner_name, pinHash],
+    [input.ownerName, pinHash],
   );
   const owner = rows[0];
   if (!owner) throw new Error('ร้านไม่มีเจ้าของ');
   await tx.query('UPDATE pos.shops SET name = $1, business_type = $2', [
     input.name,
-    input.business_type,
+    input.businessType,
   ]);
   await addTaxProfile(tx, owner.shop_id, input);
   return owner.id;
 }
 
 async function addTaxProfile(tx: ShopTransaction, shopId: string, { vat }: CreateShop) {
-  const details = vat.registered ? vat : { legal_name: null, tax_id: null, address: null };
+  const details = vat.registered ? vat : { legalName: null, taxId: null, address: null };
   await tx.query(
     `INSERT INTO pos.shop_tax_profiles
        (shop_id, id, effective_from, vat_registered, legal_name, tax_id, address)
      SELECT id, uuidv7(), (now() AT TIME ZONE timezone)::date, $2, $3, $4, $5
      FROM pos.shops WHERE id = $1`,
-    [shopId, vat.registered, details.legal_name, details.tax_id, details.address],
+    [shopId, vat.registered, details.legalName, details.taxId, details.address],
   );
 }

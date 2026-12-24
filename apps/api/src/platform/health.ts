@@ -17,7 +17,7 @@ export function registerHealthRoutes(
       const body: ApiError = {
         code: 'database_unavailable',
         message: 'ต่อฐานข้อมูลไม่ได้',
-        request_id: request.id,
+        requestId: request.id,
       };
       return reply.status(503).send(body);
     }
