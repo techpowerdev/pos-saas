@@ -42,8 +42,8 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | ADR | [รับทีละงาน และกักแทนการปฏิเสธ](adr/sync/A4-01-receive-operations.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [บิลค้างจากเครื่องที่ถูกถอด](adr/sync/A4-02-revoked-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [ใบคืนเงินและลำดับ](adr/sync/A4-03-refund-order.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
-| ADR | [ออกเลขเอกสารในเครื่อง](adr/sync/A5-01-local-document-number.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
-| ADR | [ขายได้ทีละแท็บ](adr/sync/A5-02-single-sale-tab.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
+| ADR | [ออกเลขเอกสารในเครื่อง](adr/sync/A5-01-local-document-number.md) | ข้อเสนอ (มีผลเมื่อรวม PR เลขบิล #18) |
+| ADR | [ขายได้ทีละแท็บ](adr/sync/A5-02-single-sale-tab.md) | ข้อเสนอ (มีผลเมื่อรวม PR เลขบิล #18) |
 | ADR | [บันทึกในเครื่องแบบ strict](adr/sync/T4-04-strict-durability.md) | ยอมรับ |
 
 ## สินค้าและสต๊อก (catalog)
