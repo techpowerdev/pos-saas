@@ -1,5 +1,5 @@
 import { PIN_LENGTHS, type Staff } from '@pos/core';
-import { useCallback, useEffect, useReducer, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useState } from 'react';
 import { Keypad, type KeypadKey, Notice } from '../platform/index.ts';
 import type { PinAttempts } from '../sync/index.ts';
 import styles from './account.module.css';
@@ -48,8 +48,8 @@ export function usePinEntry({ person, keyboard = true, onPin }: PinEntryOptions)
     if (next.length === length) check(next);
   };
 
-  // แท็บเล็ตที่ต่อแป้นพิมพ์กดตัวเลขได้เลย
-  useEffect(() => {
+  // แท็บเล็ตที่ต่อแป้นพิมพ์กดตัวเลขได้เลย ต้องพร้อมก่อนแผงตัวเลขขึ้นจอ ไม่งั้นตัวแรกที่พิมพ์ทันทีจะหาย
+  useLayoutEffect(() => {
     if (!keyboard) return;
     const onKeyDown = ({ key, ctrlKey, metaKey, altKey }: KeyboardEvent) => {
       if (ctrlKey || metaKey || altKey) return;
