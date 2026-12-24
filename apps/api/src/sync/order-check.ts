@@ -32,10 +32,13 @@ export function requireAmounts(order: OrderCreate): void {
  * ทุกเลขมาพร้อมงานอย่างน้อยหนึ่งงาน และทั้งสองอย่างเริ่มที่ 1 เลขที่เครื่องออกเองจึงไม่เกินลำดับงาน (ADR A5-01)
  * ไม่กักเลขที่ข้าม เพราะเกิดได้เมื่อบิลก่อนหน้าถูกกัก
  */
-export function requireDocument({ seq, payload }: ReceivedOperation<OrderCreate>): void {
+export function requireDocument({ seq, payload, waived }: ReceivedOperation<OrderCreate>): void {
   const { document, soldAt } = payload;
-  if (document.docNo > seq) throw new Rejected('wrong_document_no', 'document.docNo');
-  if (Math.abs(Date.parse(document.issuedAt) - Date.parse(soldAt)) > DAY_MS) {
+  if (document.docNo > seq && !waived.includes('wrong_document_no')) {
+    throw new Rejected('wrong_document_no', 'document.docNo');
+  }
+  const gapMs = Math.abs(Date.parse(document.issuedAt) - Date.parse(soldAt));
+  if (gapMs > DAY_MS && !waived.includes('wrong_time')) {
     throw new Rejected('wrong_time', 'document.issuedAt');
   }
 }
@@ -58,7 +61,7 @@ type Context = {
 export async function requireContext(
   tx: ShopTransaction,
   sender: Sender,
-  { payload: order }: ReceivedOperation<OrderCreate>,
+  { payload: order, waived }: ReceivedOperation<OrderCreate>,
 ): Promise<string> {
   const { rows } = await tx.query<Context>(
     `SELECT r.branch_id, s.timezone,
@@ -97,15 +100,16 @@ export async function requireContext(
   );
   const context = rows[0];
   if (!context) throw new Error('ไม่พบจุดคิดเงินของเครื่อง');
-  if (!context.date_ok) throw new Rejected('wrong_time', 'businessDate');
+  const skipsTime = waived.includes('wrong_time');
+  if (!context.date_ok && !skipsTime) throw new Rejected('wrong_time', 'businessDate');
   if (context.shift_time_ok === null) throw new Rejected('missing_reference', 'shiftId');
-  if (!context.shift_time_ok) throw new Rejected('wrong_time', 'soldAt');
+  if (!context.shift_time_ok && !skipsTime) throw new Rejected('wrong_time', 'shiftId');
   if (!context.series_ok) throw new Rejected('missing_reference', 'document.seriesId');
   if (!context.approver_ok) throw new Rejected('missing_reference', 'discountApprovedBy');
   if (context.document_vat_registered === null) {
     throw new Rejected('missing_reference', 'document.taxProfileId');
   }
-  requireVatRate(context, order);
+  if (!waived.includes('vat_rate_mismatch')) requireVatRate(context, order);
   return context.branch_id;
 }
 

@@ -26,6 +26,8 @@ export type ReceivedOperation<Payload = unknown> = {
   occurredAt: string;
   payload: Payload;
   payloadHash: string;
+  /** เรื่องที่เจ้าของตัดสินใจรับแล้ว ตัวรับจึงไม่ต้องตรวจ */
+  waived: readonly SyncErrorCode[];
 };
 
 /**

@@ -22,6 +22,8 @@ export {
 export { recordWithDocument } from './document-number.ts';
 export { LocalError, type LocalErrorCode } from './local-error.ts';
 export { countPending, readPending, recordOperations } from './operations.ts';
+export type { OwnerConnection } from './quarantine-client.ts';
+export { QuarantinePage } from './quarantine-page.tsx';
 export { holdSaleTab, type SaleTabHold, type SaleTabState } from './sale-tab.ts';
 export {
   applyPull,

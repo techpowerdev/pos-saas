@@ -37,23 +37,29 @@ export function readBatch(database: DeviceDatabase, after: number): Promise<Batc
   );
 }
 
+type SavedReply = {
+  results: PushResult[];
+  serverTime: string;
+  /** จำนวนที่ยังไม่จัดการตามเซิร์ฟเวอร์ รุ่นเก่าไม่บอก จึงต้องนับเอง */
+  quarantined: number | undefined;
+};
+
 /** บันทึกคำตอบทั้งชุดในครั้งเดียว ถ้าแอปปิดก่อนหน้านี้ งานจะถูกส่งซ้ำและเซิร์ฟเวอร์ตอบว่าเคยรับแล้ว */
 export function saveResults(
   database: DeviceDatabase,
-  results: PushResult[],
-  serverTime: string,
+  { results, serverTime, quarantined }: SavedReply,
 ): Promise<void> {
   return withLocalErrors(() =>
     database.transaction('rw', database.state, database.operations, async () => {
       await database.requireDevice();
       const now = Date.now();
-      let quarantined = 0;
+      let added = 0;
       for (const { opId, status, errorCode } of results) {
         const operation = await database.operations.get({ opId });
         if (operation?.pendingSeq === undefined) continue;
         const { pendingSeq: _sent, ...rest } = operation;
         await database.operations.put({ ...rest, sentAt: now, result: { status, errorCode } });
-        if (status === 'quarantined') quarantined += 1;
+        if (status === 'quarantined') added += 1;
       }
       const record = await readRecord(database, now);
       await database.writeState('sync', {
@@ -62,7 +68,7 @@ export function saveResults(
         offlineMs: 0,
         seenAt: now,
         clockSkewMs: now - Date.parse(serverTime),
-        quarantined: record.quarantined + quarantined,
+        quarantined: quarantined ?? record.quarantined + added,
       });
     }),
   );

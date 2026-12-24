@@ -3,4 +3,4 @@ export { audit } from './audit.ts';
 export { type Access, anyDeviceOf, type DeviceIdentity, deviceOf, ownerOf } from './identity.ts';
 export { readShopSettings } from './shop-settings.ts';
 export { logSms, type SendSms } from './sms.ts';
-export { parse } from './validate.ts';
+export { parse, parseQuery } from './validate.ts';

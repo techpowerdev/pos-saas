@@ -71,6 +71,8 @@ export const pushResponseSchema = z.object({
   serverTime: z.iso.datetime({ offset: true }),
   /** เลขล่าสุดของข้อมูลร้าน ถ้ามากกว่าที่เครื่องมีให้ดึงต่อ */
   lastRev: z.int().nonnegative(),
+  /** งานของเครื่องนี้ที่ถูกกักและเจ้าของยังไม่ได้จัดการ เซิร์ฟเวอร์รุ่นเก่าไม่ส่ง */
+  quarantined: z.int().nonnegative().optional(),
 });
 export type PushResponse = z.infer<typeof pushResponseSchema>;
 
@@ -82,6 +84,7 @@ export const pushReplySchema = z.object({
   results: z.array(z.unknown()),
   serverTime: pushResponseSchema.shape.serverTime,
   lastRev: pushResponseSchema.shape.lastRev,
+  quarantined: pushResponseSchema.shape.quarantined,
 });
 export const pushResultSchema = z.object({
   opId: id,

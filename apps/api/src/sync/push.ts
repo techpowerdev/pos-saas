@@ -1,6 +1,7 @@
 import { type PushRequest, type PushResponse, pushResponseSchema } from '@pos/core';
 import { AppError, type Database } from '../platform/index.ts';
 import type { Sender } from './handler.ts';
+import { countQuarantined } from './quarantine-list.ts';
 import { type OnInternalError, type OperationResult, receiveOperation } from './receive.ts';
 
 /** เครื่องที่หายอาจอยู่ในมือคนอื่น จึงรับงานค้างได้จำกัด (ADR A4-02) */
@@ -35,8 +36,8 @@ export async function push(
       break;
     }
   }
-  const { serverTime, lastRev } = await finish(database, sender, pendingCount - results.length);
-  return pushResponseSchema.parse({ results, serverTime, lastRev });
+  const finished = await finish(database, sender, pendingCount - results.length);
+  return pushResponseSchema.parse({ results, ...finished });
 }
 
 async function requireAccepted(database: Database, { shopId, deviceId }: Sender): Promise<void> {
@@ -60,9 +61,10 @@ async function requireAccepted(database: Database, { shopId, deviceId }: Sender)
 
 async function finish(
   database: Database,
-  { shopId, deviceId }: Sender,
+  sender: Sender,
   pending: number,
-): Promise<{ serverTime: string; lastRev: number }> {
+): Promise<Omit<PushResponse, 'results'>> {
+  const { shopId, deviceId } = sender;
   return database.withShop(shopId, async (tx) => {
     const { rows } = await tx.query<{ now: Date; last_rev: string }>(
       `UPDATE pos.devices SET pending_ops = $3 WHERE shop_id = $1 AND id = $2
@@ -71,6 +73,10 @@ async function finish(
     );
     const row = rows[0];
     if (!row) throw new Error('ไม่พบเครื่องที่ส่งงาน');
-    return { serverTime: row.now.toISOString(), lastRev: Number(row.last_rev) };
+    return {
+      serverTime: row.now.toISOString(),
+      lastRev: Number(row.last_rev),
+      quarantined: await countQuarantined(tx, sender),
+    };
   });
 }
