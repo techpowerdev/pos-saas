@@ -11,6 +11,7 @@ import {
   TextField,
 } from '../platform/index.ts';
 import {
+  type Cart,
   type CartLine,
   type DeviceDatabase,
   type LocalErrorCode,
@@ -19,8 +20,15 @@ import {
 import { BillPanel, type Snack, type Totals } from './bill-panel.tsx';
 import { CameraPanel } from './camera-panel.tsx';
 import { addToCart, piecesInCart, quantityByProduct, removeLine, setQuantity } from './cart.ts';
-import { type Catalog, findByBarcode, listProducts, type Product } from './catalog.ts';
+import {
+  type Catalog,
+  findByBarcode,
+  listProducts,
+  type ModifierGroup,
+  type Product,
+} from './catalog.ts';
 import { OfflineLock, OfflineNotice } from './offline-limit.tsx';
+import { OptionsDialog } from './options-dialog.tsx';
 import { ProductGrid } from './product-grid.tsx';
 import styles from './sale.module.css';
 import type { CameraMode } from './scan.ts';
@@ -33,8 +41,10 @@ export type TaxInfo = Omit<Parameters<typeof findVatRate>[0], 'soldAt'>;
 type SalePageProps = {
   catalog: Catalog;
   tax: TaxInfo;
+  /** ร้านนี้ให้เลือกกลับบ้านหรือกินที่ร้าน */
+  hasChannel: boolean;
   /** บิลที่ทำค้างไว้ก่อนปิดแอป */
-  savedLines: readonly CartLine[];
+  savedCart: Cart;
   /** เก็บบิลที่ทำอยู่ลงฐานนี้ */
   database: DeviceDatabase;
 };
@@ -43,11 +53,19 @@ type SalePageProps = {
 type View = 'products' | 'bill' | 'scan';
 type Popup =
   | { name: 'weight'; product: Product; scanRejected: boolean }
+  // เก็บกลุ่มตอนเปิดไว้ ข้อมูลร้านที่มาระหว่างเลือกจึงไม่เปลี่ยนชื่อและราคาที่เห็นอยู่
+  | { name: 'options'; product: Product; groups: readonly ModifierGroup[]; scanRejected: boolean }
   | { name: 'unknown-code'; code: string }
   | { name: 'payment' };
 
 type Lines = readonly CartLine[];
-type Sale = { lines: Lines; message: string | null; beforeRemove: Lines | null };
+type Sale = { cart: Cart; message: string | null; beforeRemove: Cart | null };
+
+/** ลบจนบิลว่างคือเริ่มบิลใหม่ จึงกลับไปที่กลับบ้าน */
+function removeFromCart({ lines, channel }: Cart, line: CartLine): Cart {
+  const rest = removeLine(lines, line.id);
+  return { lines: rest, channel: rest.length === 0 ? 'takeaway' : channel };
+}
 
 const HOUR_MS = 3_600_000;
 
@@ -71,9 +89,10 @@ function saveWarning(problem: LocalErrorCode | null): string | null {
   return `เก็บบิลนี้ลงเครื่องไม่ได้ ขายต่อได้ แต่ถ้าปิดแอปตอนนี้รายการจะหาย${advice}`;
 }
 
-export function SalePage({ catalog, tax, savedLines, database }: SalePageProps) {
+export function SalePage(props: SalePageProps) {
+  const { catalog, tax, hasChannel, savedCart, database } = props;
   const [sale, setSale] = useState<Sale>({
-    lines: savedLines,
+    cart: savedCart,
     message: null,
     beforeRemove: null,
   });
@@ -83,8 +102,9 @@ export function SalePage({ catalog, tax, savedLines, database }: SalePageProps) 
   const [query, setQuery] = useState('');
   const search = useRef<HTMLInputElement>(null);
 
-  const { lines } = sale;
-  const warningText = saveWarning(useSavedCart(database, lines, savedLines));
+  const { cart } = sale;
+  const { lines, channel } = cart;
+  const warningText = saveWarning(useSavedCart(database, cart, savedCart));
   const status = useSyncStatus(database);
   const isBlocked = status?.offline.level === 'blocked';
   // บิลที่ทำค้างปิดได้ และรายการสุดท้ายที่เพิ่งลบยังย้อนกลับได้
@@ -115,45 +135,54 @@ export function SalePage({ catalog, tax, savedLines, database }: SalePageProps) 
   /** ข้อความเดิมหายเมื่อบิลเปลี่ยน การย้อนกลับจึงคืนบิลก่อนลบได้ตรง ๆ โดยไม่ทับของที่เพิ่มทีหลัง */
   const change = useCallback(
     (update: (lines: Lines) => Lines, message: string | null = null) =>
-      setSale((now) => ({ lines: update(now.lines), message, beforeRemove: null })),
+      setSale((now) => ({
+        cart: { ...now.cart, lines: update(now.cart.lines) },
+        message,
+        beforeRemove: null,
+      })),
     [],
   );
   const say = (message: string) =>
-    setSale((now) => ({ lines: now.lines, message, beforeRemove: null }));
+    setSale((now) => ({ cart: now.cart, message, beforeRemove: null }));
   const undo = () =>
     setSale((now) =>
-      now.beforeRemove ? { lines: now.beforeRemove, message: null, beforeRemove: null } : now,
+      now.beforeRemove ? { cart: now.beforeRemove, message: null, beforeRemove: null } : now,
     );
 
   const pick = useCallback(
     (product: Product) => {
       if (product.sellBy === 'weight') {
-        setPopup({ name: 'weight', product, scanRejected: false });
-      } else change((now) => addToCart(now, product, 1000));
+        return setPopup({ name: 'weight', product, scanRejected: false });
+      }
+      const groups = catalog.modifierGroups.get(product.id);
+      if (groups) return setPopup({ name: 'options', product, groups, scanRejected: false });
+      change((now) => addToCart(now, product, 1000));
     },
-    [change],
+    [catalog, change],
   );
 
+  /** สแกนระหว่างนี้จะทิ้งค่าที่ใส่ไว้ จึงไม่รับ */
+  const isFilling = popup?.name === 'weight' || popup?.name === 'options';
   const scan = (code: string) => {
     if (isLocked) return;
-    if (popup?.name === 'weight') return setPopup({ ...popup, scanRejected: true });
+    if (isFilling) return setPopup({ ...popup, scanRejected: true });
     const product = findByBarcode(catalog, code);
     if (!product) return setPopup({ name: 'unknown-code', code });
     setPopup(null);
     if (!product.isAvailable) return say(`${product.name} หมดชั่วคราว ไม่ได้ใส่บิล`);
-    if (product.sellBy === 'weight') return pick(product);
+    if (product.sellBy === 'weight' || catalog.modifierGroups.has(product.id)) return pick(product);
     change((now) => addToCart(now, product, 1000), `สแกนแล้ว: ${product.name}`);
   };
   const askToScanAgain = () => {
     if (isLocked) return;
-    if (popup?.name === 'weight') return setPopup({ ...popup, scanRejected: true });
+    if (isFilling) return setPopup({ ...popup, scanRejected: true });
     setPopup(null);
     // บิลไม่เปลี่ยน รายการที่เพิ่งลบจึงยังย้อนกลับได้
     setSale((now) => ({ ...now, message: 'อ่านบาร์โค้ดไม่ครบ ไม่ได้ใส่บิล สแกนอีกครั้ง' }));
   };
   useScanner({ onScan: scan, onIncomplete: askToScanAgain });
   let cameraMode: CameraMode = 'normal';
-  if (popup) cameraMode = popup.name === 'weight' ? 'paused' : 'after-current';
+  if (popup) cameraMode = isFilling ? 'paused' : 'after-current';
 
   const clearSearch = () => {
     setQuery('');
@@ -255,16 +284,20 @@ export function SalePage({ catalog, tax, savedLines, database }: SalePageProps) 
         )}
         <BillPanel
           lines={lines}
+          channel={hasChannel ? channel : null}
           totals={totals}
           snack={snack}
           warning={warning}
           onBack={() => setView('products')}
+          onChannel={(next) =>
+            setSale((now) => ({ ...now, cart: { ...now.cart, channel: next }, beforeRemove: null }))
+          }
           onQuantity={(id, qtyMilli) => change((now) => setQuantity(now, id, qtyMilli))}
           onRemove={(line) =>
             setSale((now) => ({
-              lines: removeLine(now.lines, line.id),
+              cart: removeFromCart(now.cart, line),
               message: `ลบ ${line.name} แล้ว`,
-              beforeRemove: now.lines,
+              beforeRemove: now.cart,
             }))
           }
           onPay={() => setPopup({ name: 'payment' })}
@@ -277,6 +310,18 @@ export function SalePage({ catalog, tax, savedLines, database }: SalePageProps) 
             onAdd={(product, qtyMilli) => {
               setPopup(null);
               change((now) => addToCart(now, product, qtyMilli));
+            }}
+          />
+        )}
+        {popup?.name === 'options' && (
+          <OptionsDialog
+            product={popup.product}
+            groups={popup.groups}
+            scanRejected={popup.scanRejected}
+            onClose={() => setPopup(null)}
+            onAdd={(product, qtyMilli, modifiers) => {
+              setPopup(null);
+              change((now) => addToCart(now, product, qtyMilli, modifiers));
             }}
           />
         )}

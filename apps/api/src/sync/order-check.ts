@@ -2,6 +2,7 @@ import {
   findVatRate,
   MoneyError,
   type OrderCreate,
+  sumModifiers,
   type TaxProfile,
   type VatRate,
   verifyBill,
@@ -17,8 +18,8 @@ const sum = (values: readonly number[]) => values.reduce((total, value) => total
 export function requireAmounts(order: OrderCreate): void {
   const wrong = verifyBill(order);
   for (const [index, line] of order.lines.entries()) {
-    const total = sum(line.modifiers.map((modifier) => modifier.priceSatang));
-    if (total !== line.modifiersSatang) wrong.push(`lines.${index}.modifiers`);
+    if (sumModifiers(line.modifiers) !== line.modifiersSatang)
+      wrong.push(`lines.${index}.modifiers`);
   }
   const paid = sum(order.payments.map((payment) => payment.amountSatang));
   if (paid !== order.totalSatang) wrong.push('payments');

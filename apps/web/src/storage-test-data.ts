@@ -39,6 +39,18 @@ export const emptyPull = (from: number, to: number, hasMore = false): PullRespon
   productModifierGroups: [],
 });
 
+export const testRegister = (code: string): PullResponse['registers'][number] => ({
+  id: testId(4, 1),
+  rev: 1,
+  archivedAt: null,
+  branchId: testId(3, 1),
+  code,
+  name: `จุดคิดเงิน ${code}`,
+  taxMode: 'receipt_only',
+  rdMachineCode: null,
+  rdApprovedFrom: null,
+});
+
 export const testProduct = (n: number, rev = n): PullResponse['products'][number] => ({
   id: testId(6, n),
   rev,
