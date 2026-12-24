@@ -10,10 +10,13 @@ const id = z.uuid();
 const satang = z.int().nonnegative();
 const name = z.string().min(1).max(200);
 const note = z.string().max(1000).nullable();
+const MIN_TIME_MS = Date.UTC(1900, 0);
+const MAX_TIME_MS = Date.UTC(9999, 0);
 /** นาฬิกาเครื่องที่เพี้ยนไปหลายปียังต้องส่งงานได้ จึงกันเฉพาะปีที่ฐานข้อมูลเก็บไม่ได้ */
-const time = z.iso
-  .datetime({ offset: true })
-  .refine((value) => Date.parse(value) >= Date.UTC(1900, 0), 'เวลาเก่าเกินไป');
+const time = z.iso.datetime({ offset: true }).refine((value) => {
+  const at = Date.parse(value);
+  return at >= MIN_TIME_MS && at < MAX_TIME_MS;
+}, 'เวลาอยู่นอกช่วงที่เก็บได้');
 
 const operation = z.object({
   opId: id,

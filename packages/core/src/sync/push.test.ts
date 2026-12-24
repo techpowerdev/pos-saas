@@ -84,6 +84,7 @@ describe('คำขอส่งงาน', () => {
     ['ลำดับเป็น 0', [{ ...operation, seq: 0 }]],
     ['ชนิดงานมีอักขระแปลก', [{ ...operation, type: 'order\u0000' }]],
     ['ปีที่ฐานข้อมูลเก็บไม่ได้', [{ ...operation, occurredAt: '0000-01-01T00:00:00Z' }]],
+    ['ปีที่แปลงเขตเวลาแล้วเก็บไม่ได้', [{ ...operation, occurredAt: '9999-12-31T23:59:59-10:00' }]],
     ['เกิน 50 งาน', Array.from({ length: 51 }, () => operation)],
   ])('ไม่รับเมื่อ%s', (_name, operations) => {
     expect(pushRequestSchema.safeParse(request(operations)).success).toBe(false);

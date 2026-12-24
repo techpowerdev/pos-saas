@@ -267,23 +267,44 @@ describe('รับบิล', () => {
 
   it('ร้านที่จด VAT รับเฉพาะอัตราของวันที่ขาย', async () => {
     const till = await openTill();
+    const registeredId = randomUUID();
     await admin(
       `INSERT INTO pos.shop_tax_profiles
          (shop_id, id, effective_from, vat_registered, legal_name, tax_id, address)
        VALUES ($1, $2, '2026-10-01', true, 'บริษัท สมมติ จำกัด', '0000000000000', 'ที่อยู่สมมติ')`,
-      [till.shopId, randomUUID()],
+      [till.shopId, registeredId],
     );
     await admin(`UPDATE pos.shop_tax_profiles SET effective_from = '2026-01-01' WHERE id = $1`, [
       till.taxProfileId,
     ]);
-    expect(await sendOne(till, sale(till, {}, { vatRateBp: 700 }))).toMatchObject({
+    const registered = { ...till, taxProfileId: registeredId };
+    expect(await sendOne(till, sale(registered, {}, { vatRateBp: 700 }))).toMatchObject({
       status: 'applied',
     });
     for (const vatRateBp of [null, 0, 1000]) {
-      expect(await sendOne(till, sale(till, {}, { vatRateBp }))).toMatchObject({
+      expect(await sendOne(till, sale(registered, {}, { vatRateBp }))).toMatchObject({
         errorCode: 'vat_rate_mismatch',
       });
     }
+    // อ้างข้อมูลภาษีแถวเก่าที่ยังไม่จด VAT
+    expect(await sendOne(till, sale(till, {}, { vatRateBp: 700 }))).toMatchObject({
+      errorCode: 'vat_rate_mismatch',
+    });
+  });
+
+  it('ร้านที่ไม่จด VAT ออกใบอย่างย่อไม่ได้', async () => {
+    const till = await openTill();
+    const seriesId = randomUUID();
+    await admin(
+      `INSERT INTO pos.doc_series (shop_id, id, register_id, device_id, doc_type, prefix)
+       VALUES ($1, $2, $3, $4, 'tax_abbreviated', 'A01A')`,
+      [till.shopId, seriesId, till.registerId, till.deviceId],
+    );
+    const { document } = sale(till).payload;
+    const operation = sale(till, {
+      document: { ...document, seriesId, docType: 'tax_abbreviated', rdMachineCode: 'TEST-0000' },
+    });
+    expect(await sendOne(till, operation)).toMatchObject({ errorCode: 'vat_rate_mismatch' });
   });
 
   it('ค่าสมาชิกหมดอายุแล้วยังส่งและดึงได้', async () => {
@@ -512,10 +533,39 @@ describe('ฐานข้อมูลขัดข้อง', () => {
     ]);
   });
 
-  it('ล่มตั้งแต่บิลแรก ตอบ 500 และส่งใหม่ได้', async () => {
+  it('การเชื่อมต่อถูกตัดจริงระหว่างส่ง แอปยังอยู่ และส่งใหม่ได้ครบไม่ซ้ำ', async () => {
+    const till = await openTill();
+    const operations = Array.from({ length: 50 }, () => sale(till));
+    let cuts = 0;
+    let sending = true;
+    const cut = async () => {
+      while (sending) {
+        const rows = await admin(
+          `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+           WHERE usename = 'pos_app' AND state <> 'idle' AND client_addr = (
+             SELECT client_addr FROM pg_stat_activity WHERE pid = pg_backend_pid())`,
+        );
+        cuts += rows.length;
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+    };
+    const cutting = cut();
+    for (let round = 0; round < 5; round++) {
+      const { status } = await till.client.post('/v1/sync/push', { pendingCount: 50, operations });
+      expect([200, 500]).toContain(status);
+    }
+    sending = false;
+    await cutting;
+    expect(cuts).toBeGreaterThan(0);
+    await send(till, operations);
+    expect(await saleCounts(till.shopId)).toEqual([50, 100, 50, 50, 100]);
+    expect(await count('sync_quarantine', till.shopId)).toBe(0);
+  });
+
+  it.each(['57P01', '42501', '42P01'])('รหัส %s ตั้งแต่บิลแรก ตอบ 500 และส่งใหม่ได้', async (code) => {
     const till = await openTill();
     const operation = sale(till);
-    const broken = failing('INSERT INTO pos.payments', '57P01');
+    const broken = failing('INSERT INTO pos.payments', code);
     expect((await through(till, broken, [operation])).status).toBe(500);
     await broken.close();
     expect(await sendOne(till, operation)).toMatchObject({ status: 'applied' });

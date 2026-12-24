@@ -34,6 +34,8 @@ type Context = {
   shift_ok: boolean;
   series_ok: boolean;
   approver_ok: boolean;
+  /** null คือไม่มีแถวนี้ */
+  document_vat_registered: boolean | null;
   tax_profiles: TaxProfile[];
   vat_rates: VatRate[];
 };
@@ -53,6 +55,8 @@ export async function requireContext(
                WHERE shop_id = s.id AND id = $6 AND device_id = $7) AS series_ok,
        $8::uuid IS NULL OR EXISTS (SELECT 1 FROM pos.staff
                WHERE shop_id = s.id AND id = $8) AS approver_ok,
+       (SELECT vat_registered FROM pos.shop_tax_profiles
+        WHERE shop_id = s.id AND id = $9) AS document_vat_registered,
        (SELECT coalesce(jsonb_agg(jsonb_build_object(
                  'effectiveFrom', effective_from,
                  'vatRegistered', vat_registered,
@@ -73,6 +77,7 @@ export async function requireContext(
       order.document.seriesId,
       sender.deviceId,
       order.discountApprovedBy,
+      order.document.taxProfileId,
     ],
   );
   const context = rows[0];
@@ -81,6 +86,9 @@ export async function requireContext(
   if (!context.shift_ok) throw new Rejected('missing_reference', 'shiftId');
   if (!context.series_ok) throw new Rejected('missing_reference', 'document.seriesId');
   if (!context.approver_ok) throw new Rejected('missing_reference', 'discountApprovedBy');
+  if (context.document_vat_registered === null) {
+    throw new Rejected('missing_reference', 'document.taxProfileId');
+  }
   requireVatRate(context, order);
   return context.branch_id;
 }
@@ -99,4 +107,12 @@ function requireVatRate(context: Context, order: OrderCreate): void {
     throw error;
   }
   if (expected !== order.vatRateBp) throw new Rejected('vat_rate_mismatch', 'vatRateBp');
+  // เอกสารต้องตรงกับสถานะ VAT ของวันที่ขาย เพราะออกแล้วแก้ไม่ได้
+  const registered = expected !== null;
+  if (context.document_vat_registered !== registered) {
+    throw new Rejected('vat_rate_mismatch', 'document.taxProfileId');
+  }
+  if (order.document.docType === 'tax_abbreviated' && !registered) {
+    throw new Rejected('vat_rate_mismatch', 'document.docType');
+  }
 }

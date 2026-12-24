@@ -5,6 +5,8 @@ import { Rejected } from './handler.ts';
 const TRANSIENT_CLASSES = ['08', '40', '53', '55', '57', '58'];
 /** กำลังสลับไปเครื่องสำรองที่อ่านได้อย่างเดียว */
 const READ_ONLY = '25006';
+/** ไม่มีสิทธิ์ ตาราง คอลัมน์ หรือฟังก์ชัน คือขึ้นรุ่นไม่ครบ ถ้ากัก บิลดีของทุกร้านจะโดนหมด */
+const DEPLOY_ERRORS = ['42501', '42P01', '42703', '42883'];
 
 /** ตารางที่ข้อจำกัดของแถวตรวจยอดเงิน */
 const AMOUNT_TABLES = ['orders', 'order_items', 'payments'];
@@ -15,7 +17,11 @@ export function isTransient(error: unknown): boolean {
     return error instanceof Error && error.message === 'Query read timeout';
   }
   const code = error.code ?? '';
-  return code === READ_ONLY || TRANSIENT_CLASSES.includes(code.slice(0, 2));
+  return (
+    code === READ_ONLY ||
+    DEPLOY_ERRORS.includes(code) ||
+    TRANSIENT_CLASSES.includes(code.slice(0, 2))
+  );
 }
 
 /** แปลงข้อผิดพลาดของฐานข้อมูลเป็นสาเหตุที่กัก คืน null ถ้าไม่ใช่ความผิดของเนื้อหางาน */

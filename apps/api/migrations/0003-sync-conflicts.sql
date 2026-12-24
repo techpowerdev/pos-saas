@@ -32,4 +32,5 @@ ALTER TABLE pos.sync_quarantine
 
 -- อัตรานี้มีกำหนดถึง 30 กันยายน 2570 เมื่ออัตราเปลี่ยนให้เพิ่มแถวใหม่
 INSERT INTO ref.vat_rates (effective_from, rate_bp, source_url)
-VALUES ('2026-10-01', 700, 'https://prd.go.th/main/article/8af09151-c829-41d7-a777-ee31e5c6416e');
+VALUES ('2026-10-01', 700, 'https://prd.go.th/main/article/8af09151-c829-41d7-a777-ee31e5c6416e')
+ON CONFLICT (effective_from) DO NOTHING;
