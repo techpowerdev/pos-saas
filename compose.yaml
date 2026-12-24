@@ -1,0 +1,27 @@
+# ใช้ลองระบบบนเครื่องตัวเองและในชุดทดสอบ รหัสผ่านในไฟล์นี้เป็นค่าสมมติ ห้ามใช้กับระบบจริง
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: pos
+      POSTGRES_PASSWORD: pos-local-only
+      POSTGRES_DB: pos
+    ports: ["127.0.0.1:${DB_PORT:-5432}:5432"]
+    volumes:
+      - db-data:/var/lib/postgresql
+      - ./scripts/db:/scripts:ro
+    healthcheck:
+      # ต่อผ่าน TCP เพราะระหว่างสร้างฐานข้อมูลครั้งแรก PostgreSQL เปิดรับแค่ socket
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pos"]
+      interval: 1s
+      retries: 60
+  app:
+    image: pos-saas
+    build: .
+    environment:
+      DATABASE_URL: postgres://pos:pos-local-only@db:5432/pos
+    ports: ["127.0.0.1:${APP_PORT:-3000}:3000"]
+    depends_on:
+      db: { condition: service_healthy }
+volumes:
+  db-data:
