@@ -1,12 +1,15 @@
 import type { DeviceProfile } from '@pos/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CatalogPage, type Connection } from '../catalog/index.ts';
+import { CatalogPage, type Connection, StockPage, type StockWorker } from '../catalog/index.ts';
 import { Dialog, type LeaveState, TextField } from '../platform/index.ts';
 import { ApiError, api, messageOf } from './api.ts';
+import { DatabaseOpening } from './database-opening.tsx';
 import { deviceStore } from './device-store.ts';
+import { useOwnerApproval } from './owner-approval.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
 import { Form, onlyDigits, useTask } from './screen.tsx';
 import { unlock } from './unlock.ts';
+import { useDeviceDatabase } from './use-device-database.ts';
 
 /** วิธียืนยันตัวใหม่เมื่อสิทธิ์เจ้าของหมดอายุ */
 export type OwnerSignIn =
@@ -78,6 +81,13 @@ export function CatalogTab({ signIn, onEnded, onLeaveStateChange, leave }: Catal
     };
   }, [shopId]);
 
+  const ownerId = signIn.method === 'pin' ? signIn.person.id : null;
+  const worker = useMemo<StockWorker | null>(
+    // เจ้าของที่ใช้เครื่องอยู่ใส่ PIN ตอนเข้าแล้ว จึงไม่ถามซ้ำ
+    () => (ownerId === null ? null : { id: ownerId, role: 'owner', askOwner: async () => ownerId }),
+    [ownerId],
+  );
+
   const finish = (ok: boolean) => {
     for (const resolve of waiting.current.splice(0)) resolve(ok);
     setAsking(false);
@@ -88,6 +98,7 @@ export function CatalogTab({ signIn, onEnded, onLeaveStateChange, leave }: Catal
       <CatalogPage
         connection={connection}
         openDatabase={deviceStore.database}
+        worker={worker}
         onLeaveStateChange={onLeaveStateChange}
         leave={leave}
       />
@@ -107,6 +118,49 @@ export function CatalogTab({ signIn, onEnded, onLeaveStateChange, leave }: Catal
           )}
         </Dialog>
       )}
+    </>
+  );
+}
+
+type StockTabProps = { sellerId: string; onRevoked: () => void };
+
+/** หน้าสินค้าของคนขาย "นับใหม่" ขอ PIN เจ้าของในหน้านี้ */
+export function StockTab({ sellerId, onRevoked }: StockTabProps) {
+  const { database, failed, retry } = useDeviceDatabase();
+  const { askOwner, approvalDialog } = useOwnerApproval();
+  const latest = useRef({ askOwner, onRevoked });
+  useEffect(() => {
+    latest.current = { askOwner, onRevoked };
+  });
+  const connection = useMemo<Connection>(
+    () => ({
+      messageOf,
+      request: async (...args) => {
+        try {
+          return await api.request(...args);
+        } catch (error) {
+          if (error instanceof ApiError && error.code === 'device_revoked') {
+            latest.current.onRevoked();
+          }
+          throw error;
+        }
+      },
+    }),
+    [],
+  );
+  const worker = useMemo<StockWorker>(
+    () => ({
+      id: sellerId,
+      role: 'cashier',
+      askOwner: async (title) => (await latest.current.askOwner({ title }))?.approvedBy ?? null,
+    }),
+    [sellerId],
+  );
+  if (!database) return <DatabaseOpening failed={failed} onRetry={retry} what="รายการสินค้า" />;
+  return (
+    <>
+      <StockPage connection={connection} database={database} worker={worker} />
+      {approvalDialog}
     </>
   );
 }

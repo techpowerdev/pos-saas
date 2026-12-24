@@ -75,6 +75,22 @@ it.each<[Partial<AuditLog>, string]>([
     },
     'แก้สินค้า ลาเต้: เปลี่ยนชื่อเป็น ลาเต้เย็น, หมดชั่วคราว',
   ],
+  [
+    { action: 'stock.receive', after: { name: 'นมสด', unitName: 'ขวด', qtyMilli: 24_000 } },
+    'รับเข้า นมสด 24 ขวด',
+  ],
+  ...[
+    { deltaMilli: -3000, difference: 'ขาดจากระบบ 3' },
+    { deltaMilli: 500, difference: 'เกินจากระบบ 0.5' },
+    { deltaMilli: 0, difference: 'ตรงกับระบบ' },
+    { deltaMilli: 0, superseded: true, difference: 'ไม่เปลี่ยนยอด เพราะมีการนับที่ใหม่กว่าแล้ว' },
+  ].map(({ difference, ...change }): [Partial<AuditLog>, string] => [
+    {
+      action: 'stock.count',
+      after: { name: 'นมสด', unitName: 'ขวด', qtyMilli: 9000, ...change },
+    },
+    `นับใหม่ นมสด 9 ขวด ${difference}`,
+  ]),
   [{ action: 'product.archive', before: { name: 'ลาเต้', barcodes: [] } }, 'เลิกขาย ลาเต้'],
   [
     {

@@ -1,5 +1,5 @@
 import type { AuditLog } from '@pos/core';
-import { formatBaht } from '../platform/index.ts';
+import { formatBaht, formatQuantity } from '../platform/index.ts';
 import { percentText } from './texts.ts';
 
 type Details = Exclude<AuditLog['after'], null>;
@@ -55,6 +55,7 @@ const PRODUCT_FIELDS = {
   unitName: 'หน่วย',
   taxCategory: 'VAT',
   trackStock: 'การตัดสต๊อก',
+  lowStockMilli: 'จำนวนที่เตือนใกล้หมด',
   barcodes: 'บาร์โค้ด',
   modifierGroupIds: 'ตัวเลือก',
 };
@@ -117,6 +118,28 @@ function modifierGroupUpdate(before: Details, after: Details): string {
   return `แก้กลุ่มตัวเลือก ${text(before, 'name')}: ${changes.join(', ') || 'สลับลำดับ'}`;
 }
 
+const stockEntry =
+  (kind: string) =>
+  (_: Details, after: Details): EntryText => {
+    const amount = `${formatQuantity(number(after, 'qtyMilli') ?? 0)} ${text(after, 'unitName')}`;
+    return { what: `${kind} ${text(after, 'name')} ${amount}` };
+  };
+
+/** ส่วนต่างบอกว่าของหายหรือเกินเท่าไรจากที่ระบบคิดไว้ */
+function stockCount(before: Details, after: Details): EntryText {
+  const delta = number(after, 'deltaMilli') ?? 0;
+  const difference =
+    after.superseded === true
+      ? 'ไม่เปลี่ยนยอด เพราะมีการนับที่ใหม่กว่าแล้ว'
+      : delta === 0
+        ? 'ตรงกับระบบ'
+        : `${delta > 0 ? 'เกิน' : 'ขาด'}จากระบบ ${formatQuantity(Math.abs(delta))}`;
+  return {
+    what: `${stockEntry('นับใหม่')(before, after).what} ${difference}`,
+    needsApproval: after.needsApproval === true,
+  };
+}
+
 /** งานที่เพิ่มเรื่องใหม่ในประวัติต้องเพิ่มข้อความที่นี่ด้วย */
 const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText> = {
   'shop.create': (_, after) => ({ what: `เปิดร้าน ${text(after, 'name')}` }),
@@ -154,6 +177,10 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   'modifier_group.archive': (before, after) => ({
     what: `เลิกใช้กลุ่มตัวเลือก ${text(before, 'name')} เอาออกจาก ${number(after, 'affectedProducts') ?? 0} เมนู`,
   }),
+  'stock.receive': stockEntry('รับเข้า'),
+  'stock.waste': stockEntry('ของเสีย'),
+  'stock.own_use': stockEntry('ใช้เอง'),
+  'stock.count': stockCount,
   'order.discount': (_, after) => ({
     what: `ลดราคาบิล ${text(after, 'receiptNo')}`,
     amountSatang: number(after, 'discountSatang'),

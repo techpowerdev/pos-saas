@@ -35,6 +35,12 @@ export {
   readStaff,
   watchShopData,
 } from './shop-data.ts';
+export {
+  type LocalStock,
+  onHandOf,
+  type UnsentStock,
+  useLocalStock,
+} from './stock.ts';
 export { startSync, syncNow } from './sync-loop.ts';
 export { SyncPill } from './sync-pill.tsx';
 export { useSyncStatus } from './use-sync-status.ts';

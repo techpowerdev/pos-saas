@@ -25,6 +25,7 @@ const base: FormValues = {
   unitName: 'แก้ว',
   taxCategory: 'vat',
   trackStock: false,
+  lowStockMilli: null,
   barcodes: ['1111', '2222'],
   modifierGroupIds: [SIZE, SWEET],
 };
@@ -35,6 +36,17 @@ describe('ช่องกรอกกับค่าที่ส่ง', () => {
       const values = { ...base, priceSatang, costSatang: priceSatang };
       expect(checkDraft(draftOf(values), true)).toEqual({ values });
     }
+  });
+
+  it('อ่านจำนวนที่เตือนเฉพาะเมื่อตัดสต๊อก และชิ้นต้องเป็นจำนวนเต็ม', () => {
+    const draft: Draft = { ...draftOf(base), trackStock: true, lowStock: '1,200' };
+    expect(checkDraft(draft, false).values?.lowStockMilli).toBe(1_200_000);
+    expect(checkDraft({ ...draft, lowStock: '' }, false).values?.lowStockMilli).toBe(null);
+    expect(checkDraft({ ...draft, lowStock: '0.5' }, false).errors).toHaveProperty('lowStockMilli');
+    const weighed: Draft = { ...draft, sellBy: 'weight', lowStock: '0.5' };
+    expect(checkDraft(weighed, false).values?.lowStockMilli).toBe(500);
+    const off: Draft = { ...draft, trackStock: false, lowStock: 'x' };
+    expect(checkDraft(off, false).values?.lowStockMilli).toBe(null);
   });
 
   it('ใส่ชื่อและราคาอย่างเดียวได้ และตัดช่องบาร์โค้ดที่ว่าง', () => {

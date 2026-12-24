@@ -36,6 +36,8 @@ import {
 import { ModifierGroupEditor } from './modifier-group-editor.tsx';
 import { ProductModifiers } from './product-modifiers.tsx';
 import { saveProduct } from './save.ts';
+import { StockCard } from './stock-card.tsx';
+import type { StockSource } from './stock-worker.ts';
 import { useTask } from './use-task.ts';
 
 type ProductFormProps = {
@@ -46,6 +48,9 @@ type ProductFormProps = {
   /** จำนวนเมนูที่ใช้แต่ละกลุ่มตัวเลือก */
   groupUses: ReadonlyMap<string, number>;
   vatRegistered: boolean;
+  /** `null` คือยังเปิดข้อมูลในเครื่องไม่เสร็จ */
+  stockSource: StockSource | null;
+  onHandChanged: (product: CatalogProduct, onHandMilli: number) => void;
   offline: boolean;
   /** มาจากข้อมูลในเครื่อง ซึ่งไม่มีต้นทุน จึงดูได้อย่างเดียว */
   stale: boolean;
@@ -71,7 +76,7 @@ const STALE_CODES = new Set([
 type Conflict = { mine: FormValues; latest: CatalogProduct };
 
 export function ProductForm(props: ProductFormProps) {
-  const { categories, modifierGroups, vatRegistered, offline, stale } = props;
+  const { product: saved, categories, modifierGroups, vatRegistered, offline, stale } = props;
   const { client, onLeaveStateChange, reload } = props;
   // ค่าตั้งต้นที่ใช้เทียบว่าผู้ใช้แก้ช่องไหน เปลี่ยนเมื่อรับค่าล่าสุดจากคนอื่นเท่านั้น
   const [base, setBase] = useState(props.product);
@@ -184,6 +189,15 @@ export function ProductForm(props: ProductFormProps) {
           </Button>
         </Notice>
       )}
+      {saved?.trackStock && props.stockSource && (
+        <StockCard
+          product={saved}
+          source={props.stockSource}
+          client={client}
+          messageOf={props.messageOf}
+          onHandChanged={(onHandMilli) => props.onHandChanged(saved, onHandMilli)}
+        />
+      )}
       <form
         className={styles.form}
         noValidate
@@ -294,11 +308,28 @@ export function ProductForm(props: ProductFormProps) {
               )}
               <Switch
                 label="ตัดสต๊อก"
-                hint="ปิดไว้ถ้าทำใหม่ทุกครั้ง หรือเป็นค่าบริการ"
+                hint={
+                  draft.trackStock && base && !base.trackStock
+                    ? 'บันทึกแล้วกด “นับใหม่” ก่อนขาย เพราะที่ขายไประหว่างปิดไว้ไม่ได้ตัดสต๊อก'
+                    : 'ปิดไว้ถ้าทำใหม่ทุกครั้ง หรือเป็นค่าบริการ'
+                }
                 disabled={locked}
                 checked={draft.trackStock}
                 onChange={(trackStock) => set({ trackStock })}
               />
+              {draft.trackStock && (
+                <TextField
+                  label="เตือนเมื่อเหลือไม่เกิน (ถ้ามี)"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  suffix={draft.unitName}
+                  hint="ขึ้นป้าย “ใกล้หมด” ไม่ใส่คือไม่เตือน"
+                  disabled={locked}
+                  value={draft.lowStock}
+                  error={errors.lowStockMilli}
+                  onChange={(event) => set({ lowStock: event.target.value })}
+                />
+              )}
               <Switch
                 label="ขายตามน้ำหนัก"
                 hint={hasModifiers ? 'เอากลุ่มตัวเลือกออกก่อน จึงขายตามน้ำหนักได้' : 'ราคาเป็นบาทต่อกิโลกรัม'}

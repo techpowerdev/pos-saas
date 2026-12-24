@@ -14,11 +14,14 @@ import { readCategories, requireCategory } from './categories.ts';
 import { type CatalogEdit, editCatalog, idParams } from './edit.ts';
 import { readModifierGroups, requireModifierGroups } from './modifier-groups.ts';
 
-type ProductRow = Omit<CatalogProduct, 'rev' | 'priceSatang' | 'costSatang'> & {
+type Amounts = 'rev' | 'priceSatang' | 'costSatang' | 'lowStockMilli' | 'onHandMilli';
+type ProductRow = Omit<CatalogProduct, Amounts> & {
   // PostgreSQL ส่ง bigint มาเป็นข้อความ
   rev: string;
   priceSatang: string;
   costSatang: string | null;
+  lowStockMilli: string | null;
+  onHandMilli: string;
 };
 
 const productNotFound = () => new AppError(404, 'product_not_found', 'สินค้านี้เลิกขายแล้ว');
@@ -29,7 +32,8 @@ async function readProducts(tx: ShopTransaction, id: string | null): Promise<Cat
     `SELECT p.id, p.rev, p.name, p.category_id AS "categoryId", p.sku,
             p.price_satang AS "priceSatang", c.cost_satang AS "costSatang",
             p.sell_by AS "sellBy", p.unit_name AS "unitName", p.tax_category AS "taxCategory",
-            p.track_stock AS "trackStock", p.is_available AS "isAvailable",
+            p.track_stock AS "trackStock", p.low_stock_milli AS "lowStockMilli",
+            p.is_available AS "isAvailable", coalesce(s.on_hand, 0) AS "onHandMilli",
             coalesce(b.barcodes, '{}') AS barcodes, coalesce(g.ids, '{}') AS "modifierGroupIds"
      FROM pos.products p
      LEFT JOIN (SELECT DISTINCT ON (product_id) product_id, cost_satang FROM pos.product_costs
@@ -43,6 +47,9 @@ async function readProducts(tx: ShopTransaction, id: string | null): Promise<Cat
                 FROM pos.product_modifier_groups
                 WHERE archived_at IS NULL AND ($1::uuid IS NULL OR product_id = $1)
                 GROUP BY product_id) g ON g.product_id = p.id
+     LEFT JOIN (SELECT product_id, sum(on_hand_milli) AS on_hand FROM pos.stock_balances
+                WHERE $1::uuid IS NULL OR product_id = $1
+                GROUP BY product_id) s ON s.product_id = p.id
      WHERE p.archived_at IS NULL AND ($1::uuid IS NULL OR p.id = $1)
      ORDER BY p.id`,
     [id],
@@ -52,6 +59,8 @@ async function readProducts(tx: ShopTransaction, id: string | null): Promise<Cat
     rev: Number(row.rev),
     priceSatang: Number(row.priceSatang),
     costSatang: row.costSatang === null ? null : Number(row.costSatang),
+    lowStockMilli: row.lowStockMilli === null ? null : Number(row.lowStockMilli),
+    onHandMilli: Number(row.onHandMilli),
   }));
 }
 
@@ -168,6 +177,7 @@ const COLUMNS = {
   unitName: 'unit_name',
   taxCategory: 'tax_category',
   trackStock: 'track_stock',
+  lowStockMilli: 'low_stock_milli',
   isAvailable: 'is_available',
   barcodes: 'barcodes',
   modifierGroupIds: 'modifier_group_ids',
@@ -215,8 +225,8 @@ export function registerProducts(app: FastifyInstance, database: Database): void
       await checkReferences(tx, id, values);
       await tx.query(
         `INSERT INTO pos.products (shop_id, id, name, category_id, sku, price_satang, sell_by,
-           unit_name, tax_category, track_stock, is_available)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+           unit_name, tax_category, track_stock, is_available, low_stock_milli)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
         [
           shopId,
           id,
@@ -229,6 +239,7 @@ export function registerProducts(app: FastifyInstance, database: Database): void
           values.taxCategory,
           values.trackStock,
           values.isAvailable,
+          values.lowStockMilli,
         ],
       );
       await saveBarcodes(edit, id, values.barcodes);
@@ -296,7 +307,7 @@ export function registerProducts(app: FastifyInstance, database: Database): void
       await tx.query(
         `UPDATE pos.products SET name = $2, category_id = $3, sku = $4, price_satang = $5,
            sell_by = $6, unit_name = $7, tax_category = $8, track_stock = $9, is_available = $10,
-           updated_at = now() WHERE id = $1`,
+           low_stock_milli = $11, updated_at = now() WHERE id = $1`,
         [
           id,
           after.name,
@@ -308,6 +319,7 @@ export function registerProducts(app: FastifyInstance, database: Database): void
           after.taxCategory,
           after.trackStock,
           after.isAvailable,
+          after.lowStockMilli,
         ],
       );
       if (changed.includes('barcodes')) await saveBarcodes(edit, id, after.barcodes);

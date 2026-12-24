@@ -1,6 +1,13 @@
 export { type AccountOptions, registerAccount } from './account.ts';
 export { audit } from './audit.ts';
-export { type Access, anyDeviceOf, type DeviceIdentity, deviceOf, ownerOf } from './identity.ts';
+export {
+  type Access,
+  anyDeviceOf,
+  type DeviceIdentity,
+  deviceOf,
+  memberOf,
+  ownerOf,
+} from './identity.ts';
 export { readShopSettings } from './shop-settings.ts';
 export { logSms, type SendSms } from './sms.ts';
 export { parse, parseQuery } from './validate.ts';

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { textLine } from '../platform/index.ts';
 import { modifierGroupIdsSchema, modifierGroupSchema } from './modifiers.ts';
 import { MAX_PRICE_SATANG } from './price.ts';
+import { MAX_STOCK_MILLI, onHandSchema } from './stock.ts';
 
 /** เครื่องขายรับเฉพาะ UUID ที่ถูกรูปแบบ รหัสที่แอปสร้างจึงต้องตรวจแบบเดียวกัน */
 const id = z.uuid();
@@ -30,6 +31,8 @@ const productFields = z.object({
   unitName: textLine(20, 'กรุณาใส่หน่วย', 'หน่วยยาวเกินไป'),
   taxCategory: z.enum(['vat', 'exempt']),
   trackStock: z.boolean(),
+  /** เตือนว่าใกล้หมดเมื่อเหลือไม่เกินเท่านี้ `null` คือไม่เตือน */
+  lowStockMilli: z.int().min(0).max(MAX_STOCK_MILLI).nullable(),
   isAvailable: z.boolean(),
   barcodes: z
     .array(barcodeSchema)
@@ -52,6 +55,7 @@ export const createProductSchema = z.strictObject({
   unitName: productFields.shape.unitName.default('ชิ้น'),
   taxCategory: productFields.shape.taxCategory.default('vat'),
   trackStock: productFields.shape.trackStock.default(false),
+  lowStockMilli: productFields.shape.lowStockMilli.default(null),
   isAvailable: productFields.shape.isAvailable.default(true),
   barcodes: productFields.shape.barcodes.default([]),
   modifierGroupIds: productFields.shape.modifierGroupIds.default([]),
@@ -68,7 +72,7 @@ export const updateProductSchema = z.union([
     .refine(hasChange, 'ไม่มีอะไรให้แก้'),
 ]);
 
-export const productSchema = productValuesSchema.extend({ id, rev });
+export const productSchema = productValuesSchema.extend({ id, rev, ...onHandSchema.shape });
 
 const categoryName = textLine(60, 'กรุณาใส่ชื่อหมวด', 'ชื่อหมวดยาวเกินไป');
 export const createCategorySchema = z.strictObject({ id, name: categoryName });

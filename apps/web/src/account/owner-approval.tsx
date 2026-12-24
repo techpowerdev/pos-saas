@@ -15,7 +15,8 @@ const REVOKED_TEXT = 'เครื่องนี้ถูกถอดออก�
 export type ApprovalRequest = {
   /** สิ่งที่กำลังจะอนุมัติ เช่น "ลดทั้งบิล 15%" */
   title: string;
-  amountSatang: number;
+  /** ไม่ใส่เมื่อเรื่องนั้นไม่เกี่ยวกับเงิน */
+  amountSatang?: number;
 };
 export type Approval = { approvedBy: string; approvedAt: string };
 
@@ -97,7 +98,9 @@ function ApprovalDialog({ request, onFinish }: ApprovalDialogProps) {
     <Dialog title="ให้เจ้าของใส่ PIN" onClose={() => onFinish(null)}>
       <p ref={subject} tabIndex={-1} className={styles.approval}>
         <span>{request.title}</span>
-        <strong>{formatBaht(request.amountSatang)} บาท</strong>
+        {request.amountSatang !== undefined && (
+          <strong>{formatBaht(request.amountSatang)} บาท</strong>
+        )}
       </p>
       {problem && <Notice tone="error">{problem}</Notice>}
       {owner && (
