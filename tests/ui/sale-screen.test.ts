@@ -1,0 +1,435 @@
+import { fileURLToPath } from 'node:url';
+import axe from 'axe-core';
+import { type Browser, chromium, type Page } from 'playwright';
+import { build, type PreviewServer, preview } from 'vite';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+declare global {
+  /** รหัสที่ตัวอ่านบาร์โค้ดจำลองเห็นในภาพตอนนี้ */
+  var visibleCodes: string[];
+}
+
+const root = fileURLToPath(new URL('../../apps/web', import.meta.url));
+const outDir = fileURLToPath(new URL('../../apps/web/dist/sale-test', import.meta.url));
+let server: PreviewServer;
+let browser: Browser;
+let page: Page;
+const pageErrors: Error[] = [];
+
+beforeAll(async () => {
+  // วัดความเร็วจากแอปแบบที่ปล่อยจริง Vitest ตั้ง NODE_ENV เป็น test ซึ่งทำให้ได้ React แบบตอนพัฒนา
+  vi.stubEnv('NODE_ENV', 'production');
+  await build({
+    root,
+    logLevel: 'error',
+    build: { outDir, rolldownOptions: { input: `${root}/sale-test.html` } },
+  });
+  vi.unstubAllEnvs();
+  server = await preview({ root, logLevel: 'error', build: { outDir }, preview: { port: 0 } });
+  browser = await chromium.launch({
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+  });
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+beforeEach(async () => {
+  pageErrors.length = 0;
+  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(5000);
+  page.on('pageerror', (error) => pageErrors.push(error));
+});
+
+afterEach(async () => {
+  await page.context().close();
+  expect(pageErrors).toEqual([]);
+});
+
+async function open(query = ''): Promise<void> {
+  await page.goto(`${server.resolvedUrls?.local[0]}sale-test.html${query}`);
+  await search().waitFor();
+}
+
+const button = (name: string | RegExp) =>
+  page.getByRole('button', { name, exact: typeof name === 'string' });
+const dialog = (name: string) => page.getByRole('dialog', { name, exact: true });
+const search = () => page.getByRole('textbox', { name: 'ค้นหาสินค้า' });
+const tiles = () => page.getByRole('region', { name: 'สินค้า' }).locator('[class*="grid"] button');
+const tile = (name: string) => tiles().filter({ hasText: name });
+const bill = () => page.getByRole('region', { name: 'บิล' });
+/** แต่ละแถวเป็น ชื่อ ยอด จำนวน */
+const lines = () =>
+  bill()
+    .getByRole('listitem')
+    .evaluateAll((items) =>
+      // biome-ignore lint/performance/useDomNodeTextContent: ต้องการข้อความแยกบรรทัดตามที่เห็นบนจอ
+      items.map((item) => (item as HTMLElement).innerText.split('\n').filter(Boolean).join(' ')),
+    );
+const scan = async (code: string) => {
+  await page.keyboard.type(code);
+  await page.keyboard.press('Enter');
+};
+const pay = (total: string | RegExp) =>
+  button(typeof total === 'string' ? `รับเงิน ${total}` : /^รับเงิน/);
+
+describe('ใส่และแก้บิล', () => {
+  beforeEach(() => open());
+
+  it('แตะซ้ำเพิ่มในแถวเดิม แล้วยอดกับ VAT ตรงกับสูตรกลาง', async () => {
+    await tile('ชาเขียวขวด').click();
+    await tile('ไข่ไก่').click();
+    await tile('ชาเขียวขวด').click();
+    expect(await lines()).toEqual(['ชาเขียวขวด 40.00 2', 'ไข่ไก่ (ฟอง) 5.00 1 ยกเว้น VAT']);
+    await pay('45.00').waitFor();
+    // 40 × 7 ÷ 107 โดยไม่นับสินค้ายกเว้น
+    await bill().getByText('VAT 7% รวมในราคาแล้ว').waitFor();
+    await bill().getByText('2.62', { exact: true }).waitFor();
+    expect(await tile('ชาเขียวขวด').innerText()).toContain('2');
+  });
+
+  it('แก้จำนวน ลบ และย้อนกลับได้ที่ตำแหน่งและจำนวนเดิม', async () => {
+    for (const name of ['โซดา', 'ปลาเส้น', 'สบู่ก้อน']) await tile(name).click();
+    await button('เพิ่มจำนวน ปลาเส้น').click();
+    const before = await lines();
+    await button('ลบ ปลาเส้น').click();
+    expect(await lines()).toEqual(['โซดา 12.00 1', 'สบู่ก้อน 18.00 1']);
+    await button('ย้อนกลับ').click();
+    expect(await lines()).toEqual(before);
+    expect(await button('ย้อนกลับ').count()).toBe(0);
+  });
+
+  it('ขายต่อหลังลบแล้ว ปุ่มย้อนกลับหายไป จึงไม่ทับของที่เพิ่ม', async () => {
+    await tile('โซดา').click();
+    await button('ลบ โซดา').click();
+    await tile('ปลาเส้น').click();
+    expect(await button('ย้อนกลับ').count()).toBe(0);
+    expect(await lines()).toEqual(['ปลาเส้น 10.00 1']);
+  });
+
+  it('ใส่น้ำหนักเป็นกรัม และแยกแถวทุกครั้ง', async () => {
+    for (const digits of ['850', '1200']) {
+      await tile('กล้วยน้ำว้า').click();
+      for (const digit of digits) {
+        await dialog('กล้วยน้ำว้า').getByRole('button', { name: digit, exact: true }).click();
+      }
+      await dialog('กล้วยน้ำว้า').getByRole('button', { name: /^ใส่บิล/ }).click();
+    }
+    expect(await lines()).toEqual([
+      'กล้วยน้ำว้า 29.75 0.850 กก. ยกเว้น VAT',
+      'กล้วยน้ำว้า 42.00 1.200 กก. ยกเว้น VAT',
+    ]);
+  });
+
+  it('บิลยาวเกินจอ เลื่อนให้เห็นแถวที่เพิ่งใส่', async () => {
+    const names = ['น้ำดื่ม', 'โซดา', 'ชาเขียวขวด', 'นมกล่องจืด', 'มันฝรั่งทอด', 'ปลาเส้น', 'สบู่ก้อน'];
+    for (const name of names) {
+      await tile(name).click();
+      await expect
+        .poll(async () => {
+          const row = await bill().getByRole('listitem').last().boundingBox();
+          const button = await pay(/./).boundingBox();
+          return (row?.y ?? 0) + (row?.height ?? 0) < (button?.y ?? 0);
+        })
+        .toBe(true);
+    }
+    expect(await lines()).toHaveLength(names.length);
+  });
+
+  it('สินค้าหมดชั่วคราวเห็นแต่ใส่บิลไม่ได้', async () => {
+    await tile('น้ำส้มคั้น').click({ force: true });
+    expect(await tile('น้ำส้มคั้น').getAttribute('aria-disabled')).toBe('true');
+    expect(await lines()).toEqual([]);
+    expect(await pay('0.00').getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('ค้นหาทุกหมวด ล้างคำค้น และเลือกหมวดได้', async () => {
+    await button('ขนม').click();
+    expect(await tiles().count()).toBe(2);
+    await search().fill('tea-0');
+    await tile('ชาเขียวขวด').waitFor();
+    expect(await tiles().count()).toBe(1);
+    expect(await button('ทั้งหมด').getAttribute('aria-pressed')).toBe('true');
+    await search().fill('ไม่มีสินค้านี้');
+    await button('ล้างคำค้น').click();
+    await tile('ปลาเส้น').waitFor();
+    expect(await search().evaluate((input) => input === document.activeElement)).toBe(true);
+  });
+});
+
+describe('เครื่องสแกน', () => {
+  beforeEach(() => open());
+
+  it('ใช้ได้ทั้งตอนไม่ได้โฟกัสช่องใด และตอนโฟกัสปุ่ม โดยไม่กดปุ่มนั้น', async () => {
+    await scan('8850000000013');
+    await tile('โซดา').click();
+    await scan('8850000000013');
+    await bill().getByText('สแกนแล้ว: น้ำดื่ม 600 มล.').waitFor();
+    expect(await lines()).toEqual(['น้ำดื่ม 600 มล. 14.00 2', 'โซดา 12.00 1']);
+  });
+
+  it('ไม่ทิ้งตัวเลขไว้ในช่องค้นหา และคำที่พิมพ์ค้างยังอยู่', async () => {
+    await search().pressSequentially('สบู่', { delay: 80 });
+    await page.waitForTimeout(100);
+    await scan('8850000000013');
+    await bill().getByText('สแกนแล้ว').waitFor();
+    expect(await search().inputValue()).toBe('สบู่');
+    expect(await lines()).toEqual(['น้ำดื่ม 600 มล. 7.00 1']);
+  });
+
+  it('คนพิมพ์เลขแล้วกด Enter เป็นการค้นหา ไม่ใช่การสแกน', async () => {
+    await search().pressSequentially('8850000000013', { delay: 80 });
+    await search().press('Enter');
+    expect(await search().inputValue()).toBe('8850000000013');
+    expect(await lines()).toEqual([]);
+  });
+
+  it('แป้นพิมพ์ภาษาไทยได้รหัสเดิม', async () => {
+    const thai: Record<string, string> = { 0: 'จ', 1: 'ๅ', 3: '-', 5: 'ถ', 8: 'ค' };
+    await search().focus();
+    const session = await page.context().newCDPSession(page);
+    const keys = [...'8850000000013'].map((digit) => ({
+      code: `Digit${digit}`,
+      key: thai[digit] ?? '',
+    }));
+    // ส่งรวดเดียวโดยไม่รอผลทีละปุ่ม ให้ถี่เหมือนเครื่องสแกน
+    await Promise.all([
+      ...keys.flatMap(({ code, key }) => [
+        session.send('Input.dispatchKeyEvent', { type: 'keyDown', code, key, text: key }),
+        session.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key }),
+      ]),
+      session.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'Enter', key: 'Enter' }),
+    ]);
+    await bill().getByText('สแกนแล้ว: น้ำดื่ม 600 มล.').waitFor();
+    expect(await search().inputValue()).toBe('');
+  });
+
+  it('ไม่พบสินค้า บอกเลข ไม่เปลี่ยนบิล และสแกนชิ้นถัดไปได้เลย', async () => {
+    await tile('โซดา').click();
+    await scan('8859999999999');
+    await dialog('ไม่พบสินค้านี้').getByText('8859999999999').waitFor();
+    expect(await lines()).toEqual(['โซดา 12.00 1']);
+    await scan('8850000000013');
+    await bill().getByText('สแกนแล้ว').waitFor();
+    expect(await dialog('ไม่พบสินค้านี้').count()).toBe(0);
+
+    await scan('8859999999999');
+    await button('ค้นหาด้วยชื่อ').click();
+    await page.waitForFunction(() => document.activeElement?.tagName === 'INPUT');
+  });
+
+  it('สแกนของที่หมดหรือของที่ชั่งน้ำหนัก และสแกนระหว่างใส่น้ำหนัก', async () => {
+    await scan('8850000000020');
+    await bill().getByText('น้ำส้มคั้น หมดชั่วคราว ไม่ได้ใส่บิล').waitFor();
+    await scan('8850000000037');
+    await dialog('กล้วยน้ำว้า').waitFor();
+    await scan('8850000000013');
+    await dialog('กล้วยน้ำว้า').getByText('ใส่น้ำหนักให้เสร็จก่อน').waitFor();
+    expect(await lines()).toEqual([]);
+  });
+});
+
+describe('กล้อง', () => {
+  it('สแกนต่อเนื่อง ถือค้างไว้นับครั้งเดียว และปิดกล้องเมื่อออก', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      globalThis.visibleCodes = [];
+      class FakeDetector {
+        static getSupportedFormats = async () => ['ean_13'];
+        detect = async () => globalThis.visibleCodes.map((rawValue) => ({ rawValue }));
+      }
+      Object.assign(globalThis, { BarcodeDetector: FakeDetector });
+    });
+    const show = (...codes: string[]) =>
+      page.evaluate((now) => {
+        globalThis.visibleCodes = now;
+      }, codes);
+    await open();
+    await button('สแกนด้วยกล้อง').click();
+    await show('8850000000013');
+    await button(/^ดูบิล 1 รายการ/).waitFor();
+    await page.waitForTimeout(2000);
+    await show('012345678905');
+    await button(/^ดูบิล 2 รายการ/).waitFor();
+    await page.screenshot({ path: 'test-results/ui/sale-camera.png' });
+
+    const isLive = await page
+      .locator('video')
+      .evaluateHandle((video) => (video as HTMLVideoElement).srcObject as MediaStream);
+    await button(/^ดูบิล/).click();
+    expect(await isLive.evaluate((stream) => stream.active)).toBe(false);
+    expect(await lines()).toEqual(['น้ำดื่ม 600 มล. 7.00 1', 'โซดา 12.00 1']);
+  });
+
+  it.each([
+    ['เบราว์เซอร์ไม่รองรับ', false, 'เบราว์เซอร์นี้สแกนด้วยกล้องไม่ได้'],
+    ['ไม่ได้รับอนุญาต', true, 'แอปยังไม่ได้รับอนุญาตให้ใช้กล้อง'],
+  ])('%s บอกทางไปต่อ', async (_name, supported, message) => {
+    await page.addInitScript((hasDetector) => {
+      const fakeDetector = Object.assign(function FakeDetector() {}, {
+        getSupportedFormats: async () => ['ean_13'],
+      });
+      Object.assign(globalThis, { BarcodeDetector: hasDetector ? fakeDetector : undefined });
+      navigator.mediaDevices.getUserMedia = async () => {
+        throw new DOMException('', 'NotAllowedError');
+      };
+    }, supported);
+    await open();
+    await button('สแกนด้วยกล้อง').click();
+    await page.getByText(message).waitFor();
+  });
+});
+
+describe('ข้อมูลร้าน', () => {
+  it('ร้านไม่จด VAT ไม่มีบรรทัด VAT', async () => {
+    await open('?shop=no-vat');
+    await tile('ไข่ไก่').click();
+    await pay('5.00').waitFor();
+    expect(await bill().getByText('VAT').count()).toBe(0);
+  });
+
+  it('ไม่มีอัตรา VAT ไม่เดายอดและรับเงินไม่ได้', async () => {
+    await open('?shop=no-rate');
+    await tile('โซดา').click();
+    await page.getByRole('alert').getByText('คิดเงินไม่ได้').waitFor();
+    expect(await pay('–').getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('รับข้อมูลร้านไม่ครบ ยังไม่เปิดหน้าขาย', async () => {
+    await page.goto(`${server.resolvedUrls?.local[0]}sale-test.html?shop=not-ready`);
+    await page.getByText('ยังไม่พร้อมขาย').waitFor();
+    await button('ลองใหม่').click();
+    await page.getByText('ยังไม่พร้อมขาย').waitFor();
+    expect(await search().count()).toBe(0);
+  });
+
+  it('เปิดหน้าไว้แล้วเน็ตหลุด ยังขายได้', async () => {
+    await open();
+    await page.context().setOffline(true);
+    await tile('โซดา').click();
+    await scan('8850000000013');
+    await pay('19.00').click();
+    await dialog('ยังรับเงินไม่ได้').waitFor();
+  });
+});
+
+describe('สินค้า 2,000 รายการ', () => {
+  beforeEach(() => open('?products=2000'));
+
+  it('เลื่อนไปถึงรายการสุดท้ายได้', async () => {
+    const scroller = page.locator('[class*="gridScroll"]');
+    await expect
+      .poll(
+        async () => {
+          await scroller.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+          return tiles().count();
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(2000);
+  });
+
+  it('แตะแล้วจอเปลี่ยนภายใน 100 มิลลิวินาที เมื่อหน่วงซีพียู 6 เท่า', async () => {
+    const session = await page.context().newCDPSession(page);
+    await session.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+    await page.evaluate(() => {
+      const durations: number[] = [];
+      Object.assign(globalThis, { durations });
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          if (entry.name === 'click') durations.push(entry.duration);
+        }
+      }).observe({ type: 'event', durationThreshold: 16 } as PerformanceObserverInit);
+    });
+    for (let index = 0; index < 40; index += 1) {
+      const target = tiles().nth(index % 11);
+      await target.click({ force: true });
+      const popup = page.getByRole('dialog');
+      if (await popup.count()) await popup.getByRole('button', { name: 'ปิด' }).click();
+    }
+    await page.waitForTimeout(300);
+    const slow = await page.evaluate(
+      () => (globalThis as unknown as { durations: number[] }).durations,
+    );
+    slow.sort((a, b) => b - a);
+    console.log(`แตะ 40 ครั้ง จอเปลี่ยนช้าสุด ${slow[0]} มิลลิวินาที ค่ากลาง ${slow[20] ?? 'ไม่เกิน 16'}`);
+    expect(slow.length).toBeGreaterThan(0);
+    // ยอมให้เกินได้ 2 ครั้งใน 40 เพราะเครื่องที่รันชุดทดสอบอาจสะดุดเอง
+    expect(slow[2] ?? 0).toBeLessThanOrEqual(100);
+  });
+});
+
+describe.each([360, 600, 960, 1280])('จอกว้าง %i px', (width) => {
+  it.each(['normal', 'large'])('ตัวหนังสือ %s ไม่ล้น จุดกดใหญ่พอ และผ่าน axe', async (size) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(`?text=${size}`);
+    await page.evaluate(() => document.fonts.ready);
+    const wide = width >= 960;
+
+    const check = async (name: string) => {
+      const { overflowing, small } = await page.evaluate(() => {
+        const label = (element: Element) =>
+          `${element.className} ${element.getAttribute('aria-label') ?? element.textContent}`;
+        const shown = [...document.querySelectorAll('body *')].filter(
+          (element) => element.getClientRects().length > 0,
+        );
+        // แถบหมวดเลื่อนซ้ายขวาได้โดยตั้งใจ
+        const scrolls = (element: Element) =>
+          element.closest('[class*="categories"], [class*="srOnly"]') !== null;
+        return {
+          overflowing: shown
+            .filter(
+              (element) =>
+                !scrolls(element) &&
+                (element.getBoundingClientRect().right > innerWidth + 0.5 ||
+                  (element.tagName !== 'INPUT' &&
+                    element.scrollWidth > element.clientWidth + 1 &&
+                    element.clientWidth > 0)),
+            )
+            .map(label),
+          small: shown
+            .filter((element) => {
+              if (!element.matches('button, input')) return false;
+              const box = element.tagName === 'INPUT' ? element.parentElement : element;
+              const { width, height } = (box ?? element).getBoundingClientRect();
+              return width < 48 || height < 48;
+            })
+            .map(label),
+        };
+      });
+      expect(overflowing, name).toEqual([]);
+      expect(small, name).toEqual([]);
+      await page.evaluate(axe.source);
+      const violations = await page.evaluate(async () => {
+        const runner = (window as unknown as { axe: typeof axe }).axe;
+        const result = await runner.run({ runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] });
+        return result.violations.map(({ id, nodes }) => ({ id, nodes: nodes.map((n) => n.html) }));
+      });
+      expect(violations, name).toEqual([]);
+      await page.screenshot({ path: `test-results/ui/sale-${width}-${size}-${name}.png` });
+    };
+
+    await tile('ผงซักฟอก').click();
+    for (let count = 0; count < 3; count += 1) await tile('ไข่ไก่').click();
+    await tile('หอมแดง').click();
+    await button('5').click();
+    await button('00').click();
+    await check('weight');
+    await button(/^ใส่บิล/).click();
+    await check('products');
+    const columns = await page
+      .locator('[class*="grid"] > [class*="tile"]')
+      .evaluateAll((items) => new Set(items.map((item) => item.getBoundingClientRect().x)).size);
+    if (width === 1280) expect(columns).toBe(size === 'large' ? 3 : 4);
+    if (!wide) expect(columns).toBe(width < 600 ? 2 : 3);
+
+    if (!wide) await button(/^ดูบิล 5 รายการ/).click();
+    await button('ลบ หอมแดง').click();
+    await check('bill');
+    await scan('8859999999999');
+    await dialog('ไม่พบสินค้านี้').waitFor();
+    await check('unknown-code');
+  });
+});

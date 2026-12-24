@@ -1,0 +1,247 @@
+import { calculateBill, findVatRate, MoneyError } from '@pos/core';
+import { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
+import {
+  Button,
+  Dialog,
+  formatBaht,
+  Icon,
+  IconButton,
+  Snackbar,
+  TextField,
+} from '../platform/index.ts';
+import { BillPanel, type Snack, type Totals } from './bill-panel.tsx';
+import { CameraPanel } from './camera-panel.tsx';
+import {
+  addToCart,
+  type CartLine,
+  piecesInCart,
+  quantityByProduct,
+  removeLine,
+  setQuantity,
+} from './cart.ts';
+import { type Catalog, findByBarcode, listProducts, type Product } from './catalog.ts';
+import { ProductGrid } from './product-grid.tsx';
+import styles from './sale.module.css';
+import { useScanner } from './use-scanner.ts';
+import { WeightDialog } from './weight-dialog.tsx';
+
+export type TaxInfo = Omit<Parameters<typeof findVatRate>[0], 'soldAt'>;
+
+type SalePageProps = { catalog: Catalog; tax: TaxInfo };
+
+/** จอกว้างเห็นสินค้ากับบิลพร้อมกัน ส่วนมือถือเห็นทีละส่วน */
+type View = 'products' | 'bill' | 'scan';
+type Popup =
+  | { name: 'weight'; product: Product; scanRejected: boolean }
+  | { name: 'unknown-code'; code: string }
+  | { name: 'payment' };
+
+type Sale = { lines: CartLine[]; message: string | null; beforeRemove: CartLine[] | null };
+const emptySale: Sale = { lines: [], message: null, beforeRemove: null };
+
+const hourMs = 3_600_000;
+
+/** `undefined` คือไม่รู้อัตราของวันนี้ */
+function currentVatRate(hour: number, tax: TaxInfo): number | null | undefined {
+  try {
+    return findVatRate({ soldAt: new Date(hour * hourMs), ...tax });
+  } catch (error) {
+    if (error instanceof MoneyError) return undefined;
+    throw error;
+  }
+}
+
+export function SalePage({ catalog, tax }: SalePageProps) {
+  const [sale, setSale] = useState(emptySale);
+  const [view, setView] = useState<View>('products');
+  const [popup, setPopup] = useState<Popup | null>(null);
+  const [category, setCategory] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const search = useRef<HTMLInputElement>(null);
+
+  const { lines } = sale;
+  // อัตราเปลี่ยนตอนเที่ยงคืนของร้านเท่านั้น จึงหาใหม่ชั่วโมงละครั้งแทนทุกครั้งที่แตะ
+  const hour = Math.floor(Date.now() / hourMs);
+  const vatRateBp = useMemo(() => currentVatRate(hour, tax), [hour, tax]);
+  const totals = useMemo((): Totals => {
+    if (lines.length === 0) return { status: 'empty' };
+    if (vatRateBp === undefined) return { status: 'failed' };
+    return { status: 'ok', bill: calculateBill({ lines, vatRateBp }) };
+  }, [lines, vatRateBp]);
+  const quantities = useMemo(() => quantityByProduct(lines), [lines]);
+  // ให้ตัวอักษรที่พิมพ์ขึ้นก่อน แล้วค่อยกรองสินค้า
+  const wanted = useDeferredValue(query.trim());
+  const products = useMemo(
+    () => listProducts(catalog, category, wanted),
+    [catalog, category, wanted],
+  );
+  const selectedCategory = wanted ? null : category;
+
+  /** ข้อความเดิมหายเมื่อบิลเปลี่ยน การย้อนกลับจึงคืนบิลก่อนลบได้ตรง ๆ โดยไม่ทับของที่เพิ่มทีหลัง */
+  const change = useCallback(
+    (update: (lines: CartLine[]) => CartLine[], message: string | null = null) =>
+      setSale((now) => ({ lines: update(now.lines), message, beforeRemove: null })),
+    [],
+  );
+  const say = (message: string) =>
+    setSale((now) => ({ lines: now.lines, message, beforeRemove: null }));
+  const undo = () =>
+    setSale((now) => (now.beforeRemove ? { ...emptySale, lines: now.beforeRemove } : now));
+
+  const pick = useCallback(
+    (product: Product) => {
+      if (product.sellBy === 'weight') {
+        setPopup({ name: 'weight', product, scanRejected: false });
+      } else change((now) => addToCart(now, product, 1000));
+    },
+    [change],
+  );
+
+  const scan = (code: string) => {
+    if (popup?.name === 'weight') return setPopup({ ...popup, scanRejected: true });
+    const product = findByBarcode(catalog, code);
+    if (!product) return setPopup({ name: 'unknown-code', code });
+    setPopup(null);
+    if (!product.isAvailable) return say(`${product.name} หมดชั่วคราว ไม่ได้ใส่บิล`);
+    if (product.sellBy === 'weight') return pick(product);
+    change((now) => addToCart(now, product, 1000), `สแกนแล้ว: ${product.name}`);
+  };
+  useScanner(scan);
+
+  const clearSearch = () => {
+    setQuery('');
+    search.current?.focus();
+  };
+  const searchByName = () => {
+    setPopup(null);
+    setView('products');
+    // รอให้หน้าต่างปิดก่อน เพราะเบราว์เซอร์คืนโฟกัสให้ปุ่มเดิม
+    requestAnimationFrame(clearSearch);
+  };
+
+  const snack: Snack | null =
+    sale.message === null
+      ? null
+      : { message: sale.message, ...(sale.beforeRemove && { onUndo: undo }) };
+  const openBill = lines.length > 0 && (
+    <div className={`${styles.wideButton} ${styles.phoneOnly}`}>
+      <Button variant="next" onClick={() => setView('bill')}>
+        <span>ดูบิล {piecesInCart(lines)} รายการ</span>
+        {totals.status === 'ok' && (
+          <span className={styles.total}>{formatBaht(totals.bill.totalSatang)}</span>
+        )}
+      </Button>
+    </div>
+  );
+  const phoneSnack = (
+    <div className={styles.phoneOnly}>
+      <Snackbar message={snack?.message ?? null} onUndo={snack?.onUndo} />
+    </div>
+  );
+
+  return (
+    <div className={styles.sale} data-view={view}>
+      {view === 'scan' ? (
+        <section className={styles.scan} aria-label="สแกนด้วยกล้อง">
+          <div>
+            <Button onClick={() => setView('products')}>
+              <Icon name="back" />
+              กลับหน้าขาย
+            </Button>
+          </div>
+          <CameraPanel onCode={scan} />
+          {phoneSnack}
+          {openBill}
+        </section>
+      ) : (
+        <section className={styles.products} aria-label="สินค้า">
+          <div className={styles.tools}>
+            <div className={styles.search}>
+              <TextField
+                ref={search}
+                label="ค้นหาสินค้า"
+                hideLabel
+                icon="search"
+                placeholder="ค้นหาสินค้า"
+                enterKeyHint="search"
+                autoComplete="off"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </div>
+            <IconButton icon="scan" label="สแกนด้วยกล้อง" onClick={() => setView('scan')} />
+          </div>
+          {catalog.categories.length > 0 && (
+            <fieldset className={styles.categories}>
+              <legend className={styles.srOnly}>หมวดสินค้า</legend>
+              {[{ id: null, name: 'ทั้งหมด' }, ...catalog.categories].map(({ id, name }) => (
+                <button
+                  key={id ?? 'all'}
+                  type="button"
+                  className={styles.category}
+                  aria-pressed={selectedCategory === id}
+                  onClick={() => {
+                    setCategory(id);
+                    setQuery('');
+                  }}
+                >
+                  {name}
+                </button>
+              ))}
+            </fieldset>
+          )}
+          <ProductGrid
+            key={`${selectedCategory}/${wanted}`}
+            products={products}
+            quantities={quantities}
+            onPick={pick}
+            onClearSearch={wanted ? clearSearch : null}
+          />
+          {phoneSnack}
+          {openBill}
+        </section>
+      )}
+      <BillPanel
+        lines={lines}
+        totals={totals}
+        snack={snack}
+        onBack={() => setView('products')}
+        onQuantity={(id, qtyMilli) => change((now) => setQuantity(now, id, qtyMilli))}
+        onRemove={(line) =>
+          setSale((now) => ({
+            lines: removeLine(now.lines, line.id),
+            message: `ลบ ${line.name} แล้ว`,
+            beforeRemove: now.lines,
+          }))
+        }
+        onPay={() => setPopup({ name: 'payment' })}
+      />
+      {popup?.name === 'weight' && (
+        <WeightDialog
+          product={popup.product}
+          scanRejected={popup.scanRejected}
+          onClose={() => setPopup(null)}
+          onAdd={(product, qtyMilli) => {
+            setPopup(null);
+            change((now) => addToCart(now, product, qtyMilli));
+          }}
+        />
+      )}
+      {popup?.name === 'unknown-code' && (
+        <Dialog title="ไม่พบสินค้านี้" onClose={() => setPopup(null)}>
+          <p className={styles.code}>{popup.code}</p>
+          <p>ยังไม่มีสินค้าที่ใช้บาร์โค้ดนี้ บิลไม่เปลี่ยน ลองค้นหาด้วยชื่อ หรือสแกนชิ้นถัดไปได้เลย</p>
+          <Button variant="next" onClick={searchByName}>
+            ค้นหาด้วยชื่อ
+          </Button>
+        </Dialog>
+      )}
+      {popup?.name === 'payment' && (
+        <Dialog title="ยังรับเงินไม่ได้" onClose={() => setPopup(null)}>
+          <p>หน้ารับเงินกำลังพัฒนา รายการในบิลยังอยู่ครบ</p>
+          <Button onClick={() => setPopup(null)}>กลับไปที่บิล</Button>
+        </Dialog>
+      )}
+    </div>
+  );
+}
