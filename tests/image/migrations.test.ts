@@ -80,3 +80,22 @@ it('เลิกรอเมื่อตารางถูกใช้งาน�
   await expect(migrate(url, directory)).rejects.toThrow('lock timeout');
   await busy;
 });
+
+it.each(['COMMIT', 'select 1; rollback', '-- ข้อความ\nBEGIN'])(
+  'ไม่รับไฟล์ที่คุม transaction เอง: %s',
+  async (sql) => {
+    await write('0001-a.sql', `CREATE TABLE a (id integer);\n${sql};`);
+    await expect(migrate(url, directory)).rejects.toThrow('ห้ามคุม transaction');
+    expect(await tables()).toEqual([]);
+  },
+);
+
+it('ไม่รับเลขซ้ำหรือเลขย้อนหลัง', async () => {
+  await write('0002-b.sql', 'CREATE TABLE b (id integer);');
+  await migrate(url, directory);
+  await write('0001-late.sql', 'CREATE TABLE late (id integer);');
+  await expect(migrate(url, directory)).rejects.toThrow('0001-late.sql');
+  await rm(join(directory, '0001-late.sql'));
+  await write('0002-c.sql', 'CREATE TABLE c (id integer);');
+  await expect(migrate(url, directory)).rejects.toThrow('เลขซ้ำ');
+});

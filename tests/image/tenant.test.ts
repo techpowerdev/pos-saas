@@ -8,6 +8,7 @@ import {
   cafe,
   grocery,
   idOf,
+  insert,
   insertBill,
   insertBillLine,
   insertRefund,
@@ -16,13 +17,13 @@ import {
   seedShop,
 } from '../fixtures/shops.ts';
 import { compose } from './compose.ts';
-import { connect, databaseUrl, queryAs } from './database.ts';
+import { connect, databaseUrl, queryAs, type Role } from './database.ts';
 
 const cafeId = idOf(cafe, 'shop');
 const groceryId = idOf(grocery, 'shop');
 const openDatabases: Database[] = [];
 
-function open(role: 'pos_app' | 'pos_owner' | 'pos', name = 'pos'): Database {
+function open(role: Role, name = 'pos'): Database {
   const database = createDatabase(databaseUrl(role, name), () => {});
   openDatabases.push(database);
   return database;
@@ -267,19 +268,38 @@ describe('สิทธิ์ของ API', () => {
     });
   });
 
-  it.each(['pos', 'pos_owner'] as const)('ไม่ใช้การเชื่อมต่อของ %s', async (role) => {
-    await expect(open(role).ping()).rejects.toThrow('pos_app');
-  });
+  it.each(['pos', 'pos_owner', 'pos_auth', 'pos_billing'] as const)(
+    'รับเฉพาะ pos_app ไม่รับ %s',
+    async (role) => {
+      await expect(open(role).ping()).rejects.toThrow('pos_app');
+    },
+  );
 
-  it('ไม่ใช้บทบาทที่เป็นสมาชิกของเจ้าของตาราง', async () => {
-    await queryAs('pos', 'pos', 'GRANT pos_owner TO pos_app WITH INHERIT FALSE');
+  it.each(['pos_owner', 'pos_billing'])('ไม่รับ pos_app ที่เป็นสมาชิกของ %s', async (role) => {
+    await queryAs('pos', 'pos', `GRANT ${role} TO pos_app WITH INHERIT FALSE`);
     try {
       await expect(open('pos_app').ping()).rejects.toThrow('pos_app');
     } finally {
-      await queryAs('pos', 'pos', 'REVOKE pos_owner FROM pos_app');
+      await queryAs('pos', 'pos', `REVOKE ${role} FROM pos_app`);
     }
     await open('pos_app').ping();
   });
+});
+
+it('PUBLIC ไม่ได้สิทธิ์ที่ระบบไม่ได้ใช้', async () => {
+  const functions = await queryAs<{ name: string }>(
+    'pos',
+    'pos',
+    `SELECT proname AS name FROM pg_proc WHERE pronamespace = 'pos'::regnamespace
+       AND has_function_privilege('pos_app', oid, 'EXECUTE')`,
+  );
+  expect(functions).toEqual([{ name: 'current_shop' }]);
+  const [database] = await queryAs(
+    'pos',
+    'pos',
+    `SELECT has_database_privilege('pos_app', current_database(), 'TEMPORARY') AS temporary`,
+  );
+  expect(database).toEqual({ temporary: false });
 });
 
 describe('withShop', () => {
@@ -324,6 +344,22 @@ describe('withShop', () => {
       await tx.query('SELECT 1/0').catch(() => {});
     });
     await expect(work).rejects.toThrow('ถูกยกเลิก');
+  });
+
+  it('ไม่ให้คุม transaction เอง แต่ใช้ SAVEPOINT ได้', async () => {
+    for (const sql of ['COMMIT', ' rollback;', 'BEGIN']) {
+      await expect(
+        withShop(pool, cafeId, (tx) => tx.query(sql)),
+        sql,
+      ).rejects.toThrow('ห้ามคุม');
+    }
+    const rows = await withShop(pool, cafeId, async (tx) => {
+      await tx.query('SAVEPOINT attempt');
+      await tx.query('SELECT 1/0').catch(() => {});
+      await tx.query('ROLLBACK TO attempt');
+      return (await tx.query(shopNames)).rows;
+    });
+    expect(rows).toEqual([{ name: cafe.name }]);
   });
 
   it('ไม่รับรหัสร้านที่ไม่ใช่ UUID', async () => {
@@ -435,6 +471,118 @@ describe('กฎของบิล', () => {
       insertRefundLine(tx, grocery, { ...saved, amount: 0 }, 2),
     );
     await expect(add).rejects.toThrow('does not balance');
+  });
+
+  describe('ใบคืนเงิน', () => {
+    const refund = (shop: typeof cafe, orderId: string, amount: number, overrides = {}, qty = 1) =>
+      app().withShop(idOf(shop, 'shop'), (tx) =>
+        insertRefund(tx, shop, { id: randomUUID(), orderId, qty, amount }, overrides),
+      );
+    const tax = (vatable: number, exempt: number, amount: number) => ({
+      vatable_gross_satang: vatable,
+      exempt_satang: exempt,
+      vat_satang: amount,
+    });
+
+    it('ทยอยคืนจนหมดได้ และ VAT รวมเท่าบิลเดิมแม้มีเศษสตางค์', async () => {
+      const { id } = await save(cafe, { lines: [{ unit: 100, qty: 3 }], vat: vat(300, 0, 20) });
+      for (const amount of [7, 6, 7]) await refund(cafe, id, 100, tax(100, 0, amount));
+    });
+
+    it.each([
+      ['VAT มากไป', tax(10_700, 0, 1400), 'wrong vat'],
+      ['VAT ติดลบ', tax(10_700, 0, -5000), 'vat_satang_check'],
+      ['ระบุสินค้ามี VAT เป็นยกเว้น', tax(0, 10_700, 0), 'does not balance'],
+      ['ยอดยกเว้นติดลบ', tax(99_999, -89_299, 700), 'exempt_satang_check'],
+    ])('ไม่รับ%s', async (_name, overrides, reason) => {
+      const { id } = await save(cafe, {
+        lines: [{ unit: 10_700, qty: 2 }],
+        vat: vat(21_400, 0, 1400),
+      });
+      await expect(refund(cafe, id, 10_700, overrides)).rejects.toThrow(reason);
+    });
+
+    it('บิลไม่จด VAT ต้องไม่มียอดภาษีในใบคืน', async () => {
+      const { id } = await save(grocery, { lines: [{ unit: 5000 }] });
+      await expect(refund(grocery, id, 5000, tax(5000, 0, 0))).rejects.toThrow('does not balance');
+    });
+
+    it('ยกเลิกบิลต้องครบทั้งบิลและทำได้ครั้งเดียว', async () => {
+      const kind = { kind: 'void' };
+      const { id } = await save(grocery, { lines: [{ unit: 5000, qty: 2 }] });
+      await expect(refund(grocery, id, 5000, kind)).rejects.toThrow('does not cover');
+      await refund(grocery, id, 10_000, kind, 2);
+      await expect(refund(grocery, id, 10_000, kind, 2)).rejects.toThrow('exceeds order');
+
+      const partly = await save(grocery, { lines: [{ unit: 5000, qty: 2 }] });
+      await refund(grocery, partly.id, 5000);
+      await expect(refund(grocery, partly.id, 5000, kind)).rejects.toThrow('does not cover');
+    });
+  });
+
+  describe('เอกสาร', () => {
+    let docNo = 100;
+    const issue = (orderId: string, row: Record<string, unknown>) => {
+      docNo += 1;
+      return app().withShop(cafeId, (tx) =>
+        insert(tx, 'pos.documents', {
+          shop_id: cafeId,
+          id: randomUUID(),
+          order_id: orderId,
+          series_id: idOf(cafe, 'series'),
+          doc_no: docNo,
+          doc_type: 'tax_abbreviated',
+          tax_profile_id: idOf(cafe, 'taxProfile'),
+          rd_machine_code: 'TEST-0000',
+          issued_at: new Date(),
+          business_date: '2026-12-24',
+          ...row,
+        }),
+      );
+    };
+    const newBill = () => save(cafe, { lines: [{ unit: 10_700 }], vat: vat(10_700, 0, 700) });
+
+    it('บิลหนึ่งใบออกใบอย่างย่อได้ใบเดียว', async () => {
+      const { id } = await newBill();
+      await issue(id, {});
+      await expect(issue(id, {})).rejects.toThrow('documents_one_per_sale');
+    });
+
+    it('ใช้ชุดเลขของเอกสารชนิดอื่นไม่ได้', async () => {
+      const { id } = await newBill();
+      const full = { doc_type: 'tax_full', buyer: {} };
+      await expect(issue(id, full)).rejects.toThrow('series_id');
+    });
+
+    it('อ้างใบคืนเงินหรือใบเดิมของบิลอื่นไม่ได้', async () => {
+      const { id } = await newBill();
+      const slip = {
+        doc_type: 'refund_slip',
+        series_id: idOf(cafe, 'refundSeries'),
+        refund_id: idOf(cafe, 'refund'),
+      };
+      await expect(issue(id, slip)).rejects.toThrow('refund_id');
+
+      const fullSeries = randomUUID();
+      await app().withShop(cafeId, (tx) =>
+        insert(tx, 'pos.doc_series', {
+          shop_id: cafeId,
+          id: fullSeries,
+          register_id: idOf(cafe, 'register'),
+          device_id: idOf(cafe, 'device'),
+          doc_type: 'tax_full',
+          prefix: 'F01A',
+        }),
+      );
+      const full = {
+        doc_type: 'tax_full',
+        series_id: fullSeries,
+        buyer: {},
+        replaces_id: idOf(cafe, 'document'),
+      };
+      await expect(issue(id, full)).rejects.toThrow('replaces_id');
+      await issue(idOf(cafe, 'order'), full);
+    });
   });
 
   it('แก้ข้อมูลผู้เสียภาษีในวันเดียวกันได้ด้วยการเพิ่มแถว', async () => {

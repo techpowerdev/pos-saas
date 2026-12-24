@@ -1,7 +1,7 @@
 import { Client, type QueryResultRow } from 'pg';
 import { DB_PORT } from './compose.ts';
 
-type Role = 'pos' | 'pos_owner' | 'pos_app' | 'pos_auth' | 'pos_billing';
+export type Role = 'pos' | 'pos_owner' | 'pos_app' | 'pos_auth' | 'pos_billing';
 
 /** `pos` คือผู้ดูแลเซิร์ฟเวอร์ใน compose.yaml ใช้เตรียมและตรวจข้อมูลเท่านั้น */
 export const databaseUrl = (role: Role, database = 'pos') =>

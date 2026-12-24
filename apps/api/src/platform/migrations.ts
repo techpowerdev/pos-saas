@@ -7,16 +7,25 @@ const filePattern = /^\d{4}-[a-z0-9-]+\.sql$/;
 /** เลขคงที่ของระบบนี้ ใช้กันการรัน migration ซ้อนกัน */
 const lockKey = 7_032_001;
 
+/** ข้อความ คอมเมนต์ และเนื้อฟังก์ชัน ซึ่งอาจมีคำว่า BEGIN หรือ END ได้ตามปกติ */
+const quotedParts = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"[^"]*"|\$(\w*)\$[\s\S]*?\$\1\$/g;
+const transactionControl = /(?:^|;)\s*(begin|start|commit|end|abort|rollback|prepare)\b/i;
+
 type Migration = { name: string; sql: string; checksum: string };
 
 async function readMigrations(directory: string): Promise<Migration[]> {
   const names = (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort();
   if (names.length === 0) throw new Error('ไม่พบไฟล์ migration');
+  const repeated = names.find((name, i) => name.slice(0, 4) === names[i - 1]?.slice(0, 4));
+  if (repeated) throw new Error(`${repeated}: เลขซ้ำกับไฟล์อื่น`);
   return Promise.all(
     names.map(async (name) => {
       if (!filePattern.test(name)) throw new Error(`${name}: ชื่อต้องเป็นแบบ 0002-add-tables.sql`);
       // Windows อาจเปลี่ยนตัวขึ้นบรรทัดตอน checkout ลายนิ้วมือจึงต้องไม่ขึ้นกับมัน
       const sql = (await readFile(join(directory, name), 'utf8')).replaceAll('\r\n', '\n');
+      if (transactionControl.test(sql.replace(quotedParts, ' '))) {
+        throw new Error(`${name}: ห้ามคุม transaction ในไฟล์ เพราะจะยกเลิกทั้งไฟล์ไม่ได้`);
+      }
       return { name, sql, checksum: createHash('sha256').update(sql).digest('hex') };
     }),
   );
@@ -64,6 +73,10 @@ export async function migrate(connectionString: string, directory: string): Prom
       }
     }
     const pending = migrations.filter(({ name }) => !applied.has(name));
+    // ฐานใหม่กับฐานเดิมต้องรันลำดับเดียวกัน
+    const latest = [...applied.keys()].sort().at(-1) ?? '';
+    const late = pending.find(({ name }) => name < latest);
+    if (late) throw new Error(`${late.name}: เลขต้องมากกว่า ${latest} ที่รันไปแล้ว`);
     for (const migration of pending) await apply(client, migration);
     return pending.map(({ name }) => name);
   } finally {

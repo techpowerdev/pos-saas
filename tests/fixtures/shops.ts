@@ -171,11 +171,12 @@ export async function insertBillLine(
   });
 }
 
-/** ใบคืนเงินของร้านที่ไม่จด VAT หรือบิลที่ไม่มี VAT */
+/** คืนรายการแรกของบิล ถ้าบิลมี VAT ผู้เรียกกำหนดยอดภาษีใน overrides */
 export async function insertRefund(
   tx: ShopTransaction,
   shop: FixtureShop,
-  refund: { id: string; orderId: string; qty: number; amount: number; tax?: Row },
+  refund: { id: string; orderId: string; qty: number; amount: number },
+  overrides: Row = {},
 ): Promise<void> {
   const shopId = idOf(shop, 'shop');
   await insert(tx, 'pos.refunds', {
@@ -195,7 +196,7 @@ export async function insertRefund(
     total_satang: refund.amount,
     method: 'cash',
     payload_hash: 'fixture',
-    ...refund.tax,
+    ...overrides,
   });
   await insertRefundLine(tx, shop, refund, 1);
 }
@@ -324,13 +325,12 @@ export async function seedShop(tx: ShopTransaction, shop: FixtureShop): Promise<
     lines: [{ unit: 10_700 }],
     ...(vat && { vat }),
   });
-  await insertRefund(tx, shop, {
-    id: idOf(shop, 'refund'),
-    orderId: idOf(shop, 'order'),
-    qty: 1,
-    amount: 10_700,
-    ...(vat && { tax: { vatable_gross_satang: 10_700, vat_satang: 700 } }),
-  });
+  await insertRefund(
+    tx,
+    shop,
+    { id: idOf(shop, 'refund'), orderId: idOf(shop, 'order'), qty: 1, amount: 10_700 },
+    vat && { vatable_gross_satang: 10_700, vat_satang: 700 },
+  );
   const document = {
     doc_no: 1,
     order_id: idOf(shop, 'order'),

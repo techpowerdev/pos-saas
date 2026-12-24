@@ -133,6 +133,7 @@ CREATE TABLE pos.doc_series (
   PRIMARY KEY (shop_id, id),
   UNIQUE (shop_id, prefix),
   UNIQUE (shop_id, device_id, doc_type),
+  UNIQUE (shop_id, id, doc_type),                -- ให้เอกสารอ้างชุดเลขพร้อมชนิด
   FOREIGN KEY (shop_id, register_id) REFERENCES pos.registers (shop_id, id),
   FOREIGN KEY (shop_id, device_id)   REFERENCES pos.devices (shop_id, id)
 );
@@ -257,7 +258,7 @@ CREATE TABLE pos.orders (
   service_charge_bp     integer NOT NULL DEFAULT 0 CHECK (service_charge_bp BETWEEN 0 AND 3000),
   service_charge_satang bigint NOT NULL DEFAULT 0 CHECK (service_charge_satang >= 0),
   total_satang          bigint NOT NULL CHECK (total_satang >= 0),
-  vat_rate_bp           integer,                -- NULL = ขายขณะร้านยังไม่จด VAT
+  vat_rate_bp           integer CHECK (vat_rate_bp BETWEEN 0 AND 3000),  -- NULL = ขายขณะร้านยังไม่จด VAT
   vatable_gross_satang  bigint NOT NULL DEFAULT 0,  -- ส่วนที่มี VAT (รวม VAT แล้ว)
   exempt_satang         bigint NOT NULL DEFAULT 0,
   vat_satang            bigint NOT NULL DEFAULT 0,
@@ -334,11 +335,13 @@ CREATE TABLE pos.refunds (
   received_at timestamptz NOT NULL DEFAULT now(),
   line_count integer NOT NULL CHECK (line_count > 0),
   total_satang bigint NOT NULL CHECK (total_satang >= 0),
-  vatable_gross_satang bigint NOT NULL DEFAULT 0, exempt_satang bigint NOT NULL DEFAULT 0,
-  vat_satang bigint NOT NULL DEFAULT 0,
+  vatable_gross_satang bigint NOT NULL DEFAULT 0 CHECK (vatable_gross_satang >= 0),
+  exempt_satang        bigint NOT NULL DEFAULT 0 CHECK (exempt_satang >= 0),
+  vat_satang           bigint NOT NULL DEFAULT 0 CHECK (vat_satang >= 0),
   method text NOT NULL CHECK (method IN ('cash','promptpay','transfer','card')),
   payload_hash text NOT NULL,
   PRIMARY KEY (shop_id, id),
+  UNIQUE (shop_id, id, order_id),               -- ให้รายการคืนและเอกสารอ้างใบคืนพร้อมบิล
   FOREIGN KEY (shop_id, order_id)    REFERENCES pos.orders (shop_id, id),
   FOREIGN KEY (shop_id, register_id) REFERENCES pos.registers (shop_id, id),
   FOREIGN KEY (shop_id, device_id)   REFERENCES pos.devices (shop_id, id),
@@ -353,7 +356,7 @@ CREATE TABLE pos.refund_items (
   qty_milli bigint NOT NULL CHECK (qty_milli > 0), net_satang bigint NOT NULL CHECK (net_satang >= 0),
   restock boolean NOT NULL,
   PRIMARY KEY (shop_id, refund_id, line_no),
-  FOREIGN KEY (shop_id, refund_id)         REFERENCES pos.refunds (shop_id, id),
+  FOREIGN KEY (shop_id, refund_id, order_id) REFERENCES pos.refunds (shop_id, id, order_id),
   FOREIGN KEY (shop_id, order_id, line_no) REFERENCES pos.order_items (shop_id, order_id, line_no)
 );
 CREATE INDEX refund_items_line ON pos.refund_items (shop_id, order_id, line_no);
@@ -371,17 +374,22 @@ CREATE TABLE pos.documents (
   issued_at timestamptz NOT NULL, business_date date NOT NULL,
   PRIMARY KEY (shop_id, id),
   UNIQUE (shop_id, series_id, doc_no),
+  UNIQUE (shop_id, id, order_id),
   UNIQUE (shop_id, replaces_id),                -- ใบหนึ่งถูกออกแทนได้ครั้งเดียว
-  FOREIGN KEY (shop_id, series_id)      REFERENCES pos.doc_series (shop_id, id),
+  UNIQUE (shop_id, refund_id, doc_type),        -- ใบคืนเงินหนึ่งครั้งมีเอกสารแต่ละชนิดได้ใบเดียว
+  -- ชุดเลขต้องเป็นชนิดเดียวกัน ส่วนใบคืนเงินและใบที่ถูกแทนต้องเป็นของบิลเดียวกัน
+  FOREIGN KEY (shop_id, series_id, doc_type)   REFERENCES pos.doc_series (shop_id, id, doc_type),
   FOREIGN KEY (shop_id, order_id)       REFERENCES pos.orders (shop_id, id),
-  FOREIGN KEY (shop_id, refund_id)      REFERENCES pos.refunds (shop_id, id),
-  FOREIGN KEY (shop_id, replaces_id)    REFERENCES pos.documents (shop_id, id),
+  FOREIGN KEY (shop_id, refund_id, order_id)   REFERENCES pos.refunds (shop_id, id, order_id),
+  FOREIGN KEY (shop_id, replaces_id, order_id) REFERENCES pos.documents (shop_id, id, order_id),
   FOREIGN KEY (shop_id, tax_profile_id) REFERENCES pos.shop_tax_profiles (shop_id, id),
   CHECK (doc_type NOT IN ('tax_abbreviated','tax_full') OR rd_machine_code IS NOT NULL),
   CHECK (doc_type <> 'tax_full' OR buyer IS NOT NULL),
   CHECK ((doc_type IN ('refund_slip','credit_note')) = (refund_id IS NOT NULL)),
   CHECK (replaces_id IS NULL OR doc_type = 'tax_full')
 );
+-- บิลหนึ่งใบออกใบเสร็จหรือใบอย่างย่อได้ใบเดียว พิมพ์ซ้ำใช้เลขเดิม
+CREATE UNIQUE INDEX documents_one_per_sale ON pos.documents (shop_id, order_id) WHERE doc_type IN ('receipt','tax_abbreviated');
 CREATE INDEX documents_by_order ON pos.documents (shop_id, order_id);
 CREATE INDEX documents_by_day   ON pos.documents (shop_id, business_date, doc_type);
 
@@ -545,27 +553,47 @@ CREATE CONSTRAINT TRIGGER order_balanced AFTER INSERT ON pos.orders      DEFERRA
 CREATE CONSTRAINT TRIGGER order_balanced AFTER INSERT ON pos.order_items DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pos.check_order();
 CREATE CONSTRAINT TRIGGER order_balanced AFTER INSERT ON pos.payments    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pos.check_order();
 
--- 4) ตรวจตอน commit: คืนรวมกันทุกครั้งต้องไม่เกินบิลเดิม (ล็อกตามบิล กันสองเครื่องคืนพร้อมกัน)
+-- 4) ตรวจตอน commit: ใบคืนตรงกับรายการของมัน และทุกใบรวมกันไม่เกินบิลเดิม (ล็อกตามบิล กันสองเครื่องคืนพร้อมกัน)
 CREATE FUNCTION pos.check_refund() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
-DECLARE r pos.refunds; o pos.orders; s record; rid uuid;
+DECLARE r pos.refunds; o pos.orders; s record; t record; rid uuid; vatable_left bigint;
 BEGIN
   IF TG_TABLE_NAME = 'refunds' THEN rid := NEW.id; ELSE rid := NEW.refund_id; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended(NEW.order_id::text, 0));
   SELECT * INTO r FROM pos.refunds WHERE shop_id = NEW.shop_id AND id = rid;
   SELECT * INTO o FROM pos.orders  WHERE shop_id = NEW.shop_id AND id = r.order_id;
-  SELECT count(*) n, coalesce(sum(net_satang),0) net, bool_and(order_id = r.order_id) same INTO s
-    FROM pos.refund_items WHERE shop_id = NEW.shop_id AND refund_id = rid;
-  IF s.same IS DISTINCT FROM true OR s.n <> r.line_count OR s.net <> r.total_satang
-     OR (o.vat_rate_bp IS NOT NULL AND r.vatable_gross_satang + r.exempt_satang <> r.total_satang) THEN
+  SELECT count(*) n, coalesce(sum(ri.net_satang),0) net,
+         coalesce(sum(ri.net_satang) FILTER (WHERE oi.tax_category = 'vat'),0) vatable INTO s
+    FROM pos.refund_items ri JOIN pos.order_items oi USING (shop_id, order_id, line_no)
+    WHERE ri.shop_id = NEW.shop_id AND ri.refund_id = rid;
+  IF r.id IS NULL OR o.id IS NULL OR s.n <> r.line_count OR s.net <> r.total_satang
+     OR r.vatable_gross_satang <> (CASE WHEN o.vat_rate_bp IS NULL THEN 0 ELSE s.vatable END)
+     OR r.exempt_satang        <> (CASE WHEN o.vat_rate_bp IS NULL THEN 0 ELSE s.net - s.vatable END) THEN
     RAISE EXCEPTION 'refund % does not balance', rid USING ERRCODE = 'check_violation';
   END IF;
+
   IF EXISTS (
     SELECT 1 FROM pos.order_items oi JOIN pos.refund_items ri USING (shop_id, order_id, line_no)
     WHERE oi.shop_id = NEW.shop_id AND oi.order_id = r.order_id
     GROUP BY oi.line_no, oi.qty_milli, oi.net_satang
-    HAVING sum(ri.qty_milli) > oi.qty_milli OR sum(ri.net_satang) > oi.net_satang)
-   OR (SELECT sum(vat_satang) FROM pos.refunds WHERE shop_id = NEW.shop_id AND order_id = r.order_id) > o.vat_satang THEN
+    HAVING sum(ri.qty_milli) > oi.qty_milli OR sum(ri.net_satang) > oi.net_satang) THEN
     RAISE EXCEPTION 'refund % exceeds order', rid USING ERRCODE = 'check_violation';
+  END IF;
+
+  -- VAT ที่คืนสะสม = VAT ของบิล ลบ VAT ของยอดที่เหลือ ทยอยคืนกี่ครั้งเศษสตางค์ก็รวมได้เท่าบิลเดิม
+  SELECT count(*) n, bool_or(kind = 'void') voided, sum(vatable_gross_satang) vatable, sum(vat_satang) vat INTO t
+    FROM pos.refunds WHERE shop_id = NEW.shop_id AND order_id = r.order_id;
+  vatable_left := o.vatable_gross_satang - t.vatable;
+  IF t.vat <> (CASE WHEN o.vat_rate_bp IS NULL THEN 0 ELSE
+       o.vat_satang - (2 * vatable_left * o.vat_rate_bp + 10000 + o.vat_rate_bp) / (2 * (10000 + o.vat_rate_bp)) END) THEN
+    RAISE EXCEPTION 'refund % has wrong vat', rid USING ERRCODE = 'check_violation';
+  END IF;
+
+  -- void คือยกเลิกทั้งบิล จึงต้องเป็นใบคืนใบเดียวและครบทุกรายการ
+  IF t.voided AND (t.n > 1 OR EXISTS (
+    SELECT 1 FROM pos.order_items oi LEFT JOIN pos.refund_items ri USING (shop_id, order_id, line_no)
+    WHERE oi.shop_id = NEW.shop_id AND oi.order_id = r.order_id
+      AND (ri.qty_milli, ri.net_satang) IS DISTINCT FROM (oi.qty_milli, oi.net_satang))) THEN
+    RAISE EXCEPTION 'void % does not cover order', rid USING ERRCODE = 'check_violation';
   END IF;
   RETURN NULL;
 END $$;
@@ -586,6 +614,11 @@ END $$;
 -- ============================================================================
 -- สิทธิ์: บิล เอกสาร สต๊อก และประวัติ เพิ่มได้อย่างเดียว ไม่มีใครใน API แก้หรือลบได้
 -- ============================================================================
+-- ฟังก์ชันใหม่ต้องให้สิทธิ์เองเป็นรายตัว
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA pos FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION pos.current_shop() TO pos_app;
+
 GRANT USAGE ON SCHEMA pos, ref TO pos_app;
 GRANT SELECT ON ref.vat_rates TO pos_app;
 GRANT SELECT ON ALL TABLES IN SCHEMA pos TO pos_app;
