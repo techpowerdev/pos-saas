@@ -243,12 +243,18 @@ describe('ใช้ตอนไม่มีเน็ต', () => {
     page = await context.newPage();
     await page.goto(`http://localhost:${port}/storage-test.html`);
     const states = await page.evaluate(async () => {
-      const registration = await navigator.serviceWorker.register('/sw.js');
-      const worker = registration.installing;
-      if (!worker) return 'ไม่ได้ติดตั้งใหม่';
-      return new Promise((resolve) => {
-        worker.addEventListener('statechange', () => resolve(worker.state));
-      });
+      // แอปสั่งติดตั้งเองตอนเปิดหน้า รอบนั้นอาจเพิ่งล้มพอดีและยังเก็บไม่เสร็จ จึงสั่งใหม่จนเห็นตัวที่กำลังติดตั้ง
+      for (;;) {
+        const registration = await navigator.serviceWorker.register('/sw.js');
+        const worker = registration.installing;
+        if (worker) {
+          return new Promise((resolve) => {
+            worker.addEventListener('statechange', () => resolve(worker.state));
+          });
+        }
+        if (registration.waiting || registration.active) return 'ติดตั้งแล้ว';
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
     });
     expect(states).toBe('redundant');
 
