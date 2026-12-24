@@ -1,4 +1,3 @@
-import type { CatalogProduct } from '@pos/core';
 import type { BrowserContext, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeApi, pairingCode, smsCode } from './fake-api.ts';
@@ -67,11 +66,15 @@ async function setOnline(online: boolean) {
   await context.setOffline(!online);
 }
 
-function fillShop(): { latte: CatalogProduct; coffee: string; menu: string } {
+function fillShop() {
   api.catalog.vatRegistered = true;
   const coffee = api.addCategory('กาแฟ');
   const bakery = api.addCategory('เบเกอรี่');
   const menu = api.addCategory('เมนูแนะนำ');
+  const size = api.addModifierGroup('ขนาด', [
+    ['แก้วเล็ก', 0],
+    ['แก้วใหญ่', 1000],
+  ]);
   const latte = api.addProduct({
     name: 'ลาเต้เย็น',
     categoryId: coffee,
@@ -80,6 +83,7 @@ function fillShop(): { latte: CatalogProduct; coffee: string; menu: string } {
     unitName: 'แก้ว',
     sku: 'CF-02',
     barcodes: ['8850000000013'],
+    modifierGroupIds: [size.id],
   });
   api.addProduct({ name: 'ครัวซองต์เนยสด', categoryId: bakery, priceSatang: 7500 });
   api.addProduct({
@@ -89,7 +93,7 @@ function fillShop(): { latte: CatalogProduct; coffee: string; menu: string } {
     unitName: 'กก.',
     isAvailable: false,
   });
-  return { latte, coffee, menu };
+  return { latte, coffee, menu, size };
 }
 
 describe('เพิ่มสินค้า', () => {
@@ -470,6 +474,162 @@ describe('หมวด', () => {
   });
 });
 
+describe('ตัวเลือกเมนู', () => {
+  const group = (name: string) => api.catalog.modifierGroups.find((item) => item.name === name);
+  const option = (n: number) => field(`ตัวเลือกที่ ${n}`);
+  const price = (n: number) => field('บวกเพิ่ม').nth(n - 1);
+  const saveGroup = () => button('บันทึกกลุ่ม').click();
+  const closed = () => dialog().waitFor({ state: 'detached' });
+  const openGroups = async () => {
+    await openCatalog();
+    await button('ตัวเลือกเมนู').click();
+    await heading('ตัวเลือกเมนู').waitFor();
+  };
+
+  it('สร้างกลุ่มจากหน้าสินค้าโดยค่าที่กรอกไว้ไม่หาย คำตอบหายแล้วกดซ้ำได้กลุ่มเดียว', async () => {
+    fillShop();
+    await openCatalog();
+    await button(/^ลาเต้เย็น/).click();
+    await field('ราคาขาย (รวม VAT)').fill('70');
+    expect(await toggle('ขายตามน้ำหนัก').isDisabled()).toBe(true);
+    await button('เพิ่มกลุ่มตัวเลือก').click();
+    await button('สร้างกลุ่มใหม่').click();
+    await saveGroup();
+    await dialog().getByText('กรุณาใส่ชื่อกลุ่ม').waitFor();
+
+    await field('ชื่อกลุ่ม').fill('ความหวาน');
+    await toggle('ต้องเลือก').click();
+    await option(1).fill('หวานน้อย');
+    await option(2).fill('หวานปกติ');
+    await price(2).fill('x');
+    await saveGroup();
+    await dialog().getByText('ใส่เป็นตัวเลขไม่เกิน').waitFor();
+    await price(2).fill('');
+    await field('หน้าขายเลือกไว้ให้').selectOption('หวานปกติ');
+    await button('เพิ่มตัวเลือก').click();
+    api.loseReplyTo = 'POST /v1/modifier-groups';
+    await saveGroup();
+    await dialog().getByText('เน็ตหลุด').waitFor();
+    await dialog().getByText('เน็ตหลุด').waitFor({ state: 'detached', timeout: 15_000 });
+    await saveGroup();
+    await closed();
+    expect(group('ความหวาน')).toMatchObject({
+      minSelect: 1,
+      maxSelect: 1,
+      modifiers: [
+        { name: 'หวานน้อย', priceSatang: 0, isDefault: false },
+        { name: 'หวานปกติ', priceSatang: 0, isDefault: true },
+      ],
+    });
+    expect(api.catalog.modifierGroups).toHaveLength(2);
+
+    expect(await field('ราคาขาย (รวม VAT)').inputValue()).toBe('70');
+    await button('เลื่อนขึ้น ความหวาน').click();
+    await save();
+    await page.getByText('บันทึก ลาเต้เย็น แล้ว').waitFor();
+    expect(saved('ลาเต้เย็น')).toMatchObject({
+      priceSatang: 7000,
+      modifierGroupIds: [group('ความหวาน')?.id, group('ขนาด')?.id],
+    });
+  });
+
+  it('ใช้กลุ่มเดิมกับอีกเมนู แก้ราคาครั้งเดียว แล้วเลิกใช้กลุ่ม', async () => {
+    const { size } = fillShop();
+    await openCatalog();
+    await button(/^ครัวซองต์เนยสด/).click();
+    await button('เพิ่มกลุ่มตัวเลือก').click();
+    await dialog().getByRole('button', { name: /^ขนาด/ }).click();
+    await save();
+    await page.getByText('บันทึก ครัวซองต์เนยสด แล้ว').waitFor();
+
+    await button('ตัวเลือกเมนู').click();
+    await row('ขนาด').getByText('ใช้กับ 2 เมนู').waitFor();
+    await button('แก้ ขนาด').click();
+    await dialog().getByText('ใช้กับ 2 เมนู').waitFor();
+    await price(2).fill('15.50');
+    await button('หมด แก้วเล็ก').click();
+    await button('เลื่อนขึ้น แก้วใหญ่').click();
+    await toggle('เลือกได้หลายอย่าง').click();
+    await saveGroup();
+    await closed();
+    expect(group('ขนาด')).toMatchObject({
+      maxSelect: 20,
+      modifiers: [
+        { name: 'แก้วใหญ่', priceSatang: 1550, isDefault: false },
+        { name: 'แก้วเล็ก', isAvailable: false, isDefault: true },
+      ],
+    });
+    await row('ขนาด').getByText('แก้วใหญ่ +15.50').waitFor();
+
+    await button('แก้ ขนาด').click();
+    await button('เลิกใช้กลุ่มนี้').click();
+    await dialog().getByText('หายจาก 2 เมนู').waitFor();
+    await button('เลิกใช้').click();
+    await page.getByText('ยังไม่มีกลุ่มตัวเลือก').waitFor();
+    expect(api.catalog.products.some((item) => item.modifierGroupIds.includes(size.id))).toBe(
+      false,
+    );
+  });
+
+  it('มีคนแก้กลุ่มก่อน เห็นสิ่งที่ต่าง แล้วบันทึกโดยไม่ทับตัวเลือกที่ไม่ได้แก้', async () => {
+    const { size } = fillShop();
+    await openGroups();
+    await button('แก้ ขนาด').click();
+    await price(2).fill('12');
+    api.editModifierGroup(size.id, {
+      modifiers: size.modifiers.map((item) => ({
+        ...item,
+        priceSatang: item.priceSatang + 500,
+      })),
+    });
+    await saveGroup();
+    await page.getByText('มีคนแก้กลุ่มนี้ก่อนคุณบันทึก').waitFor();
+    const cells = await dialog().getByRole('row').allInnerTexts();
+    expect(cells.slice(1).map((text) => text.split('\t').map((cell) => cell.trim()))).toEqual([
+      ['แก้วเล็ก', 'ไม่ได้แก้', 'แก้วเล็ก +5.00 เลือกไว้ให้'],
+      ['แก้วใหญ่', 'แก้วใหญ่ +12.00', 'แก้วใหญ่ +15.00'],
+    ]);
+    await button('กลับไปตรวจแล้วบันทึก').click();
+    expect(await price(1).inputValue()).toBe('5.00');
+    await saveGroup();
+    await closed();
+    expect(group('ขนาด')?.modifiers.map((item) => item.priceSatang)).toEqual([500, 1200]);
+  });
+
+  it('ปิดหน้าต่างก่อนบันทึก ถามก่อนทิ้ง', async () => {
+    fillShop();
+    await openGroups();
+    await button('แก้ ขนาด').click();
+    await field('ชื่อกลุ่ม').fill('ไซซ์');
+    await button('ปิด').click();
+    await button('อยู่หน้านี้ต่อ').click();
+    expect(await field('ชื่อกลุ่ม').inputValue()).toBe('ไซซ์');
+    await page.keyboard.press('Escape');
+    await button('ทิ้งที่แก้แล้วออก').click();
+    await closed();
+    expect(patches()).toBe(0);
+    await button('แก้ ขนาด').click();
+    await button('ปิด').click();
+    await closed();
+  });
+
+  it('อีกคนเลิกใช้กลุ่มที่กำลังผูก บอกให้เอาออก และค่าอื่นยังอยู่', async () => {
+    const { size } = fillShop();
+    await openCatalog();
+    await button(/^ครัวซองต์เนยสด/).click();
+    await field('ราคาขาย (รวม VAT)').fill('80');
+    await button('เพิ่มกลุ่มตัวเลือก').click();
+    await dialog().getByRole('button', { name: /^ขนาด/ }).click();
+    api.archiveModifierGroup(size.id);
+    await save();
+    await page.getByRole('alert').getByText('กรุณาเอาออก').waitFor();
+    await button('เอาออก กลุ่มที่เลิกใช้แล้ว').click();
+    await save();
+    await page.getByText('บันทึก ครัวซองต์เนยสด แล้ว').waitFor();
+    expect(saved('ครัวซองต์เนยสด')).toMatchObject({ priceSatang: 8000, modifierGroupIds: [] });
+  });
+});
+
 describe('ไม่มีเน็ตและสิทธิ์หมดอายุ', () => {
   /** ใส่สินค้าลงเครื่องแทนการดึงจากเซิร์ฟเวอร์ ซึ่งเป็นงาน A4 */
   const fillDevice = async () => {
@@ -488,7 +648,28 @@ describe('ไม่มีเน็ตและสิทธิ์หมดอา�
       const { deviceId, shopId } = await database.requireDevice();
       const rows = shopData('vat', deviceId, 0);
       const shops = rows.shops.map((shop) => ({ ...shop, id: shopId }));
-      await applyPull(database, { ...rows, shopId, shops });
+      // กลุ่มตัวเลือกของโซดา
+      const row = { rev: 0, archivedAt: null, sortOrder: 1 };
+      const [groupId, modifierId] = [crypto.randomUUID(), crypto.randomUUID()];
+      const productId = rows.products.find(({ name }) => name === 'โซดา')?.id ?? '';
+      await applyPull(database, {
+        ...rows,
+        shopId,
+        shops,
+        modifierGroups: [{ ...row, id: groupId, name: 'น้ำแข็ง', minSelect: 0, maxSelect: 1 }],
+        modifiers: [
+          {
+            ...row,
+            id: modifierId,
+            groupId,
+            name: 'ไม่ใส่',
+            priceSatang: 0,
+            isDefault: false,
+            isAvailable: true,
+          },
+        ],
+        productModifierGroups: [{ ...row, productId, groupId }],
+      });
       database.close();
     });
   };
@@ -513,6 +694,7 @@ describe('ไม่มีเน็ตและสิทธิ์หมดอา�
     await heading('โซดา').waitFor();
     expect(await field('ชื่อสินค้า').isDisabled()).toBe(true);
     expect(await field('ต้นทุน').inputValue()).toBe('ดูได้เมื่อมีเน็ต');
+    await row('น้ำแข็ง').getByText('ไม่ใส่').waitFor();
     expect(await button('บันทึก').getAttribute('aria-disabled')).toBe('true');
     await expectAccessible(page);
     await page.screenshot({
@@ -684,21 +866,21 @@ describe.each([
   [600, 'large'],
   [960, 'large'],
   [1280, 'normal'],
-] as const)('จอกว้าง %i px ตัวหนังสือ %s', (width, size) => {
+] as const)('จอกว้าง %i px ตัวหนังสือ %s', (width, textSize) => {
   it('ทุกหน้าไม่ล้นและผ่านตัวตรวจการเข้าถึง', async () => {
-    const { latte } = fillShop();
+    const { latte, size } = fillShop();
     await page.setViewportSize({ width, height: 800 });
     const look = async (name: string) => {
       await page.evaluate(() => document.fonts.ready);
       await expectAccessible(page);
-      const path = `test-results/ui/catalog-${width}-${size}-${name}.png`;
+      const path = `test-results/ui/catalog-${width}-${textSize}-${name}.png`;
       await page.screenshot({ path, fullPage: name !== 'conflict' });
     };
     await openCatalog();
     await row('ลาเต้เย็น').waitFor();
     await page.evaluate((value) => {
       document.documentElement.dataset.textSize = value;
-    }, size);
+    }, textSize);
     await look('list');
     await button('จัดการหมวด').click();
     await look('categories');
@@ -706,6 +888,22 @@ describe.each([
     await look('edit-category');
     await button('เลิกใช้หมวดนี้').click();
     await look('archive-category');
+    await button('ปิด').click();
+    await page.getByRole('main').getByRole('button', { name: 'สินค้า', exact: true }).click();
+
+    await button('ตัวเลือกเมนู').click();
+    await look('modifiers');
+    await button('แก้ ขนาด').click();
+    await look('edit-modifiers');
+    await field('ชื่อกลุ่ม').fill('ขนาดแก้วเครื่องดื่มเย็น');
+    api.editModifierGroup(size.id, { maxSelect: 20 });
+    await button('บันทึกกลุ่ม').click();
+    await page.getByText('มีคนแก้กลุ่มนี้ก่อนคุณบันทึก').waitFor();
+    await look('modifiers-conflict');
+    await button('ทิ้งที่แก้ ใช้ค่าล่าสุด').click();
+    await button('เลิกใช้กลุ่มนี้').click();
+    await look('archive-modifiers');
+    await button('ปิด').last().click();
     await button('ปิด').click();
     await page.getByRole('main').getByRole('button', { name: 'สินค้า', exact: true }).click();
 

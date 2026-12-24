@@ -1,16 +1,14 @@
-import type { Catalog, CatalogProduct } from '@pos/core';
+import type { Catalog, CatalogModifierGroup, CatalogProduct } from '@pos/core';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Button, Notice, Snackbar } from '../platform/index.ts';
+import { Button, type LeaveState, Notice, Snackbar } from '../platform/index.ts';
 import type { DeviceDatabase } from '../sync/index.ts';
 import styles from './catalog.module.css';
 import { CategoryPage } from './category-page.tsx';
 import { type Connection, codeOf, createClient } from './connection.ts';
 import { readLocalCatalog } from './local-catalog.ts';
+import { countUses, ModifierGroupPage } from './modifier-group-page.tsx';
 import { ProductForm } from './product-form.tsx';
 import { ProductList } from './product-list.tsx';
-
-/** `saving` คือส่งไปแล้วแต่ยังไม่รู้ผล ออกตอนนี้ค่าอาจถูกบันทึกแล้ว */
-export type LeaveState = 'clean' | 'edited' | 'saving';
 
 type CatalogPageProps = {
   connection: Connection;
@@ -23,7 +21,9 @@ type CatalogPageProps = {
 };
 
 type Loaded = { catalog: Catalog; source: 'server' | 'device' };
-type View = { name: 'list' | 'categories' } | { name: 'product'; product: CatalogProduct | null };
+type View =
+  | { name: 'list' | 'categories' | 'modifiers' }
+  | { name: 'product'; product: CatalogProduct | null };
 
 /** ลองใหม่เองระหว่างที่ไปไม่ถึงเซิร์ฟเวอร์ เพราะเบราว์เซอร์รู้แค่ว่ามีสัญญาณ ไม่รู้ว่าใช้ได้จริง */
 const RETRY_MS = 10_000;
@@ -135,6 +135,14 @@ export function CatalogPage(props: CatalogPageProps) {
       products: [...now.products.filter((item) => item.id !== id), ...(product ? [product] : [])],
     }));
 
+  const replaceGroup = (group: CatalogModifierGroup) =>
+    change((now) => ({
+      ...now,
+      modifierGroups: now.modifierGroups.some(({ id }) => id === group.id)
+        ? now.modifierGroups.map((item) => (item.id === group.id ? group : item))
+        : [...now.modifierGroups, group],
+    }));
+
   return (
     <>
       <div className={styles.page} hidden={!isList}>
@@ -148,6 +156,7 @@ export function CatalogPage(props: CatalogPageProps) {
           messageOf={connection.messageOf}
           onOpen={(product) => open({ name: 'product', product })}
           onCategories={() => open({ name: 'categories' })}
+          onModifiers={() => open({ name: 'modifiers' })}
           onChanged={(product) => replace(product.id, product)}
           reload={load}
         />
@@ -164,6 +173,17 @@ export function CatalogPage(props: CatalogPageProps) {
           onBack={close}
         />
       )}
+      {view.name === 'modifiers' && (
+        <ModifierGroupPage
+          catalog={catalog}
+          offline={offline}
+          client={client}
+          messageOf={connection.messageOf}
+          onChanged={replaceGroup}
+          reload={load}
+          onBack={close}
+        />
+      )}
       {view.name === 'product' && (
         <ProductForm
           // ข้อมูลในเครื่องไม่มีต้นทุน เมื่อได้ข้อมูลจากเซิร์ฟเวอร์แล้วจึงเริ่มหน้าใหม่
@@ -172,6 +192,9 @@ export function CatalogPage(props: CatalogPageProps) {
             catalog.products.find(({ id }) => id === view.product?.id) ?? view.product ?? null
           }
           categories={catalog.categories}
+          modifierGroups={catalog.modifierGroups}
+          groupUses={countUses(catalog.products)}
+          onGroupChanged={replaceGroup}
           vatRegistered={catalog.vatRegistered}
           offline={offline}
           stale={source === 'device'}

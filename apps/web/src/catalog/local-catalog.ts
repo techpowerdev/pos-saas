@@ -9,10 +9,14 @@ export async function readLocalCatalog(database: DeviceDatabase): Promise<Catalo
     readCatalog(database),
     readShop(database),
   ]);
-  const barcodes = new Map<string, string[]>();
-  for (const { productId, barcode } of rows.productBarcodes) {
-    barcodes.set(productId, [...(barcodes.get(productId) ?? []), barcode]);
-  }
+  const barcodes = groupBy(rows.productBarcodes, ({ productId }) => productId);
+  const inOrder = <Row extends { id: string; sortOrder: number }>(list: readonly Row[]) =>
+    list.toSorted((a, b) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : 1));
+  const modifiers = groupBy(inOrder(rows.modifiers), ({ groupId }) => groupId);
+  const links = groupBy(
+    rows.productModifierGroups.toSorted((a, b) => a.sortOrder - b.sortOrder),
+    ({ productId }) => productId,
+  );
   return {
     vatRegistered: isVatRegistered({
       soldAt: new Date(),
@@ -20,15 +24,29 @@ export async function readLocalCatalog(database: DeviceDatabase): Promise<Catalo
       taxProfiles,
       vatRates: context?.vatRates ?? [],
     }),
-    categories: rows.categories.toSorted(
-      (a, b) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : 1),
-    ),
+    categories: inOrder(rows.categories),
     products: rows.products.map((product) => ({
       ...product,
       costSatang: null,
-      barcodes: barcodes.get(product.id) ?? [],
+      barcodes: barcodes.get(product.id)?.map(({ barcode }) => barcode) ?? [],
+      modifierGroupIds: links.get(product.id)?.map(({ groupId }) => groupId) ?? [],
+    })),
+    modifierGroups: inOrder(rows.modifierGroups).map(({ minSelect, ...group }) => ({
+      ...group,
+      minSelect: minSelect > 0 ? 1 : 0,
+      modifiers: modifiers.get(group.id) ?? [],
     })),
   };
+}
+
+function groupBy<Row>(rows: readonly Row[], keyOf: (row: Row) => string): Map<string, Row[]> {
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const group = groups.get(keyOf(row));
+    if (group) group.push(row);
+    else groups.set(keyOf(row), [row]);
+  }
+  return groups;
 }
 
 /** หน้านี้ดูได้อย่างเดียว ข้อมูลภาษีที่ใช้ไม่ได้จึงแค่ทำให้เห็นช่อง VAT หน้าขายเป็นคนเตือน */

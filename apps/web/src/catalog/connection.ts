@@ -3,6 +3,8 @@ import {
   catalogSchema,
   categoryListSchema,
   categorySchema,
+  type ModifierGroupValues,
+  modifierGroupSchema,
   productSchema,
 } from '@pos/core';
 import type { FormValues } from './draft.ts';
@@ -28,6 +30,7 @@ type Revised = { id: string; rev: number };
 export function createClient({ request }: Pick<Connection, 'request'>) {
   const product = (id: string) => `/v1/products/${id}`;
   const category = (id: string) => `/v1/categories/${id}`;
+  const modifierGroup = (id: string) => `/v1/modifier-groups/${id}`;
   return {
     catalog: () => request(catalogSchema, 'GET', '/v1/catalog'),
     product: (id: string) => request(productSchema, 'GET', product(id)),
@@ -45,6 +48,13 @@ export function createClient({ request }: Pick<Connection, 'request'>) {
       request(categorySchema, 'PATCH', category(id), { rev, archived: true }),
     orderCategories: (ids: string[]) =>
       request(categoryListSchema, 'PUT', '/v1/categories/order', { ids }),
+    modifierGroup: (id: string) => request(modifierGroupSchema, 'GET', modifierGroup(id)),
+    addModifierGroup: (values: ModifierGroupValues & { id: string }) =>
+      request(modifierGroupSchema, 'POST', '/v1/modifier-groups', values),
+    editModifierGroup: ({ id, rev }: Revised, values: ModifierGroupValues) =>
+      request(modifierGroupSchema, 'PATCH', modifierGroup(id), { rev, ...values }),
+    archiveModifierGroup: ({ id, rev }: Revised) =>
+      request(modifierGroupSchema, 'PATCH', modifierGroup(id), { rev, archived: true }),
   };
 }
 

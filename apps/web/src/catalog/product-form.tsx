@@ -1,10 +1,16 @@
-import { type CatalogCategory, type CatalogProduct, MAX_BARCODES } from '@pos/core';
+import {
+  type CatalogCategory,
+  type CatalogModifierGroup,
+  type CatalogProduct,
+  MAX_BARCODES,
+} from '@pos/core';
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import {
   Button,
   Card,
   Dialog,
   Icon,
+  type LeaveState,
   Notice,
   SelectField,
   Switch,
@@ -13,8 +19,7 @@ import {
 import { scanCharacter } from '../selling/index.ts';
 import { BackHeading } from './back-heading.tsx';
 import styles from './catalog.module.css';
-import type { LeaveState } from './catalog-page.tsx';
-import { ConflictDialog } from './conflict-dialog.tsx';
+import { ConflictDialog, productConflicts } from './conflict-dialog.tsx';
 import { type CatalogClient, type Connection, codeOf } from './connection.ts';
 import {
   checkDraft,
@@ -28,13 +33,18 @@ import {
   valuesOf,
   WEIGHT_UNIT,
 } from './draft.ts';
-import { saveProduct } from './save-product.ts';
+import { ModifierGroupEditor } from './modifier-group-editor.tsx';
+import { ProductModifiers } from './product-modifiers.tsx';
+import { saveProduct } from './save.ts';
 import { useTask } from './use-task.ts';
 
 type ProductFormProps = {
   /** `null` คือเพิ่มสินค้าใหม่ */
   product: CatalogProduct | null;
   categories: readonly CatalogCategory[];
+  modifierGroups: readonly CatalogModifierGroup[];
+  /** จำนวนเมนูที่ใช้แต่ละกลุ่มตัวเลือก */
+  groupUses: ReadonlyMap<string, number>;
   vatRegistered: boolean;
   offline: boolean;
   /** มาจากข้อมูลในเครื่อง ซึ่งไม่มีต้นทุน จึงดูได้อย่างเดียว */
@@ -44,23 +54,33 @@ type ProductFormProps = {
   onLeaveStateChange: (state: LeaveState) => void;
   onSaved: (product: CatalogProduct) => void;
   onArchived: (product: CatalogProduct) => void;
+  onGroupChanged: (group: CatalogModifierGroup) => void;
   /** โหลดรายการและหมวดใหม่ เมื่อรู้ว่าที่มีอยู่เก่าแล้ว */
   reload: () => Promise<void>;
   onBack: () => void;
 };
 
 const NO_CATEGORY = 'none';
+/** รหัสที่บอกว่ารายการที่โหลดไว้เก่าแล้ว */
+const STALE_CODES = new Set([
+  'product_not_found',
+  'category_not_found',
+  'modifier_group_not_found',
+]);
 
 type Conflict = { mine: FormValues; latest: CatalogProduct };
 
 export function ProductForm(props: ProductFormProps) {
-  const { categories, vatRegistered, offline, stale, client, onLeaveStateChange, reload } = props;
+  const { categories, modifierGroups, vatRegistered, offline, stale } = props;
+  const { client, onLeaveStateChange, reload } = props;
   // ค่าตั้งต้นที่ใช้เทียบว่าผู้ใช้แก้ช่องไหน เปลี่ยนเมื่อรับค่าล่าสุดจากคนอื่นเท่านั้น
   const [base, setBase] = useState(props.product);
   const [draft, setDraft] = useState<Draft>(() => startDraft(props.product));
   const [errors, setErrors] = useState<DraftErrors>({});
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const [archiving, setArchiving] = useState(false);
+  /** กลุ่มตัวเลือกที่กำลังแก้ `null` คือกลุ่มใหม่ และ `undefined` คือไม่ได้แก้ */
+  const [group, setGroup] = useState<CatalogModifierGroup | null>();
   const [newId] = useState(() => crypto.randomUUID());
   const unconfirmed = useRef<FormValues[]>([]);
   const { busy, error, setError, run } = useTask(props.messageOf);
@@ -92,18 +112,18 @@ export function ProductForm(props: ProductFormProps) {
     }
     run(async () => {
       try {
-        const { status, product } = await saveProduct(client, {
+        const { status, saved } = await saveProduct(client, {
           id: base?.id ?? newId,
           base,
           values,
           unconfirmed: unconfirmed.current,
         });
-        if (status === 'saved') props.onSaved(product);
-        else setConflict({ mine: values, latest: product });
+        if (status === 'saved') props.onSaved(saved);
+        else setConflict({ mine: values, latest: saved });
       } catch (caught) {
         const code = codeOf(caught);
         if (code === 'offline') unconfirmed.current.push(values);
-        if (code === 'product_not_found' || code === 'category_not_found') await reload();
+        if (code !== null && STALE_CODES.has(code)) await reload();
         throw caught;
       }
     });
@@ -137,6 +157,7 @@ export function ProductForm(props: ProductFormProps) {
   };
 
   const byWeight = draft.sellBy === 'weight';
+  const hasModifiers = draft.modifierGroupIds.length > 0;
   const priceLabel = byWeight ? `ราคาต่อ ${draft.unitName}` : 'ราคาขาย';
   const canSave = !offline && !stale && !busy;
 
@@ -167,65 +188,80 @@ export function ProductForm(props: ProductFormProps) {
         }}
       >
         <div className={styles.columns}>
-          <Card>
-            <div className={styles.fields}>
-              <TextField
-                label="ชื่อสินค้า"
-                autoComplete="off"
-                disabled={locked}
-                value={draft.name}
-                error={errors.name}
-                onChange={(event) => set({ name: event.target.value })}
-              />
-              <div className={styles.pair}>
+          <div className={styles.fields}>
+            <Card>
+              <div className={styles.fields}>
                 <TextField
-                  label={vatRegistered ? `${priceLabel} (รวม VAT)` : priceLabel}
-                  inputMode="decimal"
+                  label="ชื่อสินค้า"
                   autoComplete="off"
-                  suffix="บาท"
                   disabled={locked}
-                  value={draft.price}
-                  error={errors.priceSatang}
-                  onChange={(event) => set({ price: event.target.value })}
+                  value={draft.name}
+                  error={errors.name}
+                  onChange={(event) => set({ name: event.target.value })}
                 />
-                {readOnly ? (
-                  <TextField label="ต้นทุน" disabled value="ดูได้เมื่อมีเน็ต" />
-                ) : (
+                <div className={styles.pair}>
                   <TextField
-                    label="ต้นทุน (คนขายไม่เห็น)"
+                    label={vatRegistered ? `${priceLabel} (รวม VAT)` : priceLabel}
                     inputMode="decimal"
                     autoComplete="off"
                     suffix="บาท"
                     disabled={locked}
-                    value={draft.cost}
-                    error={errors.costSatang}
-                    onChange={(event) => set({ cost: event.target.value })}
+                    value={draft.price}
+                    error={errors.priceSatang}
+                    onChange={(event) => set({ price: event.target.value })}
                   />
-                )}
+                  {readOnly ? (
+                    <TextField label="ต้นทุน" disabled value="ดูได้เมื่อมีเน็ต" />
+                  ) : (
+                    <TextField
+                      label="ต้นทุน (คนขายไม่เห็น)"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      suffix="บาท"
+                      disabled={locked}
+                      value={draft.cost}
+                      error={errors.costSatang}
+                      onChange={(event) => set({ cost: event.target.value })}
+                    />
+                  )}
+                </div>
+                <div className={styles.pair}>
+                  <SelectField
+                    label="หมวด"
+                    options={[
+                      { value: NO_CATEGORY, label: 'ไม่มีหมวด' },
+                      ...categories.map(({ id, name }) => ({ value: id, label: name })),
+                    ]}
+                    disabled={locked}
+                    value={draft.categoryId ?? NO_CATEGORY}
+                    error={errors.categoryId}
+                    onChange={(value) => set({ categoryId: value === NO_CATEGORY ? null : value })}
+                  />
+                  <TextField
+                    label="หน่วย"
+                    autoComplete="off"
+                    disabled={locked || byWeight}
+                    value={draft.unitName}
+                    error={errors.unitName}
+                    onChange={(event) => set({ unitName: event.target.value })}
+                  />
+                </div>
               </div>
-              <div className={styles.pair}>
-                <SelectField
-                  label="หมวด"
-                  options={[
-                    { value: NO_CATEGORY, label: 'ไม่มีหมวด' },
-                    ...categories.map(({ id, name }) => ({ value: id, label: name })),
-                  ]}
+            </Card>
+            <Card>
+              <div className={styles.fields}>
+                <ProductModifiers
+                  ids={draft.modifierGroupIds}
+                  groups={modifierGroups}
+                  byWeight={byWeight}
+                  readOnly={readOnly}
                   disabled={locked}
-                  value={draft.categoryId ?? NO_CATEGORY}
-                  error={errors.categoryId}
-                  onChange={(value) => set({ categoryId: value === NO_CATEGORY ? null : value })}
-                />
-                <TextField
-                  label="หน่วย"
-                  autoComplete="off"
-                  disabled={locked || byWeight}
-                  value={draft.unitName}
-                  error={errors.unitName}
-                  onChange={(event) => set({ unitName: event.target.value })}
+                  onChange={(modifierGroupIds) => set({ modifierGroupIds })}
+                  onEdit={setGroup}
                 />
               </div>
-            </div>
-          </Card>
+            </Card>
+          </div>
           <Card>
             <div className={styles.fields}>
               <Barcodes
@@ -260,8 +296,8 @@ export function ProductForm(props: ProductFormProps) {
               />
               <Switch
                 label="ขายตามน้ำหนัก"
-                hint="ราคาเป็นบาทต่อกิโลกรัม"
-                disabled={locked}
+                hint={hasModifiers ? 'เอากลุ่มตัวเลือกออกก่อน จึงขายตามน้ำหนักได้' : 'ราคาเป็นบาทต่อกิโลกรัม'}
+                disabled={locked || hasModifiers}
                 checked={byWeight}
                 onChange={(checked) =>
                   set(
@@ -298,10 +334,11 @@ export function ProductForm(props: ProductFormProps) {
       </form>
       {conflict && (
         <ConflictDialog
-          base={base && valuesOf(base)}
-          mine={conflict.mine}
-          latest={valuesOf(conflict.latest)}
-          categories={categories}
+          title="มีคนแก้สินค้านี้ก่อนคุณบันทึก"
+          rows={productConflicts(base && valuesOf(base), conflict.mine, valuesOf(conflict.latest), {
+            categories,
+            modifierGroups,
+          })}
           onKeep={() =>
             rebase(
               conflict.latest,
@@ -309,6 +346,24 @@ export function ProductForm(props: ProductFormProps) {
             )
           }
           onDiscard={() => rebase(conflict.latest, valuesOf(conflict.latest))}
+        />
+      )}
+      {group !== undefined && (
+        <ModifierGroupEditor
+          group={group}
+          usedBy={props.groupUses.get(group?.id ?? '') ?? 0}
+          offline={offline}
+          stale={stale}
+          client={client}
+          messageOf={props.messageOf}
+          onSaved={(saved) => {
+            props.onGroupChanged(saved);
+            // กลุ่มที่สร้างจากหน้านี้ใช้กับสินค้านี้ทันที
+            if (!group) set({ modifierGroupIds: [...draft.modifierGroupIds, saved.id] });
+            setGroup(undefined);
+          }}
+          reload={reload}
+          onClose={() => setGroup(undefined)}
         />
       )}
       {archiving && base && (

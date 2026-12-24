@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import {
   type Catalog,
+  type CatalogModifierGroup,
   type CatalogProduct,
   catalogSchema,
+  modifierGroupSchema,
   type PullResponse,
   productSchema,
 } from '@pos/core';
@@ -99,7 +101,12 @@ describe('เพิ่มสินค้า', () => {
       address: 'ที่อยู่สมมติ',
     };
     await client.post('/v1/shops', { ...newShop, vat });
-    expect(await catalog(client)).toEqual({ vatRegistered: true, categories: [], products: [] });
+    expect(await catalog(client)).toEqual({
+      vatRegistered: true,
+      categories: [],
+      products: [],
+      modifierGroups: [],
+    });
   });
 
   it('เต็มเพดานแล้วเพิ่มไม่ได้ แต่เลิกขายหนึ่งตัวแล้วเพิ่มได้', async () => {
@@ -362,6 +369,216 @@ describe('หมวด', () => {
     );
     const { body } = await client.post('/v1/categories', { id: randomUUID(), name: 'เกิน' });
     expect(body.code).toBe('catalog_full');
+  });
+});
+
+const option = (name: string, priceSatang = 0, isDefault = false) => ({
+  id: randomUUID(),
+  name,
+  priceSatang,
+  isDefault,
+  isAvailable: true,
+});
+const sizeGroup = () => ({
+  id: randomUUID(),
+  name: 'ขนาด',
+  minSelect: 1,
+  maxSelect: 1,
+  modifiers: [option('แก้วเล็ก'), option('แก้วกลาง', 500, true), option('แก้วใหญ่', 1000)],
+});
+async function addGroup(values: object = {}, client = owner): Promise<CatalogModifierGroup> {
+  const reply = await client.post('/v1/modifier-groups', { ...sizeGroup(), ...values });
+  expect(reply.status, JSON.stringify(reply.body)).toBe(201);
+  return modifierGroupSchema.parse(reply.body);
+}
+const editGroup = ({ id, ...group }: CatalogModifierGroup, change: object = {}, client = owner) =>
+  client.patch(`/v1/modifier-groups/${id}`, { ...group, ...change });
+const archiveGroup = ({ id, rev }: CatalogModifierGroup, client = owner) =>
+  client.patch(`/v1/modifier-groups/${id}`, { rev, archived: true });
+
+describe('กลุ่มตัวเลือก', () => {
+  it('ส่งซ้ำพร้อมกันได้กลุ่มเดียว เก็บทุกช่องและลำดับตรงกับที่ส่ง', async () => {
+    const body = sizeGroup();
+    const replies = await Promise.all(
+      Array.from({ length: 5 }, () => owner.copy().post('/v1/modifier-groups', body)),
+    );
+    expect(replies.map(({ status }) => status)).toEqual([201, 201, 201, 201, 201]);
+    const saved = { ...body, rev: expect.any(Number) };
+    expect((await catalog()).modifierGroups.filter(({ id }) => id === body.id)).toEqual([saved]);
+    expect((await owner.get(`/v1/modifier-groups/${body.id}`)).body).toEqual(saved);
+    expect(await history(body.id)).toMatchObject([
+      {
+        action: 'modifier_group.create',
+        after: { name: 'ขนาด', modifiers: [{}, { name: 'แก้วกลาง', price_satang: 500 }, {}] },
+      },
+    ]);
+  });
+
+  it('แก้ราคา สลับลำดับ เพิ่มและเอาตัวเลือกออก ประวัติมีราคาก่อนและหลัง', async () => {
+    const group = await addGroup();
+    const [small, middle, large] = group.modifiers;
+    if (!small || !middle || !large) throw new Error('ไม่ครบ');
+    const modifiers = [{ ...large, priceSatang: 1500 }, middle, option('แก้วยักษ์', 2500)];
+    const { status, body } = await editGroup(group, { modifiers });
+    expect(status).toBe(200);
+    expect(body).toEqual({ ...group, modifiers, rev: expect.any(Number) });
+    expect(body.rev).toBeGreaterThan(group.rev);
+    const [, updated] = await history(group.id);
+    expect(updated).toMatchObject({
+      action: 'modifier_group.update',
+      before: { name: 'ขนาด', modifiers: [{}, {}, { price_satang: 1000 }] },
+      after: { modifiers: [{ price_satang: 1500 }, {}, {}] },
+    });
+    expect(updated?.after).not.toHaveProperty('name');
+    // ตัวที่เอาออกยังอยู่ในฐาน และใส่กลับได้ด้วยรหัสเดิม
+    const again = await editGroup(body, { modifiers: [...modifiers, small] });
+    expect(again.body.modifiers).toHaveLength(4);
+  });
+
+  it('ค่าเท่าเดิมไม่เปลี่ยน rev และไม่มีประวัติเพิ่ม', async () => {
+    const group = await addGroup();
+    expect((await editGroup(group)).body).toEqual(group);
+    expect(await history(group.id)).toHaveLength(1);
+  });
+
+  it('แก้พร้อมกัน 20 คำขอ สำเร็จคำขอเดียว', async () => {
+    const group = await addGroup();
+    const replies = await Promise.all(
+      Array.from({ length: 20 }, (_, index) =>
+        editGroup(
+          group,
+          { modifiers: group.modifiers.map((item) => ({ ...item, priceSatang: index + 1 })) },
+          owner.copy(),
+        ),
+      ),
+    );
+    const won = replies.filter(({ status }) => status === 200);
+    expect(won).toHaveLength(1);
+    expect(replies.filter(({ body }) => body.code === 'modifier_group_changed')).toHaveLength(19);
+    expect((await owner.get(`/v1/modifier-groups/${group.id}`)).body).toEqual(won[0]?.body);
+    expect(await history(group.id)).toHaveLength(2);
+  });
+
+  it('ผูกกับสินค้าตามลำดับ และเลิกใช้กลุ่มแล้วหายจากทุกสินค้า', async () => {
+    const [size, topping] = [
+      await addGroup(),
+      await addGroup({ name: 'ท็อปปิง', minSelect: 0, modifiers: [option('ไข่มุก', 1000)] }),
+    ];
+    const ids = [topping.id, size.id];
+    const latte = await addProduct({ modifierGroupIds: ids });
+    const tea = await addProduct({ modifierGroupIds: [size.id] });
+    expect(latte.modifierGroupIds).toEqual(ids);
+    const swapped = await edit(latte, { modifierGroupIds: ids.toReversed() });
+    expect(swapped.body.modifierGroupIds).toEqual(ids.toReversed());
+    expect((await edit(latte, { name: 'ทับ' })).body.code, 'การผูกเปลี่ยน rev ของสินค้า').toBe(
+      'product_changed',
+    );
+    const removed = await edit(swapped.body, { modifierGroupIds: [] });
+    expect((await edit(removed.body, { modifierGroupIds: ids })).body.modifierGroupIds).toEqual(
+      ids,
+    );
+
+    expect((await archiveGroup(size)).status).toBe(200);
+    const { products, modifierGroups } = await catalog();
+    const groupsOf = (id: string) => products.find((item) => item.id === id)?.modifierGroupIds;
+    expect(groupsOf(latte.id)).toEqual([topping.id]);
+    expect(groupsOf(tea.id)).toEqual([]);
+    expect(modifierGroups.some(({ id }) => id === size.id)).toBe(false);
+    const gone = { status: 404, body: { code: 'modifier_group_not_found' } };
+    expect(await archiveGroup(size)).toMatchObject(gone);
+    expect(await editGroup(size, { name: 'ก' })).toMatchObject(gone);
+    expect(await owner.post('/v1/modifier-groups', { ...sizeGroup(), id: size.id })).toMatchObject(
+      gone,
+    );
+    const latest = products.find(({ id }) => id === tea.id) ?? tea;
+    expect(await edit(latest, { priceSatang: 1, modifierGroupIds: [size.id] })).toMatchObject(gone);
+    expect((await owner.get(`/v1/products/${tea.id}`)).body.priceSatang).toBe(tea.priceSatang);
+    expect((await history(size.id)).at(-1)).toMatchObject({
+      action: 'modifier_group.archive',
+      before: { name: 'ขนาด' },
+      after: { affected_products: 2 },
+    });
+  });
+
+  it('สินค้าที่ขายตามน้ำหนักใช้ตัวเลือกไม่ได้ ไม่ว่าแก้ช่องไหนก่อน', async () => {
+    const group = await addGroup();
+    const refused = { status: 409, body: { code: 'modifiers_need_piece' } };
+    const weight = { sellBy: 'weight', unitName: 'กก.' };
+    const linked = { modifierGroupIds: [group.id] };
+    const product = await addProduct(linked);
+    expect(await edit(product, weight)).toMatchObject(refused);
+    expect(await edit(await addProduct(weight), linked)).toMatchObject(refused);
+    const body = { id: randomUUID(), name: 'ก', priceSatang: 1, ...weight, ...linked };
+    expect(await owner.post('/v1/products', body)).toMatchObject(refused);
+    expect((await edit(product, { ...weight, modifierGroupIds: [] })).status).toBe(200);
+  });
+
+  it('ใช้รหัสตัวเลือกของกลุ่มอื่นไม่ได้ และมีได้ไม่เกิน 100 กลุ่ม', async () => {
+    const { owner: client, shopId } = await openShop();
+    const group = await addGroup({}, client);
+    const stolen = await client.post('/v1/modifier-groups', {
+      ...sizeGroup(),
+      modifiers: group.modifiers,
+    });
+    expect(stolen.status).toBe(400);
+    await admin(
+      `INSERT INTO pos.modifier_groups (shop_id, id, name, min_select, max_select, sort_order)
+       SELECT $1, uuidv7(), 'กลุ่ม ' || n, 0, 1, n FROM generate_series(1, 99) n`,
+      [shopId],
+    );
+    expect((await client.post('/v1/modifier-groups', sizeGroup())).body.code).toBe('catalog_full');
+    expect((await archiveGroup(group, client)).status).toBe(200);
+    expect((await client.post('/v1/modifier-groups', sizeGroup())).status).toBe(201);
+  });
+
+  it('คนขายและอีกร้านอ่าน แก้ หรือผูกกลุ่มไม่ได้', async () => {
+    const group = await addGroup();
+    const { device } = await enroll(owner, shop.registerId);
+    for (const reply of [
+      await device.get(`/v1/modifier-groups/${group.id}`),
+      await device.post('/v1/modifier-groups', sizeGroup()),
+      await editGroup(group, { name: 'ก' }, device),
+      await archiveGroup(group, device),
+    ]) {
+      expect(reply).toMatchObject({ status: 401, body: { code: 'owner_required' } });
+    }
+    const { owner: stranger } = await openShop();
+    const body = { id: randomUUID(), name: 'ก', priceSatang: 1, modifierGroupIds: [group.id] };
+    for (const reply of [
+      await stranger.get(`/v1/modifier-groups/${group.id}`),
+      await editGroup(group, { name: 'ก' }, stranger),
+      await archiveGroup(group, stranger),
+      await stranger.post('/v1/products', body),
+    ]) {
+      expect(reply).toMatchObject({ status: 404, body: { code: 'modifier_group_not_found' } });
+    }
+    expect((await catalog(stranger)).modifierGroups).toEqual([]);
+    expect((await owner.get(`/v1/modifier-groups/${group.id}`)).body).toEqual(group);
+  });
+
+  it('เครื่องขายดึงได้เฉพาะตัวเลือกที่แก้ และรู้ว่าตัวไหนเป็นค่าตั้งต้น', async () => {
+    const group = await addGroup();
+    const product = await addProduct({ modifierGroupIds: [group.id] });
+    const { device } = await enroll(owner, shop.registerId);
+    const pull = async (from: number) =>
+      (await device.get(`/v1/sync/pull?from=${from}`)).body as PullResponse;
+    let { to, hasMore } = await pull(0);
+    while (hasMore) ({ to, hasMore } = await pull(to));
+    const [small, middle, large] = group.modifiers;
+    if (!small || !middle || !large) throw new Error('ไม่ครบ');
+    const { body } = await editGroup(group, {
+      modifiers: [small, middle, { ...large, priceSatang: 1200 }],
+    });
+    const edited = await pull(to);
+    expect(edited.modifiers).toMatchObject([{ id: large.id, priceSatang: 1200, isDefault: false }]);
+    expect(edited.modifierGroups).toMatchObject([{ id: group.id }]);
+    await archiveGroup(body);
+    const archived = await pull(edited.to);
+    expect(archived.modifiers).toHaveLength(3);
+    expect(archived.modifiers.find(({ id }) => id === middle.id)?.isDefault).toBe(true);
+    expect(archived.productModifierGroups).toMatchObject([
+      { productId: product.id, groupId: group.id, archivedAt: expect.any(String) },
+    ]);
   });
 });
 

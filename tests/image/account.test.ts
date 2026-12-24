@@ -684,11 +684,21 @@ it('ทุกการเปลี่ยนพนักงาน PIN เคร�
 });
 
 describe('ใครเรียก API ไหนได้', () => {
+  const modifierGroup = (id: string, name: string) => ({
+    id,
+    name,
+    minSelect: 0,
+    maxSelect: 1,
+    modifiers: [
+      { id: randomUUID(), name: 'ก', priceSatang: 0, isDefault: false, isAvailable: true },
+    ],
+  });
   type Shop = Awaited<ReturnType<typeof openShop>> & {
     cashierId: string;
     deviceId: string;
     productId: string;
     categoryId: string;
+    modifierGroupId: string;
   };
   let own: Shop;
   let other: Shop;
@@ -703,7 +713,17 @@ describe('ใครเรียก API ไหนได้', () => {
       await shop.owner.post('/v1/categories', { id: categoryId, name: 'หมวดลับ' });
       const product = { id: productId, name: 'สินค้าลับ', priceSatang: 100, costSatang: 50 };
       await shop.owner.post('/v1/products', { ...product, categoryId, barcodes: ['88500001'] });
-      return { ...shop, cashierId: body.id as string, deviceId, device, categoryId, productId };
+      const modifierGroupId = randomUUID();
+      await shop.owner.post('/v1/modifier-groups', modifierGroup(modifierGroupId, 'กลุ่มลับ'));
+      return {
+        ...shop,
+        cashierId: body.id as string,
+        deviceId,
+        device,
+        categoryId,
+        productId,
+        modifierGroupId,
+      };
     };
     const mine = await prepare();
     own = mine;
@@ -770,6 +790,12 @@ describe('ใครเรียก API ไหนได้', () => {
       { rev: 1, name: 'ถูกแก้' },
     ],
     'PUT /v1/categories/order': (shop) => ['/v1/categories/order', { ids: [shop.categoryId] }],
+    'GET /v1/modifier-groups/:id': (shop) => [`/v1/modifier-groups/${shop.modifierGroupId}`],
+    'POST /v1/modifier-groups': () => ['/v1/modifier-groups', modifierGroup(randomUUID(), 'ใหม่')],
+    'PATCH /v1/modifier-groups/:id': (shop) => {
+      const { id, ...values } = modifierGroup(shop.modifierGroupId, 'ถูกแก้');
+      return [`/v1/modifier-groups/${id}`, { rev: 1, ...values }];
+    },
   };
   // Fastify เพิ่ม HEAD ให้ทุก GET และใช้ตัวตรวจสิทธิ์เดียวกัน
   const routes = () => app.apiRoutes.filter((route) => route.method !== 'HEAD');
@@ -808,6 +834,7 @@ describe('ใครเรียก API ไหนได้', () => {
       other.deviceId,
       other.productId,
       other.categoryId,
+      other.modifierGroupId,
     ];
     // logout ไม่รับข้อมูลใด และ enroll จบ session จึงทำท้ายสุด
     const last = 'POST /v1/devices/enroll';

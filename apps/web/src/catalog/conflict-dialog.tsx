@@ -1,16 +1,14 @@
-import type { CatalogCategory } from '@pos/core';
+import type { CatalogCategory, CatalogModifierGroup } from '@pos/core';
 import { Button, Dialog, formatBaht } from '../platform/index.ts';
 import styles from './catalog.module.css';
 import { differentFields, type FormValues } from './draft.ts';
 
-type ConflictDialogProps = {
-  /** ค่าตอนเริ่มแก้ `null` คือสินค้าใหม่ ซึ่งทุกช่องเป็นของผู้ใช้ */
-  base: FormValues | null;
-  mine: FormValues;
-  latest: FormValues;
-  categories: readonly CatalogCategory[];
-  onKeep: () => void;
-  onDiscard: () => void;
+export type ConflictRow = {
+  key: string;
+  label: string;
+  /** `null` คือผู้ใช้ไม่ได้แก้ */
+  mine: string | null;
+  latest: string;
 };
 
 const LABELS: Record<keyof FormValues, string> = {
@@ -24,17 +22,29 @@ const LABELS: Record<keyof FormValues, string> = {
   taxCategory: 'VAT',
   trackStock: 'ตัดสต๊อก',
   barcodes: 'บาร์โค้ด',
+  modifierGroupIds: 'ตัวเลือก',
 };
 
-/** เทียบค่าทีละช่องก่อนให้บันทึกทับ */
-export function ConflictDialog(props: ConflictDialogProps) {
-  const { base, mine, latest, categories, onKeep, onDiscard } = props;
+type Names = {
+  categories: readonly CatalogCategory[];
+  modifierGroups: readonly CatalogModifierGroup[];
+};
+
+/** ช่องของสินค้าที่ของคุณต่างจากค่าล่าสุด `base` เป็น `null` คือสินค้าใหม่ ซึ่งทุกช่องเป็นของผู้ใช้ */
+export function productConflicts(
+  base: FormValues | null,
+  mine: FormValues,
+  latest: FormValues,
+  names: Names,
+): ConflictRow[] {
   const edited = base && new Set(differentFields(base, mine));
+  const groupName = (id: string) =>
+    names.modifierGroups.find((group) => group.id === id)?.name ?? 'กลุ่มที่เลิกใช้แล้ว';
   const textOf = (values: FormValues, field: keyof FormValues): string => {
     switch (field) {
       case 'categoryId':
         if (values.categoryId === null) return 'ไม่มีหมวด';
-        return categories.find(({ id }) => id === values.categoryId)?.name ?? 'หมวดอื่น';
+        return names.categories.find(({ id }) => id === values.categoryId)?.name ?? 'หมวดอื่น';
       case 'priceSatang':
         return formatBaht(values.priceSatang);
       case 'costSatang':
@@ -47,14 +57,33 @@ export function ConflictDialog(props: ConflictDialogProps) {
         return values.trackStock ? 'ตัด' : 'ไม่ตัด';
       case 'barcodes':
         return values.barcodes.join(', ') || 'ไม่มี';
+      case 'modifierGroupIds':
+        return values.modifierGroupIds.map(groupName).join(', ') || 'ไม่มี';
       default:
         return values[field] ?? 'ไม่มี';
     }
   };
 
+  return differentFields(mine, latest).map((field) => ({
+    key: field,
+    label: LABELS[field],
+    mine: edited && !edited.has(field) ? null : textOf(mine, field),
+    latest: textOf(latest, field),
+  }));
+}
+
+type ConflictDialogProps = {
+  title: string;
+  rows: readonly ConflictRow[];
+  onKeep: () => void;
+  onDiscard: () => void;
+};
+
+/** เทียบค่าทีละช่องก่อนให้บันทึกทับ */
+export function ConflictDialog({ title, rows, onKeep, onDiscard }: ConflictDialogProps) {
   return (
     // ปิดหน้าต่างเท่ากับกลับไปตรวจ เพราะไม่ทิ้งค่าที่กรอก
-    <Dialog title="มีคนแก้สินค้านี้ก่อนคุณบันทึก" onClose={onKeep}>
+    <Dialog title={title} onClose={onKeep}>
       <p>ค่าที่คุณกรอกยังไม่ถูกบันทึกและยังอยู่ครบ ช่องที่ต่างจากค่าล่าสุดมีดังนี้</p>
       <table className={styles.compare}>
         <thead>
@@ -65,13 +94,11 @@ export function ConflictDialog(props: ConflictDialogProps) {
           </tr>
         </thead>
         <tbody>
-          {differentFields(mine, latest).map((field) => (
-            <tr key={field}>
-              <th scope="row">{LABELS[field]}</th>
-              <td data-untouched={edited && !edited.has(field) ? '' : undefined}>
-                {edited && !edited.has(field) ? 'ไม่ได้แก้' : textOf(mine, field)}
-              </td>
-              <td>{textOf(latest, field)}</td>
+          {rows.map(({ key, label, mine, latest }) => (
+            <tr key={key}>
+              <th scope="row">{label}</th>
+              <td data-untouched={mine === null ? '' : undefined}>{mine ?? 'ไม่ได้แก้'}</td>
+              <td>{latest}</td>
             </tr>
           ))}
         </tbody>

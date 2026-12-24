@@ -87,6 +87,8 @@ const modifier = z.object({
   name: z.string(),
   priceSatang: amount,
   isAvailable: z.boolean(),
+  /** เซิร์ฟเวอร์รุ่นก่อนไม่ส่งช่องนี้ */
+  isDefault: z.boolean().default(false),
   sortOrder: z.int(),
 });
 const productModifierGroup = z.object({

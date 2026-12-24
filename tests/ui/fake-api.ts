@@ -1,18 +1,22 @@
 import {
   type AuditLog,
   type Catalog,
+  type CatalogModifierGroup,
   type CatalogProduct,
   categoryOrderSchema,
   createCategorySchema,
+  createModifierGroupSchema,
   createProductSchema,
   type DeviceProfile,
   fromJsonNames,
   hashPin,
   type Me,
+  type ModifierGroupValues,
   type Register,
   type Staff,
   toJsonNames,
   updateCategorySchema,
+  updateModifierGroupSchema,
   updateProductSchema,
 } from '@pos/core';
 import type { BrowserContext, Route } from 'playwright';
@@ -38,7 +42,7 @@ export class FakeApi {
   loseReplyTo: string | null = null;
   /** ทำคำขอที่ขึ้นต้นแบบนี้แล้ว แต่ยังไม่ตอบจนกว่า `until` จะจบ */
   slowReply: { to: string; until: Promise<void> } | null = null;
-  catalog: Catalog = { vatRegistered: false, categories: [], products: [] };
+  catalog: Catalog = { vatRegistered: false, categories: [], products: [], modifierGroups: [] };
   private rev = 0;
   shopName = 'ร้านสมมติ';
   registers: Register[] = [{ id: id(1), code: '01', name: 'จุดคิดเงิน 1', device: null }];
@@ -148,6 +152,65 @@ export class FakeApi {
     return product;
   }
 
+  /** ตัวเลือกเป็น `[ชื่อ, ราคาสตางค์]` ถ้าต้องเลือก ตัวแรกเป็นค่าตั้งต้น */
+  addModifierGroup(
+    name: string,
+    options: readonly (readonly [string, number])[],
+    { minSelect, maxSelect } = { minSelect: 1, maxSelect: 1 },
+  ): CatalogModifierGroup {
+    const values = createModifierGroupSchema.parse({
+      id: id(++this.last),
+      name,
+      minSelect,
+      maxSelect,
+      modifiers: options.map(([name, priceSatang], index) => ({
+        id: id(++this.last),
+        name,
+        priceSatang,
+        isDefault: minSelect === 1 && index === 0,
+        isAvailable: true,
+      })),
+    });
+    const group = { ...values, rev: ++this.rev };
+    this.catalog.modifierGroups.push(group);
+    return group;
+  }
+
+  editModifierGroup(groupId: string, change: Partial<ModifierGroupValues>): CatalogModifierGroup {
+    const group = this.catalog.modifierGroups.find((item) => item.id === groupId);
+    if (!group) throw new Error('ไม่มีกลุ่ม');
+    return Object.assign(group, change, { rev: ++this.rev });
+  }
+
+  archiveModifierGroup(groupId: string): void {
+    this.catalog.modifierGroups = this.catalog.modifierGroups.filter(({ id }) => id !== groupId);
+    for (const product of this.catalog.products) {
+      product.modifierGroupIds = product.modifierGroupIds.filter((id) => id !== groupId);
+    }
+  }
+
+  private handleModifierGroups({ path, body }: Call): Reply {
+    const groups = this.catalog.modifierGroups;
+    if (path.startsWith('POST')) {
+      const values = createModifierGroupSchema.parse(body);
+      const saved = groups.find((item) => item.id === values.id);
+      if (saved) return { status: 201, json: saved };
+      const added = { ...values, rev: ++this.rev };
+      groups.push(added);
+      return { status: 201, json: added };
+    }
+    const group = groups.find((item) => path.endsWith(item.id));
+    if (!group) return FakeApi.refuse(404, 'modifier_group_not_found', 'กลุ่มตัวเลือกนี้เลิกใช้แล้ว');
+    if (path.startsWith('GET')) return { json: group };
+    const { rev, ...change } = updateModifierGroupSchema.parse(body);
+    if (rev !== group.rev) return FakeApi.refuse(409, 'modifier_group_changed', 'มีคนแก้ก่อน');
+    if ('archived' in change) {
+      this.archiveModifierGroup(group.id);
+      return { json: group };
+    }
+    return { json: this.editModifierGroup(group.id, change) };
+  }
+
   /** เหมือนมีคนแก้จากเครื่องอื่น */
   editProduct(productId: string, change: Partial<CatalogProduct>): CatalogProduct {
     const product = this.catalog.products.find((item) => item.id === productId);
@@ -156,10 +219,19 @@ export class FakeApi {
   }
 
   /** `null` คือไม่ใช่เส้นทางของสินค้า */
-  private handleCatalog({ path, body }: Call): Reply | null {
+  private handleCatalog({ path, query, body }: Call): Reply | null {
     const { categories, products } = this.catalog;
     const target = path.split('/').at(-1);
     if (path === 'GET /v1/catalog') return { json: this.catalog };
+    if (path.includes(' /v1/modifier-groups'))
+      return this.handleModifierGroups({ path, query, body });
+    const groupIds = path.includes(' /v1/products') ? body.modifierGroupIds : [];
+    if (
+      Array.isArray(groupIds) &&
+      groupIds.some((id) => !this.catalog.modifierGroups.some((group) => group.id === id))
+    ) {
+      return FakeApi.refuse(404, 'modifier_group_not_found', 'กลุ่มตัวเลือกนี้เลิกใช้แล้ว กรุณาเอาออก');
+    }
     if (path === 'POST /v1/products') {
       const values = createProductSchema.parse(body);
       const holder = products.find(
