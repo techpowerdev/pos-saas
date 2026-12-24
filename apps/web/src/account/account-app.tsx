@@ -1,6 +1,8 @@
 import type { DeviceProfile } from '@pos/core';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Notice } from '../platform/index.ts';
+import { SaleScreen } from '../selling/index.ts';
+import type { DeviceDatabase } from '../sync/index.ts';
 import styles from './account.module.css';
 import { ApiError, api, messageOf } from './api.ts';
 import { CreateShopSteps } from './create-shop.tsx';
@@ -221,13 +223,43 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
     );
   }
   return (
-    <Page title={profile.shop.name} detail={detail} exit={exit}>
-      <h1>เข้าใช้แล้ว</h1>
-      <p className={styles.lead}>หน้าขายกำลังพัฒนา</p>
-      {seller.role === 'owner' && (
-        <Notice icon="cloud">ตอนนี้ไม่มีเน็ต จัดการเครื่องและพนักงานได้เมื่อต่อเน็ตแล้วใส่ PIN อีกครั้ง</Notice>
-      )}
+    <Page
+      title={profile.shop.name}
+      detail={detail}
+      exit={exit}
+      fullScreen
+      nav={
+        seller.role === 'owner' && (
+          <Notice icon="cloud">ตอนนี้ไม่มีเน็ต จัดการเครื่องและพนักงานได้เมื่อต่อเน็ตแล้วใส่ PIN อีกครั้ง</Notice>
+        )
+      }
+    >
+      <DeviceSale />
     </Page>
+  );
+}
+
+/** หน้าขายบนฐานข้อมูลที่แอปเปิดไว้แล้ว */
+function DeviceSale() {
+  const [database, setDatabase] = useState<DeviceDatabase | null>(null);
+  const [failed, setFailed] = useState(false);
+  const start = useCallback(async () => {
+    setFailed(false);
+    const opened = await deviceStore.database().catch(() => null);
+    setDatabase(opened);
+    setFailed(!opened);
+  }, []);
+  useEffect(() => {
+    start();
+  }, [start]);
+
+  if (database) return <SaleScreen database={database} />;
+  if (!failed) return <p role="status">กำลังเปิดหน้าขาย</p>;
+  return (
+    <>
+      <Notice tone="error">เปิดข้อมูลในเครื่องไม่ได้ ลองใหม่อีกครั้ง อย่าลบแอปหรือล้างข้อมูล</Notice>
+      <Button onClick={start}>ลองใหม่</Button>
+    </>
   );
 }
 
@@ -242,8 +274,10 @@ type OwnerPagesProps = {
 
 function OwnerPages(props: OwnerPagesProps) {
   const { title, detail, currentDeviceId, onEnded, onStaffChanged, exit } = props;
-  const [tab, setTab] = useState<'devices' | 'staff'>('devices');
+  const [tab, setTab] = useState<'sale' | 'devices' | 'staff'>('devices');
   const tabs = [
+    // เครื่องของเจ้าของที่ไม่ได้จับคู่ไม่มีฐานข้อมูลให้ขาย
+    ...(currentDeviceId ? [['sale', 'ขาย'] as const] : []),
     ['devices', 'เครื่องขาย'],
     ['staff', 'พนักงาน'],
   ] as const;
@@ -252,6 +286,7 @@ function OwnerPages(props: OwnerPagesProps) {
       title={title}
       detail={detail}
       exit={exit}
+      fullScreen={tab === 'sale'}
       nav={
         <nav className={styles.tabs} aria-label="เมนูเจ้าของ">
           {tabs.map(([id, label]) => (
@@ -267,11 +302,11 @@ function OwnerPages(props: OwnerPagesProps) {
         </nav>
       }
     >
-      {tab === 'devices' ? (
+      {tab === 'sale' && <DeviceSale />}
+      {tab === 'devices' && (
         <DevicesPage currentDeviceId={currentDeviceId} onEnded={onEnded} onEnrolled={onEnded} />
-      ) : (
-        <StaffPage onEnded={onEnded} onChanged={onStaffChanged} />
       )}
+      {tab === 'staff' && <StaffPage onEnded={onEnded} onChanged={onStaffChanged} />}
     </Page>
   );
 }
@@ -281,13 +316,15 @@ type PageProps = {
   detail: string;
   exit: ReactNode;
   nav?: ReactNode;
+  /** เนื้อหาสูงเท่าที่จอเหลือและเลื่อนเอง ใช้กับหน้าขาย */
+  fullScreen?: boolean;
   children: ReactNode;
 };
 
-/** โครงหน้าหลังเข้าใช้ ใช้จนกว่าจะมีหน้าขายและเมนูหลัก */
-function Page({ title, detail, exit, nav, children }: PageProps) {
+/** โครงหน้าหลังเข้าใช้ ใช้จนกว่าจะมีเมนูหลัก */
+function Page({ title, detail, exit, nav, fullScreen, children }: PageProps) {
   return (
-    <div className={styles.page}>
+    <div className={styles.page} data-full-screen={fullScreen ? '' : undefined}>
       <header className={styles.pageHead}>
         <div>
           <strong>{title}</strong>

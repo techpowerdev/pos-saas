@@ -61,6 +61,9 @@ async function withDevice<T>(
 }
 
 export const deviceStore = {
+  /** ฐานเดียวที่ทั้งแอปใช้ร่วมกัน ห้ามปิดหรือเปิดซ้ำเอง */
+  database: open,
+
   /** เครื่องที่มีฐานข้อมูลอยู่ในเบราว์เซอร์นี้ `null` คือต้องจับคู่ก่อนขาย */
   deviceId: () =>
     withDevice<string | null>(null, async (database) => (await database.requireDevice()).deviceId),

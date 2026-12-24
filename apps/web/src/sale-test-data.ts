@@ -31,7 +31,7 @@ const categories = ['เครื่องดื่ม', 'ขนม', 'ของ
 export const scenarios = ['vat', 'no-vat', 'no-rate', 'not-ready'] as const;
 export type Scenario = (typeof scenarios)[number];
 
-function shopData(scenario: Scenario, deviceId: string, total: number): PullResponse {
+export function shopData(scenario: Scenario, deviceId: string, total: number): PullResponse {
   const row = { rev: 1, archivedAt: null };
   const page = emptyPull(0, 1, scenario === 'not-ready');
   return {
