@@ -1,4 +1,4 @@
-import type { DeviceProfile, OrderCreate, PullResponse, PushResult } from '@pos/core';
+import type { DeviceProfile, OrderCreate, PullResponse, PushResult, StockPull } from '@pos/core';
 import { Dexie, type EntityTable, type Table } from 'dexie';
 import { LocalError } from './local-error.ts';
 
@@ -87,6 +87,12 @@ export type CartChannel = Extract<OrderCreate['channel'], 'takeaway' | 'dine_in'
 /** บิลที่ทำอยู่ */
 export type Cart = { lines: readonly CartLine[]; channel: CartChannel };
 
+/** ยอดคงเหลือชุดล่าสุดจากเซิร์ฟเวอร์ รวมงานของเครื่องนี้ถึงลำดับ `lastSeq` แล้ว (ADR D1-01) */
+export type StockSnapshot = Pick<StockPull, 'serverTime' | 'lastSeq'> & {
+  /** หน่วย 1/1000 ตามรหัสสินค้า ไม่มีคือ 0 */
+  onHand: Record<string, number>;
+};
+
 type State = {
   device: EnrolledDevice;
   /** เบราว์เซอร์นี้เปลี่ยนไปใช้เครื่องอื่นแล้ว ฐานนี้จึงรับงานใหม่ไม่ได้ */
@@ -97,6 +103,7 @@ type State = {
   context: PullResponse['context'] & Pick<PullResponse, 'serverTime'>;
   access: DeviceAccess;
   sync: SyncRecord;
+  stock: StockSnapshot;
   /** บิลที่ทำอยู่ งานปิดบิลต้องล้างใน transaction เดียวกับที่บันทึกบิล ไม่งั้นบิลที่จ่ายแล้วกลับมาให้ขายซ้ำ */
   cart: readonly CartLine[];
   /** ของบิลใน `cart` ต้องล้างพร้อมกัน */

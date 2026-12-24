@@ -180,6 +180,62 @@
   gap: 8px;
 }
 
+.onHand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.onHand > strong {
+  margin-left: auto;
+  font-size: var(--text-2xl);
+  overflow-wrap: anywhere;
+}
+
+.onHand > em {
+  color: var(--bad);
+  font-style: normal;
+  font-weight: 600;
+}
+
+.history {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+}
+
+.entry + .entry {
+  border-top: 1px solid var(--line);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 0;
+}
+
+.facts > dt {
+  color: var(--ink-2);
+}
+
+.facts > dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
 .empty {
   padding: 32px 0;
   color: var(--ink-2);

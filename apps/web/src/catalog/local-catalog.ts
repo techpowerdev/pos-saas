@@ -28,6 +28,8 @@ export async function readLocalCatalog(database: DeviceDatabase): Promise<Catalo
     products: rows.products.map((product) => ({
       ...product,
       costSatang: null,
+      // ยอดในเครื่องเปลี่ยนทุกบิล จึงอ่านแยกด้วย `useLocalStock`
+      onHandMilli: 0,
       barcodes: barcodes.get(product.id)?.map(({ barcode }) => barcode) ?? [],
       modifierGroupIds: links.get(product.id)?.map(({ groupId }) => groupId) ?? [],
     })),

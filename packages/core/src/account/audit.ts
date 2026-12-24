@@ -5,7 +5,7 @@ const id = z.guid();
 /** ตัวกรองเรื่องในหน้าประวัติ คู่กับคำนำหน้าของชื่อเรื่อง เช่น `staff` ของ `staff.create` */
 export const AUDIT_TOPICS = {
   money: ['order', 'held_bill', 'quarantine'],
-  catalog: ['product', 'category', 'modifier_group'],
+  catalog: ['product', 'category', 'modifier_group', 'stock'],
   people: ['staff', 'register', 'device'],
   shop: ['shop'],
 } as const;

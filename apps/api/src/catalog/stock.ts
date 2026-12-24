@@ -1,0 +1,228 @@
+import {
+  createStockMovementSchema,
+  type StockHistory,
+  type StockMove,
+  stockDelta,
+  stockHistorySchema,
+} from '@pos/core';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { audit, memberOf, ownerOf, parse } from '../account/index.ts';
+import { AppError, type Database, type ShopTransaction } from '../platform/index.ts';
+import { idParams } from './edit.ts';
+
+const HISTORY_ROWS = 20;
+
+type StockEntry = {
+  id: string;
+  shopId: string;
+  deviceId?: string | undefined;
+  branchId: string;
+  occurredAt: string;
+  move: StockMove;
+};
+type Context = {
+  id: string;
+  name: string;
+  unit_name: string;
+  cost: string | null;
+  staff_role: string | null;
+  approver_role: string | null;
+};
+
+/**
+ * ทางเดียวที่คนปรับสต๊อก เขียนรายการและประวัติใน transaction ของผู้เรียก
+ * คืนชื่อช่องที่อ้างถึงสิ่งที่ไม่มีในร้าน หรือ `null` เมื่อบันทึกแล้ว
+ * ผิดสิทธิ์ก็ยังรับ เพราะของขยับไปแล้ว ประวัติจะบอกว่าไม่มีผู้อนุมัติ
+ */
+export async function recordStockMove(
+  tx: ShopTransaction,
+  { id, shopId, deviceId, branchId, occurredAt, move }: StockEntry,
+): Promise<'productId' | 'staffId' | 'approvedBy' | null> {
+  const { kind, productId, qtyMilli, staffId, approvedBy } = move;
+  const { rows } = await tx.query<Context>(
+    `SELECT p.id, p.name, p.unit_name,
+       (SELECT c.cost_satang FROM pos.product_costs c
+        WHERE c.product_id = p.id AND c.effective_from <= $4
+        ORDER BY c.effective_from DESC LIMIT 1) AS cost,
+       (SELECT role FROM pos.staff WHERE id = $2) AS staff_role,
+       (SELECT role FROM pos.staff WHERE id = $3) AS approver_role
+     FROM pos.products p WHERE p.id = $1`,
+    [productId, staffId, approvedBy, occurredAt],
+  );
+  const context = rows[0];
+  if (!context) return 'productId';
+  if (!context.staff_role) return 'staffId';
+  if (approvedBy && !context.approver_role) return 'approvedBy';
+
+  const change =
+    kind === 'count'
+      ? await countChange(tx, { shopId, branchId, productId, qtyMilli, occurredAt })
+      : { deltaMilli: stockDelta(move) ?? 0 };
+  // ฐานข้อมูลไม่รับรายการที่เป็น 0
+  if (change.deltaMilli !== 0) {
+    await tx.query(
+      `INSERT INTO pos.stock_movements
+         (shop_id, id, branch_id, product_id, delta_milli, reason, source_id, unit_cost_satang,
+          note, staff_id, occurred_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $2, $7, $8, $9, $10)`,
+      [
+        shopId,
+        id,
+        branchId,
+        productId,
+        change.deltaMilli,
+        kind,
+        context.cost,
+        kind === 'count' ? 'นับใหม่' : null,
+        staffId,
+        occurredAt,
+      ],
+    );
+  }
+  await audit(tx, {
+    shopId,
+    deviceId,
+    staffId,
+    approvedBy: context.approver_role === 'owner' ? approvedBy : null,
+    action: `stock.${kind}`,
+    entity: 'stock_movement',
+    entityId: id,
+    after: {
+      product_id: context.id,
+      name: context.name,
+      unit_name: context.unit_name,
+      qty_milli: qtyMilli,
+      delta_milli: change.deltaMilli,
+      ...('superseded' in change && { superseded: change.superseded }),
+      needs_approval: kind === 'count' && context.staff_role !== 'owner',
+    },
+    occurredAt,
+  });
+  return null;
+}
+
+type Count = {
+  shopId: string;
+  branchId: string;
+  productId: string;
+  qtyMilli: number;
+  occurredAt: string;
+};
+
+/**
+ * ส่วนต่างจากยอด ณ เวลาที่นับ (ADR D1-02)
+ * ถ้ามีการนับที่ใหม่กว่าแล้ว ยอดหลังการนับนั้นถูกอยู่ก่อน ครั้งนี้จึงไม่เปลี่ยนยอด
+ */
+async function countChange(
+  tx: ShopTransaction,
+  { shopId, branchId, productId, qtyMilli, occurredAt }: Count,
+): Promise<{ deltaMilli: number; superseded: boolean }> {
+  // นับสินค้าเดียวกันพร้อมกันต้องรอกัน ไม่งั้นต่างคนต่างหักส่วนต่างเดียวกัน
+  await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('count:' || $1 || $2, 0))", [
+    shopId,
+    productId,
+  ]);
+  const { rows } = await tx.query<{ delta: string; superseded: boolean }>(
+    `SELECT $3::bigint
+       - coalesce((SELECT on_hand_milli FROM pos.stock_balances
+                   WHERE branch_id = $1 AND product_id = $2), 0)
+       + coalesce((SELECT sum(delta_milli) FROM pos.stock_movements
+                   WHERE branch_id = $1 AND product_id = $2 AND occurred_at > $4), 0) AS delta,
+       EXISTS (SELECT 1 FROM pos.audit_logs
+               WHERE action = 'stock.count' AND occurred_at > $4
+                 AND after->>'product_id' = $2::uuid::text) AS superseded`,
+    [branchId, productId, qtyMilli, occurredAt],
+  );
+  const superseded = rows[0]?.superseded === true;
+  return { deltaMilli: superseded ? 0 : Number(rows[0]?.delta), superseded };
+}
+
+/** สาขาของจุดคิดเงินที่ใช้อยู่ มือถือที่ไม่ได้จับคู่ใช้สาขาแรก เพราะยังมีได้สาขาเดียว */
+async function readBranchId(tx: ShopTransaction, request: FastifyRequest): Promise<string> {
+  const { device } = request.identity;
+  const { rows } =
+    device?.status === 'active'
+      ? await tx.query<{ id: string }>('SELECT branch_id AS id FROM pos.registers WHERE id = $1', [
+          device.registerId,
+        ])
+      : await tx.query<{ id: string }>('SELECT id FROM pos.branches ORDER BY id LIMIT 1');
+  if (!rows[0]) throw new Error('ร้านไม่มีสาขา');
+  return rows[0].id;
+}
+
+async function readOnHand(
+  tx: ShopTransaction,
+  branchId: string,
+  productId: string,
+): Promise<number> {
+  const { rows } = await tx.query<{ on_hand: string }>(
+    `SELECT on_hand_milli AS on_hand FROM pos.stock_balances
+     WHERE branch_id = $1 AND product_id = $2`,
+    [branchId, productId],
+  );
+  return Number(rows[0]?.on_hand ?? 0);
+}
+
+const productNotFound = () => new AppError(404, 'product_not_found', 'ไม่พบสินค้านี้ในร้าน');
+
+export function registerStock(app: FastifyInstance, database: Database): void {
+  app.get(
+    '/v1/products/:id/stock-movements',
+    { config: { access: 'device-or-owner' } },
+    (request) => {
+      const { id } = parse(idParams, request.params);
+      return database.withShop(memberOf(request).shopId, async (tx): Promise<StockHistory> => {
+        const branchId = await readBranchId(tx, request);
+        const product = await tx.query('SELECT 1 FROM pos.products WHERE id = $1', [id]);
+        if (!product.rowCount) throw productNotFound();
+        const { rows } = await tx.query<{ delta: string; at: Date }>(
+          `SELECT m.id, m.reason, m.delta_milli AS delta, s.name AS "staffName",
+                  m.occurred_at AS at
+           FROM pos.stock_movements m LEFT JOIN pos.staff s ON s.id = m.staff_id
+           WHERE m.product_id = $1 AND m.branch_id = $2
+           ORDER BY m.occurred_at DESC, m.id DESC LIMIT ${HISTORY_ROWS}`,
+          [id, branchId],
+        );
+        return stockHistorySchema.parse({
+          onHandMilli: await readOnHand(tx, branchId, id),
+          movements: rows.map(({ delta, at, ...row }) => ({
+            ...row,
+            deltaMilli: Number(delta),
+            occurredAt: at.toISOString(),
+          })),
+        });
+      });
+    },
+  );
+
+  app.post('/v1/stock-movements', { config: { access: 'owner' } }, async (request, reply) => {
+    const { id, ...values } = parse(createStockMovementSchema, request.body);
+    const { shopId, staffId } = ownerOf(request);
+    const result = await database.withShop(shopId, async (tx) => {
+      const branchId = await readBranchId(tx, request);
+      // นับได้เท่าเดิมไม่มีรายการให้ตรวจซ้ำ จึงดูจากประวัติ ซึ่งเขียนทุกครั้ง
+      await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('stock:' || $1, 0))", [id]);
+      const { rows } = await tx.query<{ now: Date; sent: boolean }>(
+        `SELECT clock_timestamp() AS now, EXISTS (
+           SELECT 1 FROM pos.audit_logs WHERE entity = 'stock_movement' AND entity_id = $1
+             AND occurred_at > now() - interval '1 day') AS sent`,
+        [id],
+      );
+      const at = rows[0];
+      if (at && !at.sent) {
+        const missing = await recordStockMove(tx, {
+          id,
+          shopId,
+          deviceId: request.identity.device?.deviceId,
+          branchId,
+          // ใช้เวลาของเซิร์ฟเวอร์ เพราะมือถือต่อเน็ตอยู่ และนาฬิกาอาจไม่ตรงกับเครื่องขาย
+          occurredAt: at.now.toISOString(),
+          move: { ...values, staffId, approvedBy: null },
+        });
+        if (missing) throw productNotFound();
+      }
+      return { onHandMilli: await readOnHand(tx, branchId, values.productId) };
+    });
+    return reply.status(201).send(result);
+  });
+}

@@ -59,6 +59,7 @@ describe('รูปแบบสินค้า', () => {
       unitName: 'ชิ้น',
       taxCategory: 'vat',
       trackStock: false,
+      lowStockMilli: null,
       isAvailable: true,
       barcodes: [],
       modifierGroupIds: [],

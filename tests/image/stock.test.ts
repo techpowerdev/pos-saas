@@ -1,0 +1,417 @@
+import { randomUUID } from 'node:crypto';
+import type { PushedOperation, PushResponse, StockHistory, StockMove, StockPull } from '@pos/core';
+import { afterAll, describe, expect, it } from 'vitest';
+import { createHelpers, ownerPin, startApp } from './account-client.ts';
+import { queryAs } from './database.ts';
+
+const running = startApp();
+const { openShop, enroll } = createHelpers(running);
+afterAll(running.close);
+
+const admin = <Row extends object>(sql: string, values: unknown[] = []) =>
+  queryAs<Row & Record<string, unknown>>('pos', 'pos', sql, values);
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+/** ร้านที่มีสองเครื่อง คนขายหนึ่งคน และสินค้าที่ตัดสต๊อกหนึ่งตัว */
+async function openStockShop() {
+  const shop = await openShop();
+  const { owner } = shop;
+  const { body: cashier } = await owner.post('/v1/staff', { name: 'คนขายสมมติ', pin: '4829' });
+  const { body: second } = await owner.post('/v1/registers', { name: 'จุดคิดเงิน 2' });
+  const productId = randomUUID();
+  const product = { id: productId, name: 'นมสด', priceSatang: 4500, costSatang: 3210 };
+  await owner.post('/v1/products', { ...product, unitName: 'ขวด', trackStock: true });
+  const till = async (registerId: string) => {
+    const { device: client, deviceId } = await enroll(owner, registerId);
+    let seq = 0;
+    return { client, deviceId, nextSeq: () => ++seq };
+  };
+  return {
+    ...shop,
+    cashierId: cashier.id as string,
+    productId,
+    first: await till(shop.registerId),
+    second: await till(second.id),
+  };
+}
+type StockShop = Awaited<ReturnType<typeof openStockShop>>;
+type Till = StockShop['first'];
+
+const move = (
+  shop: StockShop,
+  till: Till,
+  values: Partial<StockMove>,
+  occurredAt = new Date().toISOString(),
+): PushedOperation => {
+  const { productId, ownerId } = shop;
+  const defaults: StockMove = {
+    kind: 'receive',
+    productId,
+    qtyMilli: 1000,
+    staffId: ownerId,
+    approvedBy: null,
+  };
+  return {
+    opId: randomUUID(),
+    seq: till.nextSeq(),
+    type: 'stock.move',
+    entityId: randomUUID(),
+    occurredAt,
+    payload: { ...defaults, ...values },
+  } as PushedOperation;
+};
+async function send({ client, deviceId }: Till, ...operations: PushedOperation[]) {
+  const { status, body } = await client.post('/v1/sync/push', {
+    deviceId,
+    pendingCount: operations.length,
+    operations,
+  });
+  expect(status, JSON.stringify(body)).toBe(200);
+  return (body as PushResponse).results.map((result) => result.errorCode ?? result.status);
+}
+
+/** ยอดที่เก็บไว้ต้องเท่ากับผลรวมรายการเสมอ */
+async function onHand(productId: string): Promise<number> {
+  const [row] = await admin<{ balance: number; total: number }>(
+    `SELECT coalesce((SELECT on_hand_milli FROM pos.stock_balances WHERE product_id = $1), 0)::float8 AS balance,
+            coalesce((SELECT sum(delta_milli) FROM pos.stock_movements WHERE product_id = $1), 0)::float8 AS total`,
+    [productId],
+  );
+  expect(row?.balance).toBe(row?.total);
+  return row?.balance ?? Number.NaN;
+}
+const movements = (productId: string) =>
+  admin<{ reason: string; delta: number; cost: number | null }>(
+    `SELECT reason, delta_milli::float8 AS delta, unit_cost_satang::float8 AS cost
+     FROM pos.stock_movements WHERE product_id = $1 ORDER BY occurred_at, id`,
+    [productId],
+  );
+const history = (shopId: string) =>
+  admin<{
+    action: string;
+    actor_staff_id: string;
+    approved_by: string | null;
+    after: Record<string, unknown>;
+  }>(
+    `SELECT action, actor_staff_id, approved_by, after FROM pos.audit_logs
+     WHERE shop_id = $1 AND action LIKE 'stock.%' ORDER BY occurred_at, id`,
+    [shopId],
+  );
+/** เหมือนที่การรับบิลเขียน */
+const sell = (shop: StockShop, qtyMilli: number, occurredAt: string) =>
+  admin(
+    `INSERT INTO pos.stock_movements
+       (shop_id, id, branch_id, product_id, delta_milli, reason, source_id, occurred_at)
+     SELECT shop_id, $2, id, $3, $4, 'sale', $2, $5 FROM pos.branches WHERE shop_id = $1`,
+    [shop.shopId, randomUUID(), shop.productId, -qtyMilli, occurredAt],
+  );
+
+describe('ปรับสต๊อกจากเครื่อง', () => {
+  it('รับเข้า ของเสีย และใช้เอง ใส่เครื่องหมาย ต้นทุน และประวัติให้เอง', async () => {
+    const shop = await openStockShop();
+    const { first, productId, cashierId, shopId } = shop;
+    const [t1, t2, t3] = [minutesAgo(3), minutesAgo(2), minutesAgo(1)];
+    expect(
+      await send(
+        first,
+        move(shop, first, { qtyMilli: 12_000, staffId: cashierId }, t1),
+        move(shop, first, { kind: 'waste', qtyMilli: 2000, staffId: cashierId }, t2),
+        move(shop, first, { kind: 'own_use', qtyMilli: 500 }, t3),
+      ),
+    ).toEqual(['applied', 'applied', 'applied']);
+    expect(await onHand(productId)).toBe(9500);
+    expect((await movements(productId)).map(({ reason, delta }) => [reason, delta])).toEqual([
+      ['receive', 12_000],
+      ['waste', -2000],
+      ['own_use', -500],
+    ]);
+    const entries = await history(shopId);
+    expect(entries.map(({ action }) => action)).toEqual([
+      'stock.receive',
+      'stock.waste',
+      'stock.own_use',
+    ]);
+    expect(entries[1]).toMatchObject({
+      actor_staff_id: cashierId,
+      approved_by: null,
+      after: {
+        name: 'นมสด',
+        unit_name: 'ขวด',
+        qty_milli: 2000,
+        delta_milli: -2000,
+        needs_approval: false,
+      },
+    });
+  });
+
+  it('ใช้ต้นทุน ณ เวลาที่ปรับ', async () => {
+    const shop = await openStockShop();
+    await send(shop.first, move(shop, shop.first, {}));
+    expect(await movements(shop.productId)).toEqual([
+      { reason: 'receive', delta: 1000, cost: 3210 },
+    ]);
+  });
+
+  it('ส่งซ้ำเรียงกันและพร้อมกันอย่างละ 10 ครั้งนับครั้งเดียว', async () => {
+    const shop = await openStockShop();
+    const { first, productId, shopId } = shop;
+    const receive = move(shop, first, { qtyMilli: 5000 });
+    const count = move(shop, first, { kind: 'count', qtyMilli: 7000 });
+    for (let i = 0; i < 10; i++) await send(first, receive);
+    await Promise.all(Array.from({ length: 10 }, () => send(first, count)));
+    expect(await onHand(productId)).toBe(7000);
+    expect(await movements(productId)).toHaveLength(2);
+    expect(await history(shopId)).toHaveLength(2);
+  });
+
+  it('สองเครื่องรับเข้า ตัด และนับพร้อมกัน ยอดเท่ากับผลรวมรายการเสมอ', async () => {
+    const shop = await openStockShop();
+    const { first, second, productId } = shop;
+    const work = Array.from({ length: 24 }, (_, index) => {
+      const till = index % 2 ? first : second;
+      const kind = (['receive', 'waste', 'own_use', 'count'] as const)[index % 4] ?? 'receive';
+      return send(till, move(shop, till, { kind, qtyMilli: 1000 * (index + 1) }));
+    });
+    expect((await Promise.all(work)).flat()).toEqual(Array(24).fill('applied'));
+    await onHand(productId);
+    await send(first, move(shop, first, { kind: 'count', qtyMilli: 3000 }));
+    expect(await onHand(productId)).toBe(3000);
+  });
+});
+
+describe('นับใหม่', () => {
+  const approved = ({ cashierId, ownerId }: StockShop) => ({
+    kind: 'count' as const,
+    staffId: cashierId,
+    approvedBy: ownerId,
+  });
+
+  it('ถึงเซิร์ฟเวอร์ช้า ได้เท่าที่นับลบของที่ขายหลังเวลานับ', async () => {
+    const shop = await openStockShop();
+    const { first, second, productId } = shop;
+    await send(first, move(shop, first, { qtyMilli: 20_000 }, minutesAgo(60)));
+    const count = move(shop, second, { ...approved(shop), qtyMilli: 15_000 }, minutesAgo(30));
+    await sell(shop, 3000, minutesAgo(40));
+    await sell(shop, 2000, minutesAgo(10));
+    await send(second, count);
+    expect(await onHand(productId)).toBe(13_000);
+  });
+
+  it('นับได้เท่าเดิมไม่เพิ่มรายการ แต่มีประวัติและส่งซ้ำได้', async () => {
+    const shop = await openStockShop();
+    const { first, productId, shopId, ownerId } = shop;
+    await send(first, move(shop, first, { qtyMilli: 4000 }, minutesAgo(5)));
+    const count = move(shop, first, { ...approved(shop), qtyMilli: 4000 });
+    expect(await send(first, count)).toEqual(['applied']);
+    expect(await send(first, count)).toEqual(['duplicate']);
+    expect(await movements(productId)).toHaveLength(1);
+    expect(await history(shopId)).toMatchObject([
+      {},
+      { approved_by: ownerId, after: { delta_milli: 0, superseded: false, needs_approval: true } },
+    ]);
+  });
+
+  it('สองคนนับสินค้าเดียวกันพร้อมกัน ไม่หักส่วนต่างซ้ำ', async () => {
+    const shop = await openStockShop();
+    const { first, second, productId } = shop;
+    await send(first, move(shop, first, { qtyMilli: 10_000 }, minutesAgo(5)));
+    for (const qtyMilli of [8000, 6000, 9000]) {
+      const at = new Date().toISOString();
+      await Promise.all(
+        [first, second].map((till) =>
+          send(till, move(shop, till, { ...approved(shop), qtyMilli }, at)),
+        ),
+      );
+      expect(await onHand(productId)).toBe(qtyMilli);
+    }
+  });
+
+  it('การนับที่เก่ากว่ามาถึงทีหลังไม่ทับการนับที่ใหม่กว่า', async () => {
+    const shop = await openStockShop();
+    const { first, second, productId, shopId } = shop;
+    await send(first, move(shop, first, { qtyMilli: 10_000 }, minutesAgo(60)));
+    const older = move(shop, second, { ...approved(shop), qtyMilli: 9000 }, minutesAgo(30));
+    await send(first, move(shop, first, { ...approved(shop), qtyMilli: 7000 }, minutesAgo(10)));
+    expect(await send(second, older)).toEqual(['applied']);
+    expect(await onHand(productId)).toBe(7000);
+    expect((await history(shopId)).map(({ after }) => after.superseded)).toEqual([
+      undefined,
+      true,
+      false,
+    ]);
+  });
+
+  it('คนขายนับโดยไม่มีเจ้าของอนุมัติ ยังรับแต่ประวัติบอก', async () => {
+    const shop = await openStockShop();
+    const { first, cashierId, productId, shopId } = shop;
+    // คนขายอนุมัติให้ตัวเองไม่ได้
+    const count = { ...approved(shop), qtyMilli: 3000, approvedBy: cashierId };
+    expect(await send(first, move(shop, first, count))).toEqual(['applied']);
+    expect(await onHand(productId)).toBe(3000);
+    expect(await history(shopId)).toMatchObject([
+      { approved_by: null, after: { needs_approval: true } },
+    ]);
+  });
+});
+
+describe('กักและแยกร้าน', () => {
+  it('สินค้าหรือคนของร้านอื่น เวลาผิด และเนื้อหาผิดถูกกัก ไม่มีรายการ', async () => {
+    const [shop, other] = [await openStockShop(), await openStockShop()];
+    const { first } = shop;
+    const results = await send(
+      first,
+      move(shop, first, { productId: other.productId }),
+      move(shop, first, { staffId: other.ownerId }),
+      move(shop, first, { kind: 'count', approvedBy: other.ownerId }),
+      move(shop, first, {}, minutesAgo(-3 * 24 * 60)),
+      move(shop, first, { qtyMilli: 0 }),
+      move(shop, first, { qtyMilli: -1000 }),
+    );
+    expect(results).toEqual([
+      'missing_reference',
+      'missing_reference',
+      'missing_reference',
+      'wrong_time',
+      'invalid_payload',
+      'invalid_payload',
+    ]);
+    expect(await onHand(shop.productId)).toBe(0);
+    expect(await onHand(other.productId)).toBe(0);
+    expect(await history(shop.shopId)).toEqual([]);
+  });
+
+  it('สินค้าที่เลิกขายหรือเลิกตัดสต๊อกระหว่างเครื่องไม่มีเน็ตยังรับ', async () => {
+    const shop = await openStockShop();
+    await admin('UPDATE pos.products SET archived_at = now(), track_stock = false WHERE id = $1', [
+      shop.productId,
+    ]);
+    expect(await send(shop.first, move(shop, shop.first, {}))).toEqual(['applied']);
+  });
+
+  it('แอปแก้หรือลบรายการสต๊อกและแก้ยอดตรง ๆ ไม่ได้', async () => {
+    const [rights] = await admin(
+      `SELECT has_table_privilege('pos_app', 'pos.stock_movements', 'UPDATE') AS change,
+              has_table_privilege('pos_app', 'pos.stock_movements', 'DELETE') AS remove,
+              has_table_privilege('pos_app', 'pos.stock_balances', 'UPDATE') AS balance`,
+    );
+    expect(rights).toEqual({ change: false, remove: false, balance: false });
+  });
+});
+
+describe('ยอดที่ส่งลงเครื่อง', () => {
+  const pull = async ({ client }: Till, since?: string): Promise<StockPull> => {
+    const query = since ? `?since=${encodeURIComponent(since)}` : '';
+    const { status, body } = await client.get(`/v1/sync/stock${query}`);
+    expect(status, JSON.stringify(body)).toBe(200);
+    return body;
+  };
+
+  it('อีกเครื่องเห็นยอดใหม่ และได้ลำดับงานของตัวเองเท่านั้น', async () => {
+    const shop = await openStockShop();
+    const { first, second, productId } = shop;
+    const empty = await pull(second);
+    expect(empty).toMatchObject({ deviceId: second.deviceId, lastSeq: 0, balances: [] });
+    await send(first, move(shop, first, { qtyMilli: 2500 }), move(shop, first, {}));
+    const balances = [{ productId, onHandMilli: 3500 }];
+    expect(await pull(second, empty.serverTime)).toMatchObject({ lastSeq: 0, balances });
+    expect(await pull(first)).toMatchObject({ deviceId: first.deviceId, lastSeq: 2, balances });
+  });
+
+  it('งานที่ถูกกักนับเป็นลำดับที่รวมแล้ว เพื่อให้จอตรงกับเซิร์ฟเวอร์', async () => {
+    const shop = await openStockShop();
+    const { first } = shop;
+    await send(first, move(shop, first, { productId: randomUUID() }));
+    expect(await pull(first)).toMatchObject({ lastSeq: 1, balances: [] });
+  });
+
+  it('ดึงตั้งแต่ `since` ได้เฉพาะที่เปลี่ยน และไม่ส่งสินค้าที่เลิกขาย', async () => {
+    const shop = await openStockShop();
+    const { first, productId } = shop;
+    await send(first, move(shop, first, {}));
+    const inOneHour = new Date(Date.now() + 3_600_000).toISOString();
+    expect((await pull(first, inOneHour)).balances).toEqual([]);
+    expect((await first.client.get('/v1/sync/stock?since=x')).status).toBe(400);
+    await admin('UPDATE pos.products SET archived_at = now() WHERE id = $1', [productId]);
+    expect((await pull(first)).balances).toEqual([]);
+  });
+});
+
+describe('รายการล่าสุดและปรับจากมือถือเจ้าของ', () => {
+  it('คนขายเห็นรายการและชื่อคนทำ ไม่เห็นต้นทุน ได้ไม่เกิน 20 รายการ', async () => {
+    const shop = await openStockShop();
+    const { first, productId, cashierId } = shop;
+    const operations = Array.from({ length: 22 }, (_, index) =>
+      move(shop, first, { staffId: cashierId }, minutesAgo(30 - index)),
+    );
+    await send(first, ...operations);
+    const { status, body } = await first.client.get(`/v1/products/${productId}/stock-movements`);
+    expect(status).toBe(200);
+    const { onHandMilli, movements: rows } = body as StockHistory;
+    expect(onHandMilli).toBe(22_000);
+    expect(rows).toHaveLength(20);
+    expect(rows[0]).toEqual({
+      id: operations.at(-1)?.entityId,
+      reason: 'receive',
+      deltaMilli: 1000,
+      staffName: 'คนขายสมมติ',
+      occurredAt: operations.at(-1)?.occurredAt,
+    });
+    expect(JSON.stringify(body)).not.toMatch(/cost|3210/);
+  });
+
+  it('เจ้าของปรับจากมือถือ ส่งซ้ำพร้อมกันได้รายการเดียว และเห็นยอดในรายการสินค้า', async () => {
+    const shop = await openStockShop();
+    const { owner, first, productId, shopId, ownerId } = shop;
+    const receive = { id: randomUUID(), kind: 'receive', productId, qtyMilli: 6000 };
+    const replies = await Promise.all(
+      Array.from({ length: 10 }, () => owner.copy().post('/v1/stock-movements', receive)),
+    );
+    expect(replies.map(({ status, body }) => [status, body])).toEqual(
+      Array(10).fill([201, { onHandMilli: 6000 }]),
+    );
+    const count = { id: randomUUID(), kind: 'count', productId, qtyMilli: 6000 };
+    for (let i = 0; i < 2; i++) await owner.post('/v1/stock-movements', count);
+    expect(await onHand(productId)).toBe(6000);
+    expect(await history(shopId)).toMatchObject([
+      { action: 'stock.receive', actor_staff_id: ownerId },
+      { action: 'stock.count', after: { delta_milli: 0, needs_approval: false } },
+    ]);
+    const { body } = await owner.get('/v1/catalog');
+    expect(body.products).toMatchObject([{ id: productId, onHandMilli: 6000 }]);
+
+    // คนขายที่ใช้เครื่องอยู่เรียกเส้นทางของเจ้าของไม่ได้
+    expect((await first.client.post('/v1/stock-movements', receive)).status).toBe(401);
+    const pin = first.client.copy();
+    await pin.post('/v1/auth/pin', { staffId: ownerId, pin: ownerPin });
+    const waste = { id: randomUUID(), kind: 'waste', productId, qtyMilli: 1000 };
+    expect((await pin.post('/v1/stock-movements', waste)).body).toEqual({ onHandMilli: 5000 });
+  });
+
+  it('ใช้สินค้าของร้านอื่นไม่ได้', async () => {
+    const [shop, other] = [await openStockShop(), await openStockShop()];
+    const target = { productId: other.productId, qtyMilli: 1000 };
+    expect(
+      await shop.owner.post('/v1/stock-movements', { id: randomUUID(), kind: 'count', ...target }),
+    ).toMatchObject({ status: 404, body: { code: 'product_not_found' } });
+    for (const client of [shop.owner, shop.first.client]) {
+      const { status } = await client.get(`/v1/products/${other.productId}/stock-movements`);
+      expect(status).toBe(404);
+    }
+    expect(await onHand(other.productId)).toBe(0);
+  });
+
+  it('ตั้งจำนวนที่เตือนใกล้หมด และแก้แล้วมีประวัติ', async () => {
+    const { owner, productId, shopId } = await openStockShop();
+    const { body: before } = await owner.get(`/v1/products/${productId}`);
+    expect(before).toMatchObject({ lowStockMilli: null, onHandMilli: 0 });
+    const change = { rev: before.rev, lowStockMilli: 5000 };
+    expect((await owner.patch(`/v1/products/${productId}`, change)).body).toMatchObject({
+      lowStockMilli: 5000,
+    });
+    const [entry] = await admin<{ after: unknown }>(
+      `SELECT after FROM pos.audit_logs WHERE shop_id = $1 AND action = 'product.update'`,
+      [shopId],
+    );
+    expect(entry?.after).toMatchObject({ low_stock_milli: 5000 });
+  });
+});

@@ -13,6 +13,7 @@ import { push } from './push.ts';
 import { listQuarantine, readDetail } from './quarantine-list.ts';
 import { acceptRevoked, resolveQuarantined } from './quarantine-resolve.ts';
 import type { OnInternalError } from './receive.ts';
+import { pullStock } from './stock-pull.ts';
 
 /** คำขอที่ใหญ่กว่านี้เครื่องต้องแบ่งส่ง */
 const PUSH_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
@@ -27,6 +28,7 @@ const reportInternalError =
   (request: FastifyRequest): OnInternalError =>
   (error, { opId, type }) =>
     request.log.error({ err: error, opId, type }, 'operation quarantined');
+const stockQuerySchema = z.object({ since: z.iso.datetime({ offset: true }).optional() });
 
 export function registerSync(app: FastifyInstance, database: Database): void {
   app.post(
@@ -41,6 +43,10 @@ export function registerSync(app: FastifyInstance, database: Database): void {
 
   app.get('/v1/sync/pull', { config: { access: 'device' } }, async (request) =>
     pull(database, deviceOf(request), parse(pullQuerySchema, request.query).from),
+  );
+
+  app.get('/v1/sync/stock', { config: { access: 'device' } }, async (request) =>
+    pullStock(database, deviceOf(request), parse(stockQuerySchema, request.query).since ?? null),
   );
 
   registerQuarantine(app, database);

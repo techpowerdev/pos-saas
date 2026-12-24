@@ -9,3 +9,9 @@ export function formatBaht(satang: number): string {
 
 /** ราคาสินค้า ไม่แสดงทศนิยมถ้าเต็มบาท เช่น 65 */
 export const formatPrice = (satang: number) => formatBaht(satang).replace(/\.00$/, '');
+
+const quantity = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 });
+
+/** จำนวนของ เช่น 1,200 หรือ 0.85 ใช้เครื่องหมายลบตัวเต็มเพื่อให้อ่านออกในข้อความ */
+export const formatQuantity = (milli: number) =>
+  quantity.format(milli / 1000).replace('-', '\u2212');

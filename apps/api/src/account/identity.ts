@@ -9,10 +9,12 @@ import { hashToken } from './secrets.ts';
  * - account: เจ้าของที่ยืนยันด้วย SMS บนเครื่องตัวเอง แม้ยังไม่มีร้าน
  * - device: เครื่องที่จับคู่แล้ว
  * - device-any: เครื่องที่จับคู่แล้ว รวมเครื่องที่ถูกถอด ใช้กับการส่งบิลค้างเท่านั้น
+ * - device-or-owner: เครื่องที่จับคู่แล้ว หรือเจ้าของบนเครื่องใดก็ได้
  * - owner: เจ้าของ ทั้งแบบ PIN และ SMS
  * - owner-otp: เจ้าของที่ยืนยันด้วย SMS เท่านั้น
  */
-export type Access = 'public' | 'account' | 'device' | 'device-any' | 'owner' | 'owner-otp';
+export type Access =
+  'public' | 'account' | 'device' | 'device-any' | 'device-or-owner' | 'owner' | 'owner-otp';
 
 export type DeviceIdentity = {
   status: 'active' | 'revoked';
@@ -79,8 +81,9 @@ function requireAccess({ device, owner }: Identity, access: Access): void {
       ? new AppError(401, 'device_revoked', 'เครื่องนี้ถูกถอดออกจากร้านแล้ว กรุณาติดต่อเจ้าของร้าน')
       : new AppError(401, 'device_required', 'เครื่องนี้ยังไม่ได้จับคู่กับร้าน');
   }
+  if (access === 'device-or-owner' && device?.status === 'active') return;
   if (!owner) throw new AppError(401, 'owner_required', 'ส่วนนี้สำหรับเจ้าของร้าน กรุณาเข้าใช้ใหม่');
-  if (access !== 'owner' && owner.method !== 'otp') {
+  if ((access === 'account' || access === 'owner-otp') && owner.method !== 'otp') {
     throw new AppError(403, 'otp_required', 'เรื่องนี้ต้องยืนยันด้วยรหัสทาง SMS');
   }
   if (access === 'account') {
@@ -191,6 +194,12 @@ export function ownerOf(request: FastifyRequest): {
   const { owner } = request.identity;
   if (!owner?.shop) throw new Error('เส้นทางนี้ไม่ได้ประกาศว่าเป็นของเจ้าของ');
   return { accountId: owner.accountId, method: owner.method, ...owner.shop };
+}
+
+/** รหัสร้านของเครื่องหรือเจ้าของ ใช้ในเส้นทางที่ประกาศ device-or-owner */
+export function memberOf(request: FastifyRequest): { shopId: string } {
+  const { device } = request.identity;
+  return device?.status === 'active' ? device : ownerOf(request);
 }
 
 /** ร้านและเครื่องที่ส่งคำขอ ใช้ในเส้นทางที่ประกาศ device */
