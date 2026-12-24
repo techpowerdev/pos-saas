@@ -27,16 +27,22 @@ export function registerShops(app: FastifyInstance, { database, auth }: AccountD
       );
       return rows[0]?.shop_id ?? '';
     });
-    const staffId = await database.withShop(shopId, (tx) =>
-      createShop(tx, { shopId, accountId, pinHash, input }),
-    );
-    await auth.withAuth((tx) =>
-      tx.query(
-        `INSERT INTO auth.memberships (account_id, shop_id, staff_id) VALUES ($1, $2, $3)
-         ON CONFLICT DO NOTHING`,
+    // ทำทีละคำขอต่อบัญชี คำขอที่มาพร้อมกันจึงรอ แล้วเห็นว่าร้านเปิดใช้แล้วและไม่เขียนทับ
+    await auth.withAuth(async (tx) => {
+      const lock = `shop:${accountId}`;
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lock]);
+      const { rowCount } = await tx.query('SELECT 1 FROM auth.memberships WHERE account_id = $1', [
+        accountId,
+      ]);
+      if (rowCount) throw exists;
+      const staffId = await database.withShop(shopId, (shopTx) =>
+        createShop(shopTx, { shopId, accountId, pinHash, input }),
+      );
+      await tx.query(
+        'INSERT INTO auth.memberships (account_id, shop_id, staff_id) VALUES ($1, $2, $3)',
         [accountId, shopId, staffId],
-      ),
-    );
+      );
+    });
     return reply.status(201).send({ id: shopId, name: input.name });
   });
 }
@@ -58,7 +64,7 @@ async function createShop(
   const { rows: branches } = await tx.query<{ id: string }>(
     `INSERT INTO pos.branches (shop_id, id, name, address)
      VALUES ($1, uuidv7(), 'สาขาหลัก', $2) RETURNING id`,
-    [shopId, input.vat.registered ? input.vat.address : null],
+    [shopId, addressOf(input)],
   );
   await tx.query(
     `INSERT INTO pos.registers (shop_id, id, branch_id, code, name)
@@ -71,16 +77,25 @@ async function createShop(
     [shopId, accountId, input.ownerName, pinHash],
   );
   const staffId = staff[0]?.id ?? '';
-  await audit(tx, {
-    shopId,
-    staffId,
-    action: 'shop.create',
-    entity: 'shop',
-    entityId: shopId,
-    after: { name: input.name, business_type: input.businessType, vat: input.vat.registered },
-  });
+  await auditShop(tx, 'shop.create', shopId, staffId, input);
   return staffId;
 }
+
+const auditShop = (
+  tx: ShopTransaction,
+  action: 'shop.create' | 'shop.resume',
+  shopId: string,
+  staffId: string,
+  { name, businessType, vat }: CreateShop,
+) =>
+  audit(tx, {
+    shopId,
+    staffId,
+    action,
+    entity: 'shop',
+    entityId: shopId,
+    after: { name, business_type: businessType, vat: vat.registered },
+  });
 
 /** ร้านถูกสร้างแล้วแต่ครั้งก่อนไปไม่ถึงปลายทาง ยังไม่มีใครเข้าใช้ได้ จึงใช้ข้อมูลที่กรอกล่าสุด */
 async function resumeShop(
@@ -99,16 +114,27 @@ async function resumeShop(
     input.businessType,
   ]);
   await addTaxProfile(tx, owner.shop_id, input);
+  await tx.query('UPDATE pos.branches SET address = $1', [addressOf(input)]);
+  await auditShop(tx, 'shop.resume', owner.shop_id, owner.id, input);
   return owner.id;
 }
 
+const addressOf = ({ vat }: CreateShop) => (vat.registered ? vat.address : null);
+
+/** ข้อมูลภาษีแก้ย้อนไม่ได้ จึงเพิ่มแถวเฉพาะเมื่อค่าเปลี่ยน ถ้าวันเริ่มใช้ตรงกันให้ถือแถวที่ id มากกว่า */
 async function addTaxProfile(tx: ShopTransaction, shopId: string, { vat }: CreateShop) {
   const details = vat.registered ? vat : { legalName: null, taxId: null, address: null };
   await tx.query(
     `INSERT INTO pos.shop_tax_profiles
        (shop_id, id, effective_from, vat_registered, legal_name, tax_id, address)
      SELECT id, uuidv7(), (now() AT TIME ZONE timezone)::date, $2, $3, $4, $5
-     FROM pos.shops WHERE id = $1`,
+     FROM pos.shops WHERE id = $1
+       AND NOT EXISTS (
+         SELECT 1 FROM (
+           SELECT * FROM pos.shop_tax_profiles WHERE shop_id = $1
+           ORDER BY effective_from DESC, id DESC LIMIT 1) AS latest
+         WHERE (latest.vat_registered, latest.legal_name, latest.tax_id, latest.address)
+           IS NOT DISTINCT FROM ($2::boolean, $3::text, $4::text, $5::text))`,
     [shopId, vat.registered, details.legalName, details.taxId, details.address],
   );
 }

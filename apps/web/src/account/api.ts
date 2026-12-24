@@ -31,9 +31,16 @@ export const messageOf = (error: unknown) =>
 type Schema<T> = { parse(value: unknown): T };
 const done: Schema<void> = { parse: () => undefined };
 
-const timeoutMs = 15_000;
+/** 5xx ที่ API ตั้งใจตอบ นอกนั้นคือเซิร์ฟเวอร์หรือฐานข้อมูลใช้งานไม่ได้ เครื่องต้องทำงานเองต่อได้ */
+const expected5xx = ['sms_failed', 'try_again'];
 
-async function send<T>(schema: Schema<T>, method: string, url: string, body?: object): Promise<T> {
+async function send<T>(
+  schema: Schema<T>,
+  method: string,
+  url: string,
+  body?: object,
+  timeoutMs = 15_000,
+): Promise<T> {
   let response: Response;
   let result: unknown;
   try {
@@ -48,20 +55,26 @@ async function send<T>(schema: Schema<T>, method: string, url: string, body?: ob
   }
   if (response.ok) return schema.parse(result);
   const { code, message } = result as { code?: string; message?: string };
-  // 502 ที่มี code คือ API ตอบเอง เช่น ส่ง SMS ไม่สำเร็จ
-  if (response.status >= 502 && !code) throw offline();
+  if (response.status >= 500 && !expected5xx.includes(code ?? '')) throw offline();
+  if (code === 'device_revoked') deviceStore.setRevoked(true);
   throw new ApiError(code ?? 'unknown', message ?? messageOf(null));
 }
 
-const logout = async () => {
-  await send(done, 'POST', '/v1/auth/logout');
-  deviceStore.setOwnerMustEnd(false);
+let ending: Promise<void> | null = null;
+/** รวมคำสั่งที่ซ้อนกันเป็นครั้งเดียว คำตอบที่มาช้าจึงไม่ลบ session ที่เพิ่งเริ่มใหม่ */
+const logout = () => {
+  ending ??= send(done, 'POST', '/v1/auth/logout')
+    .then(() => deviceStore.setOwnerMustEnd(false))
+    .finally(() => {
+      ending = null;
+    });
+  return ending;
 };
 
 /** ล็อกหน้าจอตอนไม่มีเน็ตแล้ว สิทธิ์เจ้าของต้องจบก่อนคำขออื่นเมื่อเน็ตกลับมา */
-const call: typeof send = async (schema, method, url, body) => {
+const call: typeof send = async (schema, method, url, body, timeoutMs) => {
   if (deviceStore.ownerMustEnd()) await logout();
-  return send(schema, method, url, body);
+  return send(schema, method, url, body, timeoutMs);
 };
 
 export const api = {
@@ -69,7 +82,9 @@ export const api = {
   requestOtp: (phone: string) => call(otpChallengeSchema, 'POST', '/v1/auth/otp', { phone }),
   verifyOtp: (challengeId: string, code: string) =>
     call(done, 'POST', '/v1/auth/otp/verify', { challengeId, code }),
-  ownerPin: (staffId: string, pin: string) => call(done, 'POST', '/v1/auth/pin', { staffId, pin }),
+  /** รอไม่นาน เพราะตรวจในเครื่องแทนได้ */
+  ownerPin: (staffId: string, pin: string) =>
+    call(done, 'POST', '/v1/auth/pin', { staffId, pin }, 5000),
   /** จบสิทธิ์เจ้าของ ถ้าไม่มีเน็ตจะจบก่อนคำขอถัดไป */
   async endOwner() {
     deviceStore.setOwnerMustEnd(true);
@@ -77,8 +92,12 @@ export const api = {
   },
   createShop: (shop: CreateShop) => call(done, 'POST', '/v1/shops', shop),
   device: () => call(deviceProfileSchema, 'GET', '/v1/device'),
-  enroll: (target: { code: string } | { registerId: string }) =>
-    call(enrolledSchema, 'POST', '/v1/devices/enroll', { ...target, label: deviceLabel() }),
+  async enroll(target: { code: string } | { registerId: string }) {
+    const body = { ...target, label: deviceLabel() };
+    await call(enrolledSchema, 'POST', '/v1/devices/enroll', body);
+    // ข้อมูลร้านหรือจุดเดิมต้องไม่ถูกแสดงต่อ แม้เน็ตหลุดก่อนได้ข้อมูลใหม่
+    deviceStore.forget();
+  },
   registers: async () => (await call(registerListSchema, 'GET', '/v1/registers')).registers,
   addRegister: (name: string) => call(registerSchema, 'POST', '/v1/registers', { name }),
   enrollmentCode: (registerId: string) =>

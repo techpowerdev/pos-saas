@@ -64,10 +64,11 @@ describe('สมัครและสร้างร้าน', () => {
     expect((await owner.post('/v1/shops', newShop)).body.code).toBe('shop_exists');
     const [row] = await admin(
       `SELECT (SELECT count(*)::int FROM pos.registers WHERE shop_id = $1) AS registers,
-              (SELECT count(*)::int FROM pos.staff WHERE shop_id = $1) AS staff`,
+              (SELECT count(*)::int FROM pos.staff WHERE shop_id = $1) AS staff,
+              (SELECT count(*)::int FROM pos.shop_tax_profiles WHERE shop_id = $1) AS taxes`,
       [created[0]],
     );
-    expect(row).toEqual({ registers: 1, staff: 1 });
+    expect(row).toEqual({ registers: 1, staff: 1, taxes: 1 });
   });
 
   it('ระบบล่มระหว่างสร้างร้าน แล้วทำต่อได้ร้านเดิมกับ PIN ที่กรอกล่าสุด', async () => {
@@ -94,7 +95,18 @@ describe('สมัครและสร้างร้าน', () => {
     await createHelpers(flaky).signIn(owner, phone);
     expect((await owner.post('/v1/shops', newShop)).status).toBe(500);
     expect((await owner.get('/v1/me')).body.owner.shop).toBeNull();
-    const again = await owner.post('/v1/shops', { ...newShop, name: 'ชื่อใหม่', pin: '937104' });
+    const vat = {
+      registered: true,
+      legalName: 'บริษัท สมมติ จำกัด',
+      taxId: '1234567890121',
+      address: 'ที่อยู่สมมติ',
+    };
+    const again = await owner.post('/v1/shops', {
+      ...newShop,
+      name: 'ชื่อใหม่',
+      pin: '937104',
+      vat,
+    });
     expect(again.status).toBe(201);
     const rows = await admin<{ shop_id: string; name: string; pin_hash: string }>(
       `SELECT g.shop_id, s.name, p.pin_hash FROM auth.accounts a
@@ -105,6 +117,18 @@ describe('สมัครและสร้างร้าน', () => {
     );
     expect(rows).toMatchObject([{ shop_id: again.body.id, name: 'ชื่อใหม่' }]);
     expect(await verifyPin('937104', rows[0]?.pin_hash ?? '')).toBe(true);
+    const [state] = await admin(
+      `SELECT (SELECT address FROM pos.branches WHERE shop_id = $1) AS address,
+         (SELECT vat_registered FROM pos.shop_tax_profiles WHERE shop_id = $1
+          ORDER BY effective_from DESC, id DESC LIMIT 1) AS vat,
+         (SELECT array_agg(action ORDER BY id) FROM pos.audit_logs WHERE shop_id = $1) AS actions`,
+      [again.body.id],
+    );
+    expect(state).toEqual({
+      address: vat.address,
+      vat: true,
+      actions: ['shop.create', 'shop.resume'],
+    });
     await flaky.close();
     await real.close();
   });
@@ -112,7 +136,12 @@ describe('สมัครและสร้างร้าน', () => {
   it('ข้อมูลไม่ครบบอกจุดที่ผิดเป็นภาษาไทย และไม่สร้างร้าน', async () => {
     const owner = new Client(app);
     await signIn(owner, newPhone());
-    for (const bad of [{ pin: '123456' }, { name: ' ' }, { businessType: 'restaurant' }]) {
+    for (const bad of [
+      { pin: '123456' },
+      { name: ' ' },
+      { name: 'ร้าน\u0000' },
+      { businessType: 'restaurant' },
+    ]) {
       const reply = await owner.post('/v1/shops', { ...newShop, ...bad });
       expect(reply.status).toBe(400);
       expect(reply.body.message).toMatch(/[ก-๙]/);
@@ -246,13 +275,66 @@ describe('รหัส SMS', () => {
   });
 });
 
+describe('โควตารหัส SMS ทนการแกล้ง', () => {
+  const expireCooldowns = () =>
+    admin(`UPDATE auth.rate_limits SET expires_at = now() - interval '1 second'
+           WHERE expires_at <= now() + interval '1 minute'`);
+
+  it('หลายเบอร์ขอพร้อมกันหลังตัวนับหมดอายุ ไม่มีคำขอใดล้มเหลว', async () => {
+    const phones = Array.from({ length: 24 }, newPhone);
+    for (let round = 0; round < 3; round += 1) {
+      const replies = await Promise.all(
+        phones.map((phone) => new Client(app).post('/v1/auth/otp', { phone })),
+      );
+      expect(new Set(replies.map((reply) => reply.status))).toEqual(new Set([200]));
+      await expireCooldowns();
+    }
+  });
+
+  it('IP ที่ติดเพดานแล้วใช้โควตาของเบอร์อื่นไม่ได้', async () => {
+    const bad = new Client(app);
+    for (let i = 0; i < 30; i += 1) await bad.post('/v1/auth/otp', { phone: newPhone() });
+    const phone = newPhone();
+    for (let i = 0; i < 12; i += 1) await bad.post('/v1/auth/otp', { phone });
+    expect((await new Client(app).post('/v1/auth/otp', { phone })).status).toBe(200);
+  });
+
+  it('คนนอกใช้โควตาหมดแล้ว เจ้าของยังเข้าได้จากมือถือเดิมและจากเครื่องขายของร้าน', async () => {
+    const { owner, phone, registerId } = await openShop();
+    const { device } = await enroll(owner, registerId);
+    const other = await openShop();
+    const { device: otherDevice } = await enroll(other.owner, other.registerId);
+    await owner.post('/v1/auth/logout');
+    const bad = new Client(app);
+    for (let round = 0; round < 4; round += 1) {
+      await expireCooldowns();
+      const { body } = await bad.post('/v1/auth/otp', { phone });
+      for (let i = 0; i < 5; i += 1) {
+        await bad.post('/v1/auth/otp/verify', {
+          challengeId: body.challengeId,
+          code: wrongCode(lastCode()),
+        });
+      }
+    }
+    await expireCooldowns();
+    const stranger = await new Client(app).post('/v1/auth/otp', { phone });
+    expect(stranger.body.code, 'คนนอกใช้โควตาของตัวเองหมดแล้ว').toBe('otp_limit');
+    expect((await signIn(owner, phone)).status).toBe(200);
+    await expireCooldowns();
+    expect((await signIn(device, phone)).status).toBe(200);
+    await expireCooldowns();
+    expect((await signIn(otherDevice, phone)).status, 'เครื่องของร้านอื่น').toBe(429);
+  });
+});
+
 describe('session และคุกกี้', () => {
   it('สคริปต์ในหน้าอ่านไม่ได้ และเว็บอื่นใช้แทนไม่ได้', async () => {
     const { setCookie } = await signIn(new Client(app), newPhone());
-    expect(setCookie).toHaveLength(1);
+    expect(setCookie).toHaveLength(2);
     expect(setCookie[0]).toMatch(/^__Host-pos_session=[\w-]{43}; Path=\/; Max-Age=2592000; /);
-    for (const flag of ['Secure', 'HttpOnly', 'SameSite=Strict']) {
-      expect(setCookie[0]).toContain(flag);
+    expect(setCookie[1]).toMatch(/^__Host-pos_known=[\w-]{43}; Path=\/; /);
+    for (const cookie of setCookie) {
+      expect(cookie).toMatch(/; Secure; HttpOnly; SameSite=Strict$/);
     }
   });
 
@@ -260,7 +342,7 @@ describe('session และคุกกี้', () => {
     const { owner } = await openShop();
     const stolen = owner.copy();
     await owner.post('/v1/auth/logout');
-    expect(owner.cookies.size).toBe(0);
+    expect(owner.cookies.has('__Host-pos_session')).toBe(false);
     expect((await stolen.get('/v1/staff')).status).toBe(401);
   });
 
@@ -496,6 +578,34 @@ describe('ลืม PIN และพนักงาน', () => {
     expect((await device.get('/v1/staff')).status).toBe(401);
   });
 
+  it('ใส่ PIN เก่าระหว่างที่กำลังเปลี่ยน ไม่ได้สิทธิ์ที่ใช้ต่อได้', async () => {
+    const { owner, registerId, ownerId } = await openShop();
+    const { device } = await enroll(owner, registerId);
+    const pins = ['937104', ownerPin];
+    for (const [index, next] of pins.entries()) {
+      const old = index === 0 ? ownerPin : (pins[0] ?? '');
+      const tries = Array.from({ length: 4 }, () => device.copy());
+      const [changed] = await Promise.all([
+        owner.patch(`/v1/staff/${ownerId}`, { pin: next }),
+        ...tries.map((client) => client.post('/v1/auth/pin', { staffId: ownerId, pin: old })),
+      ]);
+      expect(changed.status).toBe(200);
+      const after = await Promise.all(tries.map((client) => client.get('/v1/staff')));
+      expect(after.map((reply) => reply.status)).toEqual([401, 401, 401, 401]);
+      await admin('DELETE FROM auth.rate_limits');
+    }
+  });
+
+  it('มือถือหาย: เข้าด้วยเครื่องใหม่แล้วเปลี่ยน PIN ตัดสิทธิ์มือถือเดิมทันที', async () => {
+    const { owner: lost, phone, ownerId } = await openShop();
+    await admin('DELETE FROM auth.rate_limits');
+    const owner = new Client(app);
+    await signIn(owner, phone);
+    expect((await owner.patch(`/v1/staff/${ownerId}`, { pin: '937104' })).status).toBe(200);
+    expect((await lost.get('/v1/staff')).status).toBe(401);
+    expect((await owner.get('/v1/staff')).status).toBe(200);
+  });
+
   it('PIN ต้องยาวตามบทบาท เลิกใช้คนขายได้ แต่เลิกใช้เจ้าของไม่ได้', async () => {
     const { owner, ownerId } = await openShop();
     const { body: cashier } = await owner.post('/v1/staff', { name: 'คนขาย', pin: '4829' });
@@ -698,7 +808,7 @@ it('ฐานข้อมูลและ log ไม่มีเบอร์ ร�
   await device.post('/v1/auth/pin', { staffId: ownerId, pin: ownerPin });
   await owner.get(`/v1/staff?phone=${phone}`);
   const tokens = [...owner.cookies.values(), ...device.cookies.values()];
-  expect(tokens).toHaveLength(3);
+  expect(tokens).toHaveLength(4);
 
   const log = server.log.join('');
   expect(log).toContain('/v1/auth/otp');

@@ -2,9 +2,10 @@ import { type Me, otpRequestSchema, otpVerifySchema, ownerPinSchema, verifyPin }
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { AppError, type ShopTransaction } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
+import { clientNetwork } from './client-network.ts';
 import { clearCookie, readCookie, setCookie } from './cookies.ts';
 import { deviceOf } from './identity.ts';
-import { clear, count, hit, isFull, type Limit } from './rate-limit.ts';
+import { clear, count, deleteExpired, hit, isFull, type Limit } from './rate-limit.ts';
 import { createToken, hashToken, type Keyed, randomDigits, sameBytes } from './secrets.ts';
 import { parse } from './validate.ts';
 
@@ -16,8 +17,35 @@ const personalSessionSeconds = 30 * day;
 /** เจ้าของบนเครื่องขายที่คนอื่นใช้ร่วม */
 const deviceSessionSeconds = 30 * minute;
 
-const wrongCodesPerPhone = (keyed: Keyed, phone: string): Limit => ({
-  bucket: keyed('otp-wrong', phone),
+/** จำเบราว์เซอร์ที่เคยยืนยันเบอร์แล้วนานเท่าที่ Chrome ยอม */
+const knownBrowserSeconds = 400 * day;
+const knownBrowser = (keyed: Keyed, phone: string) =>
+  keyed('known-browser', phone).toString('base64url');
+
+/**
+ * โควตารหัส SMS ของเบอร์หนึ่งแยกเป็นสองกอง คนนอกที่รู้เบอร์จึงใช้โควตาของเจ้าของหมดไม่ได้
+ * known คือเบราว์เซอร์ที่เคยยืนยันเบอร์นี้ หรือเครื่องขายของร้านที่เบอร์นี้เป็นเจ้าของ
+ */
+async function quotaOf(
+  tx: ShopTransaction,
+  keyed: Keyed,
+  request: FastifyRequest,
+  phone: string,
+): Promise<'known' | 'stranger'> {
+  const cookie = readCookie(request, 'known') ?? '';
+  if (sameBytes(Buffer.from(cookie), Buffer.from(knownBrowser(keyed, phone)))) return 'known';
+  const { device } = request.identity;
+  if (device?.status !== 'active') return 'stranger';
+  const { rowCount } = await tx.query(
+    `SELECT 1 FROM auth.memberships m JOIN auth.accounts a ON a.id = m.account_id
+     WHERE a.phone_e164 = $1 AND m.shop_id = $2`,
+    [phone, device.shopId],
+  );
+  return rowCount ? 'known' : 'stranger';
+}
+
+const wrongCodesPerPhone = (keyed: Keyed, quota: string, phone: string): Limit => ({
+  bucket: keyed('otp-wrong', quota, phone),
   max: 20,
   seconds: day,
 });
@@ -48,15 +76,29 @@ async function startSession(tx: ShopTransaction, { accountId, method, device }: 
      VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))`,
     [hash, accountId, method, device?.shopId ?? null, device?.deviceId ?? null, seconds],
   );
-  return (reply: FastifyReply) => setCookie(reply, 'session', token, seconds);
+  return { hash, setSession: (reply: FastifyReply) => setCookie(reply, 'session', token, seconds) };
 }
 
 export async function endSession(tx: ShopTransaction, request: FastifyRequest): Promise<void> {
   const token = readCookie(request, 'session');
   if (!token) return;
-  await tx.query('UPDATE auth.sessions SET revoked_at = now() WHERE token_hash = $1', [
-    hashToken(token),
-  ]);
+  await revokeSession(tx, hashToken(token));
+}
+
+const revokeSession = (tx: ShopTransaction, hash: Buffer) =>
+  tx.query('UPDATE auth.sessions SET revoked_at = now() WHERE token_hash = $1', [hash]);
+
+/** เปลี่ยน PIN เจ้าของแล้ว ทุกเครื่องที่เจ้าของเคยเข้าใช้ต้องยืนยันใหม่ ใช้ตัดมือถือที่หายด้วย */
+export async function endOtherSessions(
+  tx: ShopTransaction,
+  request: FastifyRequest,
+  accountId: string,
+): Promise<void> {
+  await tx.query(
+    `UPDATE auth.sessions SET revoked_at = now()
+     WHERE account_id = $1 AND revoked_at IS NULL AND token_hash <> $2`,
+    [accountId, hashToken(readCookie(request, 'session') ?? '')],
+  );
 }
 
 export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
@@ -65,24 +107,27 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
   app.post('/v1/auth/otp', { config: { access: 'public' } }, async (request) => {
     const { phone } = parse(otpRequestSchema, request.body);
     const code = randomDigits(6);
-    const cooldown = keyed('otp-cooldown', phone);
+    await auth.withAuth(deleteExpired);
     const outcome = await auth.withAuth(async (tx) => {
       // เพดานทั้งระบบอยู่ท้ายสุด คำขอที่ติดเพดานอื่นจึงไม่กินโควตาของทุกคน
-      const limits: Limit[] = [
-        { bucket: cooldown, max: 1, seconds: minute },
-        { bucket: keyed('otp-hour', phone), max: 5, seconds: hour },
-        { bucket: keyed('otp-day', phone), max: 10, seconds: day },
-        { bucket: keyed('otp-ip', request.ip), max: 30, seconds: hour },
+      // และ IP อยู่แรกสุด IP ที่ติดเพดานแล้วจึงใช้โควตาของเบอร์คนอื่นไม่ได้
+      const quota = await quotaOf(tx, keyed, request, phone);
+      const cooldown = keyed('otp-cooldown', quota, phone);
+      const network = keyed('otp-ip', clientNetwork(request.ip));
+      if (!(await hit(tx, { bucket: network, max: 30, seconds: hour })))
+        return { blocked: 'limit' } as const;
+      if (!(await hit(tx, { bucket: cooldown, max: 1, seconds: minute })))
+        return { blocked: 'cooldown' } as const;
+      const perPhone: Limit[] = [
+        { bucket: keyed('otp-hour', quota, phone), max: 5, seconds: hour },
+        { bucket: keyed('otp-day', quota, phone), max: 10, seconds: day },
       ];
-      for (const [index, limit] of limits.entries()) {
-        if (!(await hit(tx, limit)))
-          return { blocked: index === 0 ? 'cooldown' : 'limit' } as const;
+      for (const limit of perPhone) {
+        if (!(await hit(tx, limit))) return { blocked: 'limit' } as const;
       }
       const total = { bucket: keyed('otp-total'), max: otpDailyLimit, seconds: day };
       if (!(await hit(tx, total))) return { blocked: 'total' } as const;
 
-      await tx.query(`DELETE FROM auth.otp_challenges WHERE expires_at < now() - interval '1 day'`);
-      await tx.query('DELETE FROM auth.rate_limits WHERE expires_at < now()');
       const { rows } = await tx.query<{ id: string }>('SELECT uuidv7() AS id');
       const id = rows[0]?.id ?? '';
       await tx.query(
@@ -90,7 +135,7 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
          VALUES ($1, $2, $3, now() + interval '5 minutes')`,
         [id, phone, keyed('otp', id, code).toString('hex')],
       );
-      return { id };
+      return { id, cooldown };
     });
 
     if ('blocked' in outcome) {
@@ -103,9 +148,10 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
     try {
       await sendSms(phone, `รหัสเข้าใช้ POS คือ ${code} ใช้ได้ 5 นาที ห้ามบอกใคร`);
     } catch (error) {
-      request.log.error({ err: error }, 'sms failed');
+      // ข้อความของผู้ให้บริการอาจมีเบอร์โทร จึงเก็บแค่ชนิด
+      request.log.error({ reason: error instanceof Error ? error.name : 'unknown' }, 'sms failed');
       // ผู้ใช้ไม่ได้รหัส จึงไม่ต้องรอครบนาที แต่ยังนับในเพดานรายชั่วโมง
-      await auth.withAuth((tx) => clear(tx, [cooldown]));
+      await auth.withAuth((tx) => clear(tx, [outcome.cooldown]));
       throw new AppError(502, 'sms_failed', 'ส่ง SMS ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
     }
     return { challengeId: outcome.id };
@@ -127,7 +173,7 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
       const challenge = rows[0];
       if (!challenge?.usable) return 'expired';
       const phone = challenge.phone_e164;
-      const wrong = wrongCodesPerPhone(keyed, phone);
+      const wrong = wrongCodesPerPhone(keyed, await quotaOf(tx, keyed, request, phone), phone);
       if (await isFull(tx, wrong)) return 'limit';
       if (!sameBytes(Buffer.from(challenge.code_hash, 'hex'), keyed('otp', id, code))) {
         await count(tx, wrong.bucket, wrong.seconds);
@@ -158,11 +204,16 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
       if (boundDevice && !account?.member) return 'other_shop';
       if (!account || account.disabled) return 'disabled';
       await endSession(tx, request);
-      return startSession(tx, { accountId: account.id, method: 'otp', device: boundDevice });
+      const session = { accountId: account.id, method: 'otp', device: boundDevice } as const;
+      return { ...(await startSession(tx, session)), phone };
     });
 
-    if (typeof outcome === 'function') {
-      outcome(reply);
+    if (typeof outcome === 'object') {
+      outcome.setSession(reply);
+      // เครื่องขายใช้ร่วมกันหลายคน จึงจำเฉพาะเครื่องส่วนตัว
+      if (!boundDevice) {
+        setCookie(reply, 'known', knownBrowser(keyed, outcome.phone), knownBrowserSeconds);
+      }
       return { status: 'ok' };
     }
     throw {
@@ -178,14 +229,16 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
     const { staffId, pin } = parse(ownerPinSchema, request.body);
     const device = deviceOf(request);
     const wrongPin = new AppError(400, 'pin_wrong', 'PIN ไม่ถูกต้อง');
-    const owner = await database.withShop(device.shopId, async (tx) => {
-      const { rows } = await tx.query<{ account_id: string; pin_hash: string }>(
-        `SELECT account_id, pin_hash FROM pos.staff
-         WHERE id = $1 AND role = 'owner' AND account_id IS NOT NULL AND archived_at IS NULL`,
-        [staffId],
-      );
-      return rows[0];
-    });
+    const readOwner = () =>
+      database.withShop(device.shopId, async (tx) => {
+        const { rows } = await tx.query<{ account_id: string; pin_hash: string }>(
+          `SELECT account_id, pin_hash FROM pos.staff
+           WHERE id = $1 AND role = 'owner' AND account_id IS NOT NULL AND archived_at IS NULL`,
+          [staffId],
+        );
+        return rows[0];
+      });
+    const owner = await readOwner();
     if (!owner) throw wrongPin;
 
     // นับว่าผิดไว้ก่อนตรวจ แล้วค่อยคืนเมื่อถูก การยิงพร้อมกันหลายคำขอจึงไม่ได้ลองเกินเพดาน
@@ -204,7 +257,7 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
     }
     if (!(await verifyPin(pin, owner.pin_hash))) throw wrongPin;
 
-    const setSession = await auth.withAuth(async (tx) => {
+    const session = await auth.withAuth(async (tx) => {
       await tx.query('UPDATE auth.rate_limits SET hits = greatest(hits - 1, 0) WHERE bucket = $1', [
         wrong,
       ]);
@@ -212,7 +265,13 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
       await endSession(tx, request);
       return startSession(tx, { accountId: owner.account_id, method: 'pin', device });
     });
-    setSession(reply);
+    // PIN อาจเพิ่งถูกเปลี่ยนระหว่างที่ตรวจ การเปลี่ยน PIN ยกเลิก session หลังบันทึก
+    // จึงอ่านซ้ำหลังเริ่ม session แล้วไม่มีช่วงที่ PIN เก่าหลุดผ่าน
+    if ((await readOwner())?.pin_hash !== owner.pin_hash) {
+      await auth.withAuth((tx) => revokeSession(tx, session.hash));
+      throw wrongPin;
+    }
+    session.setSession(reply);
     return { status: 'ok' };
   });
 

@@ -45,10 +45,10 @@ export function PairDevice({ onDone, onOwner }: PairDeviceProps) {
   );
 }
 
-type ChooseDeviceProps = { onEnrolled: () => void; onOther: () => void };
+type ChooseDeviceProps = { usesFirstPin: boolean; onEnrolled: () => void; onOther: () => void };
 
 /** ขั้นสุดท้ายหลังสร้างร้าน */
-export function ChooseDevice({ onEnrolled, onOther }: ChooseDeviceProps) {
+export function ChooseDevice({ usesFirstPin, onEnrolled, onOther }: ChooseDeviceProps) {
   const { busy, error, run } = useTask();
   const enrollThis = () =>
     run(async () => {
@@ -58,6 +58,12 @@ export function ChooseDevice({ onEnrolled, onOther }: ChooseDeviceProps) {
     });
   return (
     <Screen title="ร้านพร้อมแล้ว จะขายด้วยเครื่องไหน" lead="เพิ่มหรือเปลี่ยนเครื่องทีหลังได้">
+      {usesFirstPin && (
+        <Notice>
+          ร้านถูกสร้างไว้แล้วจากการกดครั้งก่อน PIN ที่ใช้ได้อาจเป็นค่าที่กรอกครั้งก่อน ถ้าเข้าไม่ได้ให้กด “ลืม PIN” ที่หน้าใส่
+          PIN
+        </Notice>
+      )}
       <Form submit="ขายด้วยเครื่องนี้" busy={busy} error={error} onSubmit={enrollThis} />
       <Button disabled={busy} onClick={onOther}>
         ขายด้วยเครื่องอื่น

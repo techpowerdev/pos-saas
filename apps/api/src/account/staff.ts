@@ -5,7 +5,7 @@ import { AppError } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
 import { audit } from './audit.ts';
 import { ownerOf } from './identity.ts';
-import { clearPinAttempts } from './sign-in.ts';
+import { clearPinAttempts, endOtherSessions } from './sign-in.ts';
 import { parse } from './validate.ts';
 
 const idParams = z.object({ id: z.guid() });
@@ -54,6 +54,9 @@ export function registerStaff(app: FastifyInstance, deps: AccountDeps): void {
     // คิด hash ก่อนเปิด transaction เพราะใช้เวลานาน
     const pinHash = change.pin === undefined ? null : await hashPin(change.pin);
 
+    // จบ session อื่นทั้งก่อนและหลังบันทึก ถ้าล่มกลางทาง session จาก PIN เก่าก็ไม่ค้าง
+    const endOthers = () => auth.withAuth((tx) => endOtherSessions(tx, request, accountId));
+    if (pinHash && id === staffId && method === 'otp') await endOthers();
     const updated = await database.withShop(shopId, async (tx): Promise<Staff> => {
       const { rows } = await tx.query<Staff>(
         `SELECT id, name, role FROM pos.staff WHERE id = $1 AND archived_at IS NULL FOR UPDATE`,
@@ -88,15 +91,8 @@ export function registerStaff(app: FastifyInstance, deps: AccountDeps): void {
     });
 
     if (pinHash && updated.role === 'owner') {
-      // PIN เก่าอาจรั่วแล้ว สิทธิ์ที่เปิดด้วย PIN เก่าจึงต้องจบด้วย
-      await auth.withAuth(async (tx) => {
-        await clearPinAttempts(tx, keyed, shopId, id);
-        await tx.query(
-          `UPDATE auth.sessions SET revoked_at = now()
-           WHERE account_id = $1 AND method = 'pin' AND revoked_at IS NULL`,
-          [accountId],
-        );
-      });
+      await endOthers();
+      await auth.withAuth((tx) => clearPinAttempts(tx, keyed, shopId, id));
     }
     return updated;
   });

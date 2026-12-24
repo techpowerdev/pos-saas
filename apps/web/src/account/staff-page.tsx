@@ -86,6 +86,9 @@ export function StaffPage({ onEnded, onChanged }: StaffPageProps) {
       )}
       {open?.type === 'pin' && (
         <Dialog title={`เปลี่ยน PIN ของ ${open.person.name}`} onClose={close}>
+          {open.person.role === 'owner' && (
+            <Notice>มือถือและเครื่องอื่นที่เจ้าของเข้าใช้อยู่จะต้องยืนยันด้วย SMS ใหม่ ใช้เมื่อมือถือหายได้ด้วย</Notice>
+          )}
           <PinForm
             staffRole={open.person.role}
             busy={busy}

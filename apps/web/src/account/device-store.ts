@@ -9,6 +9,7 @@ const keys = {
   profile: 'pos.device',
   attempts: 'pos.pin-attempts',
   ownerMustEnd: 'pos.owner-must-end',
+  revoked: 'pos.device-revoked',
 };
 
 function read(key: string): unknown {
@@ -33,6 +34,15 @@ export const deviceStore = {
   saveAttempts: (staffId: string, attempts: PinAttempts) =>
     write(keys.attempts, { ...allAttempts(), [staffId]: attempts }),
   clearAttempts: (staffId: string) => deviceStore.saveAttempts(staffId, noAttempts),
+
+  /** เครื่องที่รู้แล้วว่าถูกถอด ตัดเน็ตแล้วก็ยังใช้ไม่ได้ */
+  revoked: () => read(keys.revoked) === true,
+  setRevoked: (value: boolean) => write(keys.revoked, value),
+
+  /** จับคู่ใหม่หรือไม่ได้จับคู่แล้ว ลบเฉพาะข้อมูลเข้าใช้ ไม่แตะบิลที่ค้าง */
+  forget() {
+    for (const key of [keys.profile, keys.attempts, keys.revoked]) localStorage.removeItem(key);
+  },
 
   ownerMustEnd: () => read(keys.ownerMustEnd) === true,
   setOwnerMustEnd: (value: boolean) => write(keys.ownerMustEnd, value),

@@ -1,7 +1,12 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 /** __Host- ทำให้เบราว์เซอร์ยอมรับเฉพาะคุกกี้ที่มาจากโดเมนนี้ผ่าน HTTPS */
-const names = { device: '__Host-pos_device', session: '__Host-pos_session' };
+const names = {
+  device: '__Host-pos_device',
+  session: '__Host-pos_session',
+  /** เบราว์เซอร์ที่เคยยืนยันเบอร์นี้แล้ว ไม่ให้สิทธิ์ใด แค่มีโควตารหัส SMS แยกจากคนอื่น */
+  known: '__Host-pos_known',
+};
 type CookieName = keyof typeof names;
 
 export function readCookie(request: FastifyRequest, name: CookieName): string | undefined {

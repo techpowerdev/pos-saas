@@ -11,9 +11,10 @@ import { z } from 'zod';
 import { AppError, type ShopTransaction } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
 import { audit } from './audit.ts';
+import { clientNetwork } from './client-network.ts';
 import { clearCookie } from './cookies.ts';
 import { deviceOf, ownerOf, setDeviceCookie } from './identity.ts';
-import { count, isFull, type Limit } from './rate-limit.ts';
+import { count, deleteExpired, isFull, type Limit } from './rate-limit.ts';
 import { createToken, randomDigits } from './secrets.ts';
 import { endSession } from './sign-in.ts';
 import { parse } from './validate.ts';
@@ -100,14 +101,16 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
     const { shopId, staffId } = ownerOf(request);
     await database.withShop(shopId, (tx) => requireRegister(tx, registerId));
 
+    // ลบรหัสที่หมดอายุเพื่อให้เลขว่าง
+    await auth.withAuth(deleteExpired);
     const code = randomDigits(8);
     const expiresAt = await auth.withAuth(async (tx) => {
       const lock = `enroll:${registerId}`;
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lock]);
-      // รหัสเก่าของจุดนี้ใช้ไม่ได้ทันที ส่วนที่หมดอายุแล้วลบทิ้งเพื่อให้เลขว่าง
+      // รหัสเก่าของจุดนี้ใช้ไม่ได้ทันที
       await tx.query(
         `DELETE FROM auth.device_enrollments
-         WHERE (shop_id = $1 AND register_id = $2 AND used_at IS NULL) OR expires_at < now()`,
+         WHERE shop_id = $1 AND register_id = $2 AND used_at IS NULL`,
         [shopId, registerId],
       );
       const { rows } = await tx.query<{ expires_at: Date }>(
@@ -167,7 +170,7 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
   async function useCode(request: FastifyRequest, code: string): Promise<Target> {
     const outcome = await auth.withAuth(async (tx) => {
       const limits: Limit[] = [
-        { bucket: keyed('enroll-ip', request.ip), max: 10, seconds: tenMinutes },
+        { bucket: keyed('enroll-ip', clientNetwork(request.ip)), max: 10, seconds: tenMinutes },
         { bucket: keyed('enroll-total'), max: 300, seconds: tenMinutes },
       ];
       for (const [index, limit] of limits.entries()) {

@@ -1,5 +1,5 @@
 import type { DeviceProfile } from '@pos/core';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Notice } from '../platform/index.ts';
 import styles from './account.module.css';
 import { ApiError, api, messageOf } from './api.ts';
@@ -14,7 +14,8 @@ import { StaffPage } from './staff-page.tsx';
 import { roleNames } from './texts.ts';
 
 type View =
-  | { name: 'loading' | 'sign-in' | 'pair' | 'create-shop' | 'choose-device' | 'revoked' }
+  | { name: 'loading' | 'sign-in' | 'pair' | 'create-shop' | 'revoked' }
+  | { name: 'choose-device'; usesFirstPin: boolean }
   | { name: 'failed'; message: string }
   | { name: 'owner'; shopName: string }
   | { name: 'device'; profile: DeviceProfile };
@@ -24,24 +25,40 @@ async function findView(): Promise<View> {
   try {
     const { device, owner } = await api.me();
     if (device?.status === 'active') {
+      deviceStore.setRevoked(false);
       const profile = await api.device();
       deviceStore.saveProfile(profile);
       return { name: 'device', profile };
     }
+    if (device) deviceStore.setRevoked(true);
+    else deviceStore.forget();
     if (owner?.shop) return { name: 'owner', shopName: owner.shop.name };
     if (owner) return { name: 'create-shop' };
     return { name: device ? 'revoked' : 'sign-in' };
   } catch (error) {
     const offline = error instanceof ApiError && error.code === 'offline';
-    const profile = offline ? deviceStore.profile() : null;
-    return profile ? { name: 'device', profile } : { name: 'failed', message: messageOf(error) };
+    return (offline && storedView()) || { name: 'failed', message: messageOf(error) };
   }
 }
+
+/** หน้าที่เครื่องจำไว้ ใช้ได้โดยไม่ต้องรอเซิร์ฟเวอร์ */
+function storedView(): View | null {
+  if (deviceStore.revoked()) return { name: 'revoked' };
+  const profile = deviceStore.profile();
+  return profile && { name: 'device', profile };
+}
+
+const refreshMs = 60_000;
 
 export function AccountApp() {
   const [view, setView] = useState<View>({ name: 'loading' });
   const go = (name: 'sign-in' | 'pair') => setView({ name });
-  const start = useCallback(async () => setView(await findView()), []);
+  const start = useCallback(async () => {
+    // เปิดหน้าล็อกจากข้อมูลในเครื่องทันที แล้วค่อยปรับตามเซิร์ฟเวอร์
+    const stored = storedView();
+    if (stored?.name === 'device') setView(stored);
+    setView(await findView());
+  }, []);
   useEffect(() => {
     start();
   }, [start]);
@@ -75,9 +92,13 @@ export function AccountApp() {
     case 'pair':
       return <PairDevice onDone={start} onOwner={() => go('sign-in')} />;
     case 'create-shop':
-      return <CreateShopSteps onDone={() => setView({ name: 'choose-device' })} />;
+      return (
+        <CreateShopSteps
+          onDone={(usesFirstPin) => setView({ name: 'choose-device', usesFirstPin })}
+        />
+      );
     case 'choose-device':
-      return <ChooseDevice onEnrolled={start} onOther={start} />;
+      return <ChooseDevice usesFirstPin={view.usesFirstPin} onEnrolled={start} onOther={start} />;
     case 'revoked':
       return <RevokedDevice onPair={() => go('pair')} />;
     case 'owner':
@@ -126,15 +147,30 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
       const latest = await api.device();
       deviceStore.saveProfile(latest);
       onProfile(latest);
+      // คนที่ถูกเลิกใช้ออกจากเครื่องทันทีที่เครื่องรู้
+      setSeller((now) => (latest.staff.some((person) => person.id === now?.id) ? now : null));
     } catch (error) {
       if (error instanceof ApiError && error.code === 'device_revoked') onRevoked();
     }
   };
-  // เน็ตกลับมาแล้วรับพนักงานและ PIN ล่าสุดทันที
+  // แท็บเล็ตที่เปิดค้างไว้ต้องรู้ว่าถูกถอด หรือมีคนเลิกใช้หรือเปลี่ยน PIN แล้ว
+  const latestRefresh = useRef(refresh);
   useEffect(() => {
-    window.addEventListener('online', refresh);
-    return () => window.removeEventListener('online', refresh);
+    latestRefresh.current = refresh;
   });
+  useEffect(() => {
+    const run = () => {
+      if (document.visibilityState === 'visible') latestRefresh.current();
+    };
+    const timer = setInterval(run, refreshMs);
+    window.addEventListener('online', run);
+    document.addEventListener('visibilitychange', run);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('online', run);
+      document.removeEventListener('visibilitychange', run);
+    };
+  }, []);
 
   const lock = () => {
     setSeller(null);
@@ -144,7 +180,11 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
     return (
       <LockScreen
         profile={profile}
-        onOpen={setSeller}
+        onOpen={(opened) => {
+          setSeller(opened);
+          // PIN คนขายตรวจในเครื่อง จึงถามเซิร์ฟเวอร์ตามหลังโดยไม่ให้คนขายรอ
+          refresh();
+        }}
         onRevoked={onRevoked}
         onProfileChange={refresh}
       />

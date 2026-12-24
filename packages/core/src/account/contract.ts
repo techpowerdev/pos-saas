@@ -2,7 +2,15 @@ import { z } from 'zod';
 import { pinSchema } from './pin.ts';
 
 const id = z.guid();
-const name = z.string().trim().min(1, 'กรุณาใส่ชื่อ').max(120, 'ชื่อยาวเกินไป');
+/** ไม่รับอักขระควบคุม เพราะฐานข้อมูลเก็บบางตัวไม่ได้และใบเสร็จพิมพ์ไม่ได้ */
+const line = (max: number, empty: string, tooLong: string) =>
+  z
+    .string()
+    .trim()
+    .min(1, empty)
+    .max(max, tooLong)
+    .regex(/^\P{Cc}*$/u, 'มีอักขระที่ใช้ไม่ได้');
+const name = line(120, 'กรุณาใส่ชื่อ', 'ชื่อยาวเกินไป');
 
 /** รับเบอร์มือถือไทยที่พิมพ์แบบใดก็ได้ แล้วคืนเป็น +66 */
 export const thaiMobileSchema = z
@@ -33,9 +41,9 @@ export const vatSchema = z.discriminatedUnion('registered', [
   z.object({ registered: z.literal(false) }),
   z.object({
     registered: z.literal(true),
-    legalName: z.string().trim().min(1, 'กรุณาใส่ชื่อผู้เสียภาษี').max(200, 'ชื่อยาวเกินไป'),
+    legalName: line(200, 'กรุณาใส่ชื่อผู้เสียภาษี', 'ชื่อยาวเกินไป'),
     taxId: z.string().trim().refine(isThaiTaxId, 'เลขประจำตัวผู้เสียภาษีไม่ถูกต้อง'),
-    address: z.string().trim().min(1, 'กรุณาใส่ที่อยู่').max(500, 'ที่อยู่ยาวเกินไป'),
+    address: line(500, 'กรุณาใส่ที่อยู่', 'ที่อยู่ยาวเกินไป'),
   }),
 ]);
 
@@ -55,7 +63,7 @@ export const enrollmentCodeSchema = z.object({
   expiresAt: z.iso.datetime(),
 });
 
-const deviceLabel = z.string().trim().min(1).max(60);
+const deviceLabel = line(60, 'กรุณาใส่ชื่อเครื่อง', 'ชื่อเครื่องยาวเกินไป');
 export const enrollSchema = z.union([
   z.strictObject({
     code: z.string().regex(/^[0-9]{8}$/, 'ใส่ตัวเลข 8 หลัก'),

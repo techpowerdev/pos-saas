@@ -1,5 +1,5 @@
 import { businessTypes, type CreateShop, createShopSchema } from '@pos/core';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ChoiceButton, Notice, TextField } from '../platform/index.ts';
 import styles from './account.module.css';
 import { ApiError, api } from './api.ts';
@@ -45,13 +45,19 @@ const emptyDraft: Draft = {
 };
 const { name: nameSchema, vat: vatSchema, ownerName: ownerNameSchema } = createShopSchema.shape;
 
+type CreateShopStepsProps = {
+  /** usesFirstPin คือร้านถูกสร้างจากการกดครั้งก่อน และ PIN ที่กรอกล่าสุดไม่ได้ใช้ */
+  onDone: (usesFirstPin: boolean) => void;
+};
+
 /** ขั้นที่ 2 ถึง 4 ของการสมัคร ข้อมูลส่งครั้งเดียวตอนจบ */
-export function CreateShopSteps({ onDone }: { onDone: () => void }) {
+export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
   const [step, setStep] = useState(2);
   const [draft, setDraft] = useState(emptyDraft);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { busy, error, run } = useTask();
   const newPin = useNewPin('owner');
+  const firstPin = useRef<string | null>(null);
 
   const change = (part: Partial<Draft>) => setDraft({ ...draft, ...part });
   const text = (key: 'name' | 'ownerName' | 'legalName' | 'taxId' | 'address') => ({
@@ -144,13 +150,16 @@ export function CreateShopSteps({ onDone }: { onDone: () => void }) {
     if (!pin || found.ownerName) return;
     const { name, businessType, ownerName } = draft;
     run(async () => {
+      firstPin.current ??= pin;
+      let exists = false;
       try {
         await api.createShop({ name, businessType, ownerName, vat, pin });
       } catch (caught) {
         // คำขอก่อนหน้าสำเร็จแล้วแต่คำตอบมาไม่ถึง
         if (!(caught instanceof ApiError && caught.code === 'shop_exists')) throw caught;
+        exists = true;
       }
-      onDone();
+      onDone(exists && firstPin.current !== pin);
     });
   };
   return (

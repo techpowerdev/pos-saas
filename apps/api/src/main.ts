@@ -32,6 +32,9 @@ async function main(): Promise<void> {
     },
   });
 
+  if (!config.TRUSTED_PROXIES && !config.APP_ORIGIN.startsWith('http://localhost')) {
+    app.log.warn('TRUSTED_PROXIES is not set: users behind a proxy share one rate limit');
+  }
   await app.listen({ host: config.HOST, port: config.PORT });
 }
 

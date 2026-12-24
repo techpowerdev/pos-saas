@@ -33,6 +33,28 @@ export async function isFull(tx: ShopTransaction, { bucket, max }: Limit): Promi
   return rows.length > 0;
 }
 
+/**
+ * ลบแถวที่หมดอายุโดยข้ามแถวที่คำขออื่นถืออยู่ และทำเป็น transaction ของตัวเอง
+ * ถ้าลบขณะถือตัวนับอื่นไว้ คำขอที่มาพร้อมกันจะรอกันเองจนล้มเหลว
+ */
+export async function deleteExpired(tx: ShopTransaction): Promise<void> {
+  await tx.query(
+    `DELETE FROM auth.rate_limits WHERE bucket IN (
+       SELECT bucket FROM auth.rate_limits WHERE expires_at < now()
+       LIMIT 1000 FOR UPDATE SKIP LOCKED)`,
+  );
+  await tx.query(
+    `DELETE FROM auth.otp_challenges WHERE id IN (
+       SELECT id FROM auth.otp_challenges WHERE expires_at < now() - interval '1 day'
+       LIMIT 1000 FOR UPDATE SKIP LOCKED)`,
+  );
+  await tx.query(
+    `DELETE FROM auth.device_enrollments WHERE code_hash IN (
+       SELECT code_hash FROM auth.device_enrollments WHERE expires_at < now()
+       LIMIT 1000 FOR UPDATE SKIP LOCKED)`,
+  );
+}
+
 export async function clear(tx: ShopTransaction, buckets: Buffer[]): Promise<void> {
   await tx.query('DELETE FROM auth.rate_limits WHERE bucket = ANY($1)', [buckets]);
 }
