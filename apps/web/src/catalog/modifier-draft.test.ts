@@ -120,6 +120,19 @@ describe('มีคนแก้พร้อมกัน', () => {
     });
   });
 
+  it('ตัวที่ฉันตั้งเป็นค่าตั้งต้นถูกเอาออก ใช้ค่าตั้งต้นล่าสุดก่อนตัวแรก', () => {
+    const moved = change({
+      modifiers: [{ ...small, isDefault: false }, { ...middle, isDefault: true }, large],
+    });
+    const latest = change({
+      modifiers: [
+        { ...small, isDefault: false },
+        { ...large, isDefault: true },
+      ],
+    });
+    expect(mergeGroups(base, moved, latest).modifiers).toEqual(latest.modifiers);
+  });
+
   it('ลำดับและค่าตั้งต้นเป็นของฝ่ายที่แก้ และมีค่าตั้งต้นหนึ่งตัวเสมอ', () => {
     const mine = change({ modifiers: [large, small, middle] });
     const latest = change({

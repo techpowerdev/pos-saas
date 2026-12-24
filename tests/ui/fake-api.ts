@@ -74,12 +74,14 @@ export class FakeApi {
         query: url.searchParams,
         body: fromJsonNames(request.postDataJSON() ?? {}) as Call['body'],
       }));
+    // คำตอบที่มาช้าเป็นข้อมูล ณ ตอนที่ทำคำขอ
+    const body = structuredClone(toJsonNames(json));
     if (this.slowReply && path.startsWith(this.slowReply.to)) await this.slowReply.until;
     if (this.loseReplyTo && path.startsWith(this.loseReplyTo)) {
       this.loseReplyTo = null;
       return route.abort('connectionreset');
     }
-    await route.fulfill({ status, json: toJsonNames(json) });
+    await route.fulfill({ status, json: body });
   }
 
   static refuse(status: number, code: string, message: string): Reply {

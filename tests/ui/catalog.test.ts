@@ -630,6 +630,29 @@ describe('ตัวเลือกเมนู', () => {
     await dialog().getByText('ใช้กับ 2 เมนู').waitFor();
   });
 
+  it('คำตอบของการโหลดที่เริ่มก่อนเลิกใช้มาช้า กลุ่มที่เลิกใช้ไม่กลับมา', async () => {
+    fillShop();
+    await openGroups();
+    let release = () => {};
+    const until = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.slowReply = { to: 'GET /v1/catalog', until };
+    const loads = () => api.calls.filter((call) => call === 'GET /v1/catalog').length;
+    const before = loads();
+    await button('แก้ ขนาด').click();
+    await expect.poll(loads).toBeGreaterThan(before);
+    api.slowReply = null;
+    await button('เลิกใช้กลุ่มนี้').click();
+    await button('เลิกใช้').click();
+    await page.getByText('ยังไม่มีกลุ่มตัวเลือก').waitFor();
+    const answered = page.waitForResponse((response) => response.url().endsWith('/v1/catalog'));
+    release();
+    await answered;
+    await page.waitForTimeout(300);
+    expect(await row('ขนาด').count()).toBe(0);
+  });
+
   it('ปิดหน้าต่างก่อนบันทึก ถามก่อนทิ้ง', async () => {
     fillShop();
     await openGroups();

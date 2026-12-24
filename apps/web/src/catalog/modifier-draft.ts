@@ -169,7 +169,10 @@ export function mergeGroups(
   const defaultOf = (group: ModifierGroupValues) =>
     group.modifiers.find(({ isDefault }) => isDefault)?.id;
   const wanted = pick(defaultOf(base), defaultOf(mine), defaultOf(latest));
-  const chosen = modifiers.find(({ id }) => id === wanted) ?? modifiers[0];
+  const chosen =
+    modifiers.find(({ id }) => id === wanted) ??
+    modifiers.find(({ id }) => id === defaultOf(latest)) ??
+    modifiers[0];
   return {
     name: pick(base.name, mine.name, latest.name),
     minSelect,
