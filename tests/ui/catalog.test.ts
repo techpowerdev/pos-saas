@@ -653,6 +653,29 @@ describe('ตัวเลือกเมนู', () => {
     expect(await row('ขนาด').count()).toBe(0);
   });
 
+  it('การโหลดที่เริ่มทีหลังล้ม คำตอบที่มาช้าของครั้งก่อนยังใช้ได้', async () => {
+    const { size } = fillShop();
+    await openGroups();
+    let release = () => {};
+    const until = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.slowReply = { to: 'GET /v1/catalog', until };
+    const loads = () => api.calls.filter((call) => call === 'GET /v1/catalog').length;
+    api.addProduct({ name: 'ชาเย็น', modifierGroupIds: [size.id] });
+    const before = loads();
+    await button('แก้ ขนาด').click();
+    await expect.poll(loads).toBeGreaterThan(before);
+    api.slowReply = null;
+    // ครั้งหลังล้มโดยไม่เคยถึงเซิร์ฟเวอร์
+    await page.route('**/v1/catalog', (route) => route.abort(), { times: 1 });
+    const failed = page.waitForEvent('requestfailed');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await failed;
+    release();
+    await dialog().getByText('ใช้กับ 2 เมนู').waitFor();
+  });
+
   it('ปิดหน้าต่างก่อนบันทึก ถามก่อนทิ้ง', async () => {
     fillShop();
     await openGroups();

@@ -1,3 +1,4 @@
+import { calendarDate } from './calendar-date.ts';
 import { assertRate } from './integer.ts';
 import { MoneyError } from './money-error.ts';
 
@@ -9,26 +10,6 @@ export type TaxProfile = {
   createdAt: string;
 };
 export type VatRate = { effectiveFrom: string; rateBp: number };
-
-function calendarDate(at: Date, timeZone: string): string {
-  if (Number.isNaN(at.getTime())) throw new MoneyError('invalid_date', 'soldAt');
-  let format: Intl.DateTimeFormat;
-  try {
-    format = new Intl.DateTimeFormat('en-US', {
-      calendar: 'gregory',
-      numberingSystem: 'latn',
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
-  } catch {
-    throw new MoneyError('invalid_time_zone', 'timeZone');
-  }
-  const parts = format.formatToParts(at);
-  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? '';
-  return `${part('year')}-${part('month')}-${part('day')}`;
-}
 
 /** ปีตั้งแต่ 2400 คือ พ.ศ. ที่ใส่ผิด ถ้าปล่อยผ่านจะกลายเป็นวันในอนาคตและไม่มี VAT */
 function isCalendarDate(value: string): boolean {

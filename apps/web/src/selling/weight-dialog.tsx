@@ -42,7 +42,7 @@ export function WeightDialog({ product, scanRejected, onAdd, onClose }: WeightDi
       ? calculateBill({ lines: addToCart([], product, qtyMilli), vatRateBp: null }).totalSatang
       : 0;
   return (
-    <Dialog title={name} onClose={onClose}>
+    <Dialog title={name} guardBehind onClose={onClose}>
       <p>
         {formatPrice(priceSatang)} บาท/{unitName}
       </p>

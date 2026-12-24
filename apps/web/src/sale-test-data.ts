@@ -2,7 +2,7 @@ import type { PullResponse } from '@pos/core';
 import { emptyPull, testDevice, testId, testProduct } from './storage-test-data.ts';
 import { applyPull, type DeviceDatabase, enrollDevice, readPullProgress } from './sync/index.ts';
 
-/** ร้านของชำสมมติสำหรับลองหน้าขาย ห้ามใส่ข้อมูลของร้านจริง */
+/** ร้านของชำและร้านกาแฟสมมติสำหรับลองหน้าขาย ห้ามใส่ข้อมูลของร้านจริง */
 
 type Product = PullResponse['products'][number];
 type Goods = { category: number; name: string; baht: number; barcode?: string } & Partial<
@@ -28,13 +28,119 @@ const goods: Goods[] = [
 ];
 const categories = ['เครื่องดื่ม', 'ขนม', 'ของใช้', 'ของสด'];
 
-export const scenarios = ['vat', 'no-vat', 'no-rate', 'not-ready', 'no-series'] as const;
+export const scenarios = ['vat', 'no-vat', 'no-rate', 'not-ready', 'no-series', 'cafe'] as const;
 export type Scenario = (typeof scenarios)[number];
+
+/** ชื่อ, บาท, แล้วตามด้วย `default` หรือ `sold-out` */
+type Option = [string, number, ('default' | 'sold-out')?];
+const cafeGroups: { name: string; min: number; max: number; options: Option[] }[] = [
+  {
+    name: 'ขนาด',
+    min: 1,
+    max: 1,
+    options: [
+      ['ปกติ', 0, 'default'],
+      ['ใหญ่', 10],
+    ],
+  },
+  {
+    name: 'ความหวาน',
+    min: 1,
+    max: 1,
+    options: [
+      ['ไม่หวาน', 0],
+      ['หวานน้อย', 0],
+      ['หวานปกติ', 0, 'default'],
+      ['หวานมาก', 0],
+    ],
+  },
+  {
+    name: 'เพิ่มเติม',
+    min: 0,
+    max: 20,
+    options: [
+      ['เพิ่มช็อตกาแฟ', 15],
+      ['ไข่มุก', 10],
+      ['นมโอ๊ต', 20, 'sold-out'],
+    ],
+  },
+  {
+    name: 'หลอด',
+    min: 0,
+    max: 1,
+    options: [
+      ['หลอดกระดาษ', 0],
+      ['ไม่รับหลอด', 0],
+    ],
+  },
+  {
+    name: 'นม',
+    min: 1,
+    max: 1,
+    options: [
+      ['นมสด', 0, 'sold-out'],
+      ['นมถั่วเหลือง', 5],
+    ],
+  },
+  { name: 'ไส้', min: 1, max: 1, options: [['ครีม', 0, 'sold-out']] },
+];
+/** `groups` คือลำดับใน `cafeGroups` */
+const cafeMenus: { name: string; baht: number; barcode?: string; groups: number[] }[] = [
+  { name: 'ลาเต้เย็น', baht: 65, barcode: '8850000000044', groups: [0, 1, 2, 3] },
+  { name: 'ชาไทยเย็น', baht: 50, groups: [0, 1] },
+  { name: 'โกโก้เย็น', baht: 60, groups: [4] },
+  { name: 'ขนมปังไส้ครีม', baht: 35, groups: [5] },
+  { name: 'คุกกี้', baht: 25, groups: [] },
+];
+
+function cafeData(): Partial<PullResponse> {
+  const row = { rev: 1, archivedAt: null };
+  return {
+    products: cafeMenus.map(({ name, baht }, index) => ({
+      ...testProduct(index + 1, 1),
+      name,
+      priceSatang: baht * 100,
+      unitName: 'แก้ว',
+    })),
+    productBarcodes: cafeMenus.flatMap(({ barcode }, index) =>
+      barcode ? [{ ...row, id: testId(9, index), productId: testId(6, index + 1), barcode }] : [],
+    ),
+    modifierGroups: cafeGroups.map(({ name, min, max }, index) => ({
+      ...row,
+      id: testId(10, index),
+      name,
+      minSelect: min,
+      maxSelect: max,
+      sortOrder: 0,
+    })),
+    modifiers: cafeGroups.flatMap(({ options }, group) =>
+      options.map(([name, baht, state], index) => ({
+        ...row,
+        id: testId(11, group * 100 + index),
+        groupId: testId(10, group),
+        name,
+        priceSatang: baht * 100,
+        isAvailable: state !== 'sold-out',
+        // นมสดเป็นค่าตั้งต้นที่หมด
+        isDefault: state === 'default' || name === 'นมสด' || name === 'ครีม',
+        sortOrder: index,
+      })),
+    ),
+    productModifierGroups: cafeMenus.flatMap(({ groups }, menu) =>
+      groups.map((group, index) => ({
+        ...row,
+        productId: testId(6, menu + 1),
+        groupId: testId(10, group),
+        sortOrder: index,
+      })),
+    ),
+  };
+}
 
 export function shopData(scenario: Scenario, deviceId: string, total: number): PullResponse {
   const row = { rev: 1, archivedAt: null };
   const page = emptyPull(0, 1, scenario === 'not-ready');
-  return {
+  const retail: PullResponse = {
     ...page,
     deviceId,
     context: {
@@ -47,7 +153,7 @@ export function shopData(scenario: Scenario, deviceId: string, total: number): P
         id: page.shopId,
         rev: 1,
         name: 'ร้านของชำสมมติ',
-        businessType: 'retail',
+        businessType: scenario === 'cafe' ? 'cafe' : 'retail',
         modules: {},
         settings: {},
         timezone: 'Asia/Bangkok',
@@ -89,6 +195,10 @@ export function shopData(scenario: Scenario, deviceId: string, total: number): P
       barcode ? [{ ...row, id: testId(9, index), productId: testId(6, index + 1), barcode }] : [],
     ),
   };
+  if (scenario !== 'cafe') return retail;
+  const cafe = cafeData();
+  const menus = cafe.products ?? [];
+  return { ...retail, ...cafe, products: [...menus, ...retail.products.slice(menus.length)] };
 }
 
 /** แต่ละแบบใช้คนละเครื่อง ข้อมูลจึงไม่ปนกัน */

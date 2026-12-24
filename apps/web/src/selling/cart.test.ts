@@ -4,6 +4,7 @@ import type { CartLine } from '../sync/index.ts';
 import {
   addToCart,
   formatQuantity,
+  modifierNames,
   piecesInCart,
   quantityByProduct,
   removeLine,
@@ -97,5 +98,48 @@ describe('ตะกร้า', () => {
 
   it('น้ำหนักแสดงทศนิยม 3 ตำแหน่ง', () => {
     expect([850, 1000, 12_345].map(formatQuantity)).toEqual(['0.850', '1.000', '12.345']);
+  });
+
+  describe('ตัวเลือก', () => {
+    const latte = product('latte', { priceSatang: 6500 });
+    const large = { id: 'large', name: 'ใหญ่', priceSatang: 1000 };
+    const pearl = { id: 'pearl', name: 'ไข่มุก', priceSatang: 1000 };
+
+    it('ลาเต้ 65 แก้วใหญ่ +10 ไข่มุก +10 สองแก้ว ได้ 170 บาท', () => {
+      const lines = addToCart([], latte, 2000, [large, pearl]);
+      expect(calculateBill({ lines, vatRateBp: 700 }).totalSatang).toBe(17_000);
+      expect(lines.map(modifierNames)).toEqual(['ใหญ่, ไข่มุก']);
+    });
+
+    it('ตัวเลือกเหมือนกันรวมแถว ต่างกันแยกแถว', () => {
+      let lines = addToCart([], latte, 1000, [large]);
+      lines = addToCart(lines, latte, 1000);
+      lines = addToCart(lines, latte, 1000, [large, pearl]);
+      lines = addToCart(lines, latte, 2000, [large]);
+      expect(lines.map((line) => [modifierNames(line), line.qtyMilli])).toEqual([
+        ['ใหญ่', 3000],
+        ['', 1000],
+        ['ใหญ่, ไข่มุก', 1000],
+      ]);
+    });
+
+    it.each([
+      ['ราคา', { priceSatang: 1500 }],
+      ['ชื่อ', { name: 'แก้วใหญ่' }],
+    ])('แก้%sตัวเลือกแล้ว แถวเดิมไม่เปลี่ยน', (_name, change) => {
+      const before = addToCart([], latte, 1000, [large]);
+      const after = addToCart(before, latte, 1000, [{ ...large, ...change }]);
+      expect(after).toHaveLength(2);
+      expect(after[0]).toEqual(before[0]);
+    });
+
+    it('แถวจากแอปรุ่นก่อนที่ไม่มีช่องตัวเลือก รวมกับของที่ไม่มีตัวเลือก', () => {
+      const [line] = add([water, 1000]);
+      if (!line) throw new Error('ต้องมีหนึ่งแถว');
+      const { modifiers: _modifiers, ...old } = line;
+      expect(modifierNames(old)).toBe('');
+      expect(quantities(addToCart([old], water, 1000))).toEqual([['water', 2000]]);
+      expect(addToCart([old], water, 1000, [pearl])).toHaveLength(2);
+    });
   });
 });

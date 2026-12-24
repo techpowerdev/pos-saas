@@ -31,7 +31,10 @@ const barcode = (productId: string, code: string) => ({
   barcode: code,
 });
 
+const noModifiers = { modifierGroups: [], modifiers: [], productModifierGroups: [] };
+
 const catalog = buildCatalog({
+  ...noModifiers,
   categories: [
     { ...base, id: 'snack', name: 'ขนม', color: null, sortOrder: 2 },
     { ...base, id: 'drink', name: 'เครื่องดื่ม', color: null, sortOrder: 1 },
@@ -87,6 +90,7 @@ describe('หาจากบาร์โค้ด', () => {
 
   it('ร้านมีสินค้าสองตัวที่ใช้เลขเดียวกันคนละรูปแบบ ได้ตัวที่ตรงทุกหลัก', () => {
     const both = buildCatalog({
+      ...noModifiers,
       categories: [],
       products: [product('upc', 'ก', null), product('ean', 'ข', null)],
       productBarcodes: [barcode('upc', '012345678905'), barcode('ean', '0012345678905')],
@@ -102,5 +106,62 @@ describe('หาจากบาร์โค้ด', () => {
 
   it('บาร์โค้ดของสินค้าที่เลิกขายแล้ว ถือว่าไม่พบ', () => {
     expect(find('8850000000099')).toBeUndefined();
+  });
+});
+
+describe('กลุ่มตัวเลือกของสินค้า', () => {
+  const group = (id: string, sortOrder = 0) => ({
+    ...base,
+    id,
+    name: id,
+    minSelect: 0,
+    maxSelect: 1,
+    sortOrder,
+  });
+  const modifier = (id: string, groupId: string, sortOrder: number) => ({
+    ...base,
+    id,
+    groupId,
+    name: id,
+    priceSatang: 0,
+    isAvailable: true,
+    isDefault: false,
+    sortOrder,
+  });
+  const link = (productId: string, groupId: string, sortOrder: number) => ({
+    ...base,
+    productId,
+    groupId,
+    sortOrder,
+  });
+
+  it('เรียงกลุ่มตามที่ผูกกับสินค้า และข้ามกลุ่มที่ไม่มีหรือว่าง', () => {
+    const { modifierGroups } = buildCatalog({
+      categories: [],
+      products: [product('latte', 'ลาเต้', null), product('tea', 'ชา', null)],
+      productBarcodes: [],
+      modifierGroups: [group('size', 1), group('sweet', 0), group('empty')],
+      modifiers: [
+        modifier('large', 'size', 1),
+        modifier('small', 'size', 0),
+        modifier('less', 'sweet', 0),
+        modifier('lost', 'gone', 0),
+      ],
+      productModifierGroups: [
+        link('latte', 'sweet', 1),
+        link('latte', 'size', 0),
+        link('latte', 'empty', 2),
+        link('latte', 'gone', 3),
+        link('tea', 'empty', 0),
+      ],
+    });
+    const shown = modifierGroups
+      .get('latte')
+      ?.map(({ id, modifiers }) => [id, modifiers.map((item) => item.id)]);
+    expect(shown).toEqual([
+      ['size', ['small', 'large']],
+      ['sweet', ['less']],
+    ]);
+    expect(modifierGroups.has('tea')).toBe(false);
   });
 });

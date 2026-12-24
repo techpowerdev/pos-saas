@@ -1,4 +1,4 @@
-import type { DeviceProfile, DocType, PullResponse, PushResult } from '@pos/core';
+import type { DeviceProfile, DocType, OrderCreate, PullResponse, PushResult } from '@pos/core';
 import { Dexie, type EntityTable, type Table } from 'dexie';
 import { LocalError } from './local-error.ts';
 import { TAB_ID } from './sale-tab.ts';
@@ -72,23 +72,34 @@ export type DeviceAccess = {
   pinAttempts: Record<string, PinAttempts>;
 };
 
+/** ตัวเลือกหนึ่งตัวในบิลที่ทำอยู่ เก็บชื่อและราคาตอนใส่บิล */
+export type CartModifier = Pick<Row<'modifiers'>, 'id' | 'name' | 'priceSatang'>;
+
 /** หนึ่งแถวในบิลที่ทำอยู่ เก็บชื่อและราคาตอนใส่บิล การแก้สินค้าระหว่างนั้นจึงไม่เปลี่ยนยอดที่บอกลูกค้าแล้ว */
 export type CartLine = Pick<Row<'products'>, 'name' | 'sellBy' | 'unitName' | 'taxCategory'> & {
   id: number;
   productId: string;
   unitPriceSatang: number;
+  /** บิลที่ค้างจากแอปรุ่นก่อน B3 ไม่มีช่องนี้ */
+  modifiers?: readonly CartModifier[];
   modifiersSatang: number;
   /** หน่วย 1/1000 เช่น 1 ชิ้นคือ 1000 */
   qtyMilli: number;
 };
+
+/** กลับบ้านหรือกินที่ร้าน ใช้เฉพาะร้านที่ใช้เลขคิว */
+export type CartChannel = Extract<OrderCreate['channel'], 'takeaway' | 'dine_in'>;
+
+/** บิลที่ทำอยู่ */
+export type Cart = { lines: readonly CartLine[]; channel: CartChannel };
 
 type State = {
   device: EnrolledDevice;
   /** เบราว์เซอร์นี้เปลี่ยนไปใช้เครื่องอื่นแล้ว ฐานนี้จึงรับงานใหม่ไม่ได้ */
   replacedBy: string;
   lastSeq: number;
-  /** ข้อมูลร้านที่ได้รับแล้ว `complete` เป็นจริงเมื่อเคยได้ครบทุกชุด */
-  pull: { cursor: number; complete: boolean };
+  /** ข้อมูลร้านที่ได้รับแล้ว `complete` เป็นจริงเมื่อเคยได้ครบทุกชุด `rowsVersion` บอกว่าแอปรุ่นไหนเก็บ */
+  pull: { cursor: number; complete: boolean; rowsVersion?: number };
   context: PullResponse['context'] & Pick<PullResponse, 'serverTime'>;
   access: DeviceAccess;
   sync: SyncRecord;
@@ -98,6 +109,10 @@ type State = {
   docNumbers: Record<string, number>;
   /** แท็บที่ขายอยู่ การเขียนที่เกี่ยวกับบิลต้องตรวจด้วย `requireSaleTab` */
   saleTab: string;
+  /** ของบิลใน `cart` ต้องล้างพร้อมกัน */
+  cartChannel: CartChannel;
+  /** เลขคิวล่าสุดของแต่ละวันที่ขาย วันที่ใช้ล่าสุดอยู่ก่อน */
+  queue: readonly { businessDate: string; last: number }[];
 };
 type StateRow = { [Key in keyof State]: { key: Key; value: State[Key] } }[keyof State];
 
