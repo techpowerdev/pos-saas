@@ -29,6 +29,17 @@ it('คืนทีละชิ้นจนหมด รวมได้เท่
   expect(refunds[2]?.lines.map((item) => item.lineNo)).toEqual([1, 2]);
 });
 
+it('คืนบางส่วนได้ยอดตามการปัดของจำนวนที่เหลือ', () => {
+  const source = calculateBill({
+    vatRateBp: 700,
+    discount: { type: 'amount', satang: 50 },
+    lines: [{ ...line, unitPriceSatang: 350, qtyMilli: 3000 }],
+  });
+  const one = { lineNo: 1, qtyMilli: 1000 };
+  expect(calculateRefund(source, [], [one]).totalSatang).toBe(333);
+  expect(calculateRefund(source, [one], [one]).totalSatang).toBe(334);
+});
+
 it('ร้านไม่จด VAT คืนเงินโดยไม่มียอด VAT', () => {
   const plain = calculateBill({ vatRateBp: null, lines: [{ ...line, unitPriceSatang: 5000 }] });
   expect(calculateRefund(plain, [], [{ lineNo: 1, qtyMilli: 1000 }])).toMatchObject({

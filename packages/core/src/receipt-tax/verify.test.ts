@@ -55,4 +55,8 @@ it('บอกชื่อช่องที่ไม่ตรง', () => {
 it('สูตรรุ่นที่ไม่รู้จัก หรือข้อมูลที่คิดไม่ได้ ไม่ตอบว่าผ่าน', () => {
   expect(verifyBill({ ...bill, calcVersion: 2 })).toEqual(['calcVersion']);
   expect(verifyBill({ ...bill, lines: [] })).toEqual(['lines']);
+  const { serviceChargeBp: _, ...incomplete } = bill;
+  expect(verifyBill(incomplete as Bill)).toEqual(['serviceChargeBp']);
+  const lines = bill.lines.map((line) => ({ ...line, taxCategory: 'VAT' as never }));
+  expect(verifyBill({ ...bill, lines })).toEqual(['lines.0.taxCategory']);
 });

@@ -100,6 +100,21 @@ describe('ส่วนลดและอัตรา', () => {
     expect(bill.lines.map((item) => item.billDiscountSatang)).toEqual([0, 1]);
   });
 
+  it('เฉลี่ยค่าบริการตามยอดหลังส่วนลดท้ายบิล', () => {
+    const bill = calculateBill({
+      vatRateBp: 700,
+      serviceChargeBp: 1000,
+      discount: { type: 'amount', satang: 7 },
+      lines: [line(1), line(1)],
+    });
+    expect(bill.lines.map((item) => item.serviceChargeSatang)).toEqual([9, 10]);
+  });
+
+  it('รวมราคาตัวเลือกก่อนคูณจำนวนที่เป็นเศษ แล้วปัดครั้งเดียว', () => {
+    const lines = [line(10, { modifiersSatang: 333, qtyMilli: 1500 })];
+    expect(calculateBill({ vatRateBp: null, lines }).totalSatang).toBe(2000);
+  });
+
   it('VAT ตามอัตราที่ส่งมา ไม่ใช่ 7% เสมอ', () => {
     expect(calculateBill({ vatRateBp: 1000, lines: [line(110)] }).vatSatang).toBe(1000);
     expect(calculateBill({ vatRateBp: 0, lines: [line(110)] })).toMatchObject({
@@ -132,6 +147,14 @@ describe('ข้อมูลที่คิดเงินไม่ได้', (
     ['จำนวน 0', { lines: [line(1, { qtyMilli: 0 })] }, 'invalid_quantity'],
     ['จำนวนติดลบ', { lines: [line(1, { qtyMilli: -1000 })] }, 'invalid_quantity'],
     ['ส่วนลดติดลบ', { lines: [line(1)], discount: amount(-1) }, 'invalid_amount'],
+    ['ราคาตัวเลือกติดลบ', { lines: [line(1, { modifiersSatang: -1 })] }, 'invalid_amount'],
+    ['ค่าบริการติดลบ', { lines: [line(1)], serviceChargeBp: -1 }, 'invalid_rate'],
+    ['ค่าบริการเกิน 30%', { lines: [line(1)], serviceChargeBp: 3001 }, 'invalid_rate'],
+    [
+      'หมวดภาษีที่ไม่รู้จัก',
+      { lines: [line(1, { taxCategory: 'VAT' as never })] },
+      'invalid_tax_category',
+    ],
     ['อัตราติดลบ', { lines: [line(1)], vatRateBp: -1 }, 'invalid_rate'],
     [
       'ยอดใหญ่เกินเก็บได้',

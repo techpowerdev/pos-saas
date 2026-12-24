@@ -1,7 +1,8 @@
 import { type Bill, CALC_VERSION, calculateBill } from './bill.ts';
 import { MoneyError } from './money-error.ts';
 
-const billAmounts = [
+const billFields = [
+  'serviceChargeBp',
   'itemsSatang',
   'billDiscountSatang',
   'serviceChargeSatang',
@@ -21,7 +22,8 @@ const lineAmounts = [
 
 /**
  * คิดบิลใหม่จากราคา จำนวน และส่วนลดในบิล แล้วคืนชื่อช่องที่ไม่ตรง ว่างคือผ่าน
- * ไม่ได้ตรวจว่าอัตรา VAT เป็นของวันที่ขาย ผู้เรียกต้องเทียบ vatRateBp กับ findVatRate เอง
+ * ผู้เรียกต้องตรวจโครงข้อมูลก่อน และเทียบ vatRateBp กับ findVatRate เอง
+ * จับการแก้ราคาหรืออัตราที่ปัดแล้วทุกยอดยังเท่าเดิมไม่ได้
  */
 export function verifyBill(bill: Bill): string[] {
   if (bill.calcVersion !== CALC_VERSION) return ['calcVersion'];
@@ -43,7 +45,7 @@ export function verifyBill(bill: Bill): string[] {
   }
 
   return [
-    ...billAmounts.filter((key) => bill[key] !== expected[key]),
+    ...billFields.filter((key) => bill[key] !== expected[key]),
     ...bill.lines.flatMap((line, index) =>
       lineAmounts
         .filter((key) => line[key] !== expected.lines[index]?.[key])

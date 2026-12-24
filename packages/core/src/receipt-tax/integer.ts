@@ -3,6 +3,9 @@ import { MoneyError, type MoneyErrorCode } from './money-error.ts';
 /** 100% ในหน่วย 1/10000 */
 export const FULL_RATE_BP = 10_000;
 
+/** เพดานอัตรา VAT และค่าบริการ 30% เท่ากับที่ฐานข้อมูลรับ */
+const MAX_RATE_BP = 3000;
+
 export function assertInteger(
   value: number,
   min: number,
@@ -10,6 +13,11 @@ export function assertInteger(
   field: string,
 ): void {
   if (!Number.isSafeInteger(value) || value < min) throw new MoneyError(code, field);
+}
+
+export function assertRate(value: number, field: string): void {
+  assertInteger(value, 0, 'invalid_rate', field);
+  if (value > MAX_RATE_BP) throw new MoneyError('invalid_rate', field);
 }
 
 function toNumber(value: bigint): number {

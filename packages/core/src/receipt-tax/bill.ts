@@ -1,4 +1,11 @@
-import { allocate, assertInteger, FULL_RATE_BP, multiplyDivide, sum } from './integer.ts';
+import {
+  allocate,
+  assertInteger,
+  assertRate,
+  FULL_RATE_BP,
+  multiplyDivide,
+  sum,
+} from './integer.ts';
 import { MoneyError } from './money-error.ts';
 
 /** รุ่นของสูตรในไฟล์นี้ ถ้าแก้แล้วผลเปลี่ยน ต้องเพิ่มรุ่นและเก็บสูตรเก่าไว้ตรวจบิลที่ส่งช้า */
@@ -88,8 +95,8 @@ export function taxTotals(
 export function calculateBill(input: BillInput): Bill {
   const { vatRateBp, serviceChargeBp = 0 } = input;
   if (input.lines.length === 0) throw new MoneyError('no_lines', 'lines');
-  if (vatRateBp !== null) assertInteger(vatRateBp, 0, 'invalid_rate', 'vatRateBp');
-  assertInteger(serviceChargeBp, 0, 'invalid_rate', 'serviceChargeBp');
+  if (vatRateBp !== null) assertRate(vatRateBp, 'vatRateBp');
+  assertRate(serviceChargeBp, 'serviceChargeBp');
 
   const items = input.lines.map((line, index) => {
     const field = `lines.${index}`;
@@ -97,6 +104,10 @@ export function calculateBill(input: BillInput): Bill {
     assertInteger(unitPriceSatang, 0, 'invalid_amount', `${field}.unitPriceSatang`);
     assertInteger(modifiersSatang, 0, 'invalid_amount', `${field}.modifiersSatang`);
     assertInteger(qtyMilli, 1, 'invalid_quantity', `${field}.qtyMilli`);
+    // ค่าจาก JSON อาจไม่ตรงชนิดที่ประกาศ ถ้าปล่อยผ่าน ยอดนี้จะหายจากทั้งฝั่ง VAT และยกเว้น
+    if (taxCategory !== 'vat' && taxCategory !== 'exempt') {
+      throw new MoneyError('invalid_tax_category', `${field}.taxCategory`);
+    }
     const grossSatang = multiplyDivide(sum([unitPriceSatang, modifiersSatang]), qtyMilli, 1000);
     const lineDiscountSatang = discountSatang(line.discount, grossSatang, `${field}.discount`);
     return {

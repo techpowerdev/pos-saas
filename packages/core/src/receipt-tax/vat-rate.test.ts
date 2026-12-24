@@ -5,7 +5,11 @@ const vatRates = [
   { effectiveFrom: '2027-10-01', rateBp: 1000 },
   { effectiveFrom: '1999-04-01', rateBp: 700 },
 ];
-const registered = { effectiveFrom: '2027-01-01', vatRegistered: true };
+const registered = {
+  effectiveFrom: '2027-01-01',
+  vatRegistered: true,
+  createdAt: '2026-12-20T03:00:00Z',
+};
 const rateAt = (soldAt: string, more: Partial<Parameters<typeof findVatRate>[0]> = {}) =>
   findVatRate({
     soldAt: new Date(soldAt),
@@ -26,7 +30,10 @@ it('อัตราเปลี่ยนตามวันที่ในปฏ�
 });
 
 it('เลิกจด VAT แล้วไม่มี VAT', () => {
-  const taxProfiles = [registered, { effectiveFrom: '2027-06-01', vatRegistered: false }];
+  const taxProfiles = [
+    registered,
+    { ...registered, effectiveFrom: '2027-06-01', vatRegistered: false },
+  ];
   expect(rateAt('2027-06-01T12:00:00+07:00', { taxProfiles })).toBeNull();
   expect(rateAt('2027-05-31T12:00:00+07:00', { taxProfiles })).toBe(700);
 });
@@ -40,5 +47,37 @@ it('ไม่เดาอัตราเมื่อข้อมูลขาด�
     expect.objectContaining({ code: 'invalid_date' }),
   );
   expect(() => rateAt('ไม่ใช่วันที่')).toThrow(expect.objectContaining({ code: 'invalid_date' }));
-  expect(rateAt(at, { taxProfiles: [], vatRates: [] })).toBeNull();
+  expect(() => rateAt(at, { taxProfiles: [] })).toThrow(
+    expect.objectContaining({ code: 'tax_profile_missing' }),
+  );
+  expect(() => rateAt(at, { timeZone: 'Asia/Nowhere' })).toThrow(
+    expect.objectContaining({ code: 'invalid_time_zone' }),
+  );
+  expect(() => rateAt(at, { vatRates: [{ effectiveFrom: '1999-04-01', rateBp: 3001 }] })).toThrow(
+    expect.objectContaining({ code: 'invalid_rate' }),
+  );
+});
+
+it.each(['2569-01-01', '2026-00-99', '2026-02-30'])('ไม่รับวันเริ่มใช้ %s', (effectiveFrom) => {
+  expect(() =>
+    rateAt('2027-02-01T12:00:00+07:00', { taxProfiles: [{ ...registered, effectiveFrom }] }),
+  ).toThrow(expect.objectContaining({ code: 'invalid_date' }));
+});
+
+it('วันเริ่มใช้ซ้ำกันใช้แถวที่บันทึกล่าสุด ไม่ว่าส่งมาลำดับใด', () => {
+  const at = '2027-02-01T12:00:00+07:00';
+  // เวลาต่างเขตกัน เทียบตัวอักษรตรง ๆ จะได้ลำดับกลับกัน
+  const mistake = { ...registered, vatRegistered: false, createdAt: '2026-12-24T09:00:00+07:00' };
+  const fixed = { ...registered, createdAt: '2026-12-24T03:00:00Z' };
+  expect(rateAt(at, { taxProfiles: [mistake, fixed] })).toBe(700);
+  expect(rateAt(at, { taxProfiles: [fixed, mistake] })).toBe(700);
+  expect(() => rateAt(at, { taxProfiles: [fixed, { ...fixed, vatRegistered: false }] })).toThrow(
+    expect.objectContaining({ code: 'tax_profile_conflict' }),
+  );
+});
+
+it('ใช้เขตเวลาของร้าน ไม่ใช่เวลาไทยเสมอ', () => {
+  const soldAt = '2026-12-31T16:00:00Z';
+  expect(rateAt(soldAt)).toBeNull();
+  expect(rateAt(soldAt, { timeZone: 'Asia/Tokyo' })).toBe(700);
 });
