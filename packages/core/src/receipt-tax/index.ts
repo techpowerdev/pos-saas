@@ -8,7 +8,9 @@ export {
   type Discount,
   type TaxCategory,
 } from './bill.ts';
+export { calendarDate } from './calendar-date.ts';
 export { exceedsDiscountCap } from './discount-cap.ts';
+export { sumModifiers } from './modifier-total.ts';
 export { MoneyError, type MoneyErrorCode } from './money-error.ts';
 export { calculateRefund, type Refund, type RefundQuantity } from './refund.ts';
 export { findVatRate, type TaxProfile, type VatRate } from './vat-rate.ts';
