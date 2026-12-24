@@ -1,3 +1,4 @@
+import { calculateBill, type OrderCreate } from '@pos/core';
 import type { BrowserContext, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SyncStatus } from '../../apps/web/src/sync/index.ts';
@@ -360,6 +361,173 @@ describe('การดึงที่มีปัญหาไม่ทำให�
       operations.length > 0 && failures-- > 0 ? FakeApi.refuse(500, 'internal', 'ระบบขัดข้อง') : null;
     const [sold] = await sell();
     await isReceived(sold, 5000);
+  });
+});
+
+describe('ป้ายรอส่ง', () => {
+  const pill = (name: string) => button(name);
+  const panel = () => page.getByRole('dialog', { name: 'การส่งข้อมูล' });
+  const pairShop = async () => {
+    await pair();
+    await useShop();
+    expect(await syncNow()).toBe(true);
+  };
+  const openShop = async () => {
+    await pairShop();
+    await enter();
+    await pill('ส่งครบแล้ว').waitFor();
+  };
+  /** เหมือนที่หน้ารับเงินจะบันทึก */
+  const order = (docNo: number, soldAt: string): OrderCreate => {
+    const { lines, ...totals } = calculateBill({
+      vatRateBp: null,
+      lines: [
+        { unitPriceSatang: 1200 * docNo, modifiersSatang: 0, qtyMilli: 1000, taxCategory: 'vat' },
+      ],
+    });
+    const id = (n: number) => `01900000-0000-7000-8005-${n.toString(16).padStart(12, '0')}`;
+    return {
+      ...totals,
+      shiftId: id(1),
+      staffId: id(1),
+      channel: 'counter',
+      queueNo: null,
+      soldAt,
+      businessDate: soldAt.slice(0, 10),
+      note: null,
+      discountApprovedBy: null,
+      lines: lines.map((line) => ({
+        ...line,
+        productId: id(1),
+        name: 'โซดา',
+        sellBy: 'piece',
+        unitName: 'ชิ้น',
+        modifiers: [],
+        trackStock: true,
+      })),
+      payments: [
+        {
+          method: 'cash',
+          amountSatang: totals.totalSatang,
+          tenderedSatang: totals.totalSatang,
+          confirmedBy: 'staff',
+          externalRef: null,
+          paidAt: soldAt,
+        },
+      ],
+      document: {
+        id: id(100 + docNo),
+        seriesId: id(1),
+        docNo,
+        docType: 'receipt',
+        taxProfileId: id(1),
+        rdMachineCode: null,
+        issuedAt: soldAt,
+      },
+    };
+  };
+  const sellReal = (count: number, soldAt = new Date().toISOString()) => {
+    const orders = Array.from({ length: count }, (_, index) => order(index + 1, soldAt));
+    return run(`await sync.recordOperations(database, ${JSON.stringify(orders)}.map((payload) => ({
+      opId: crypto.randomUUID(), type: 'order.create', entityId: crypto.randomUUID(),
+      occurredAt: payload.soldAt, payload,
+    })));`);
+  };
+
+  it('จำนวนเปลี่ยนเองภายใน 1 วินาที และบอกเมื่อไม่มีเน็ต', async () => {
+    await openShop();
+    api.online = false;
+    await sell(3);
+    await pill('รอส่ง 3 รายการ').waitFor({ timeout: 1000 });
+    await context.setOffline(true);
+    await pill('ออฟไลน์ รอส่ง 3 รายการ').waitFor({ timeout: 1000 });
+    await context.setOffline(false);
+    await pill('รอส่ง 3 รายการ').waitFor({ timeout: 1000 });
+    api.online = true;
+    await pendingBecomes(0);
+    await pill('ส่งครบแล้ว').waitFor({ timeout: 1000 });
+  });
+
+  it.each([360, 1280])('จอ %i px กดแล้วเห็นบิล 20 ใบแรก และลองส่งได้', async (width) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openShop();
+    api.online = false;
+    await sellReal(25, '2026-12-24T07:05:00.000Z');
+    await pill('รอส่ง 25 รายการ').waitFor();
+    await expectAccessible(page);
+    await page.screenshot({ path: `test-results/ui/sync-pill-${width}.png` });
+    await pill('รอส่ง 25 รายการ').click();
+    const bills = panel().getByRole('list', { name: 'บิลที่รอส่ง' }).getByRole('listitem');
+    await expect.poll(() => bills.count()).toBe(20);
+    const first = await bills.first().innerText();
+    expect(first).toContain('R01A-000001');
+    expect(first).toContain('24 ธ.ค.');
+    expect(first).toContain('14:05');
+    expect(first).toContain('12.00');
+    await panel().getByText('แสดง 20 บิลแรก จากทั้งหมด 25 รายการ').waitFor();
+    await panel()
+      .getByText(/^ติดต่อระบบล่าสุด/)
+      .waitFor();
+    await expectAccessible(page);
+    await page.screenshot({ path: `test-results/ui/sync-panel-${width}.png` });
+
+    await panel().getByRole('button', { name: 'ลองส่งอีกครั้ง' }).click();
+    await panel().getByText('ยังส่งไม่สำเร็จ').waitFor();
+    api.online = true;
+    await panel().getByRole('button', { name: 'ลองส่งอีกครั้ง' }).click();
+    await panel().getByText('ส่งครบแล้ว').waitFor();
+    expect(await bills.count()).toBe(0);
+    await panel().getByRole('button', { name: 'ปิด' }).click();
+    await pill('ส่งครบแล้ว').waitFor();
+  });
+
+  it.each([360, 1280])('จอ %i px บอกเรื่องที่ต้องดูแลครบ และยังขายได้', async (width) => {
+    await page.setViewportSize({ width, height: 800 });
+    await pairShop();
+    await page.evaluate(() => {
+      navigator.storage.estimate = async () => ({ usage: 90_000_000, quota: 100_000_000 });
+      navigator.storage.persisted = async () => false;
+    });
+    await enter();
+    await pill('ส่งครบแล้ว ต้องดูแล').waitFor();
+    api.online = false;
+    await sellReal(1, new Date(Date.now() - DAY_MS - 60_000).toISOString());
+    await run(`const record = await database.readState('sync');
+      await database.writeState('sync',
+        { ...record, clockSkewMs: ${-7 * 60_000}, stuck: 1, quarantined: 2 });`);
+    await pill('รอส่ง 1 รายการ ต้องดูแล').click();
+    for (const text of [
+      'มีรายการค้างเกิน 24 ชั่วโมง',
+      'นาฬิกาเครื่องนี้ช้าไป 7 นาที',
+      'ระบบยังไม่รับ 1 รายการ',
+      'พื้นที่ในเครื่องเหลือน้อย',
+      'มี 2 รายการที่ระบบตรวจไม่ผ่าน',
+      'เบราว์เซอร์อาจล้างข้อมูลเอง',
+    ]) {
+      await panel().getByText(text).waitFor();
+    }
+    await expectAccessible(page);
+    await page.screenshot({ path: `test-results/ui/sync-attention-${width}.png` });
+    await panel().getByRole('button', { name: 'ปิด' }).click();
+    await button(/โซดา/).click();
+    await page.screenshot({ path: `test-results/ui/sync-attention-pill-${width}.png` });
+    await button(/12\.00$/)
+      .first()
+      .waitFor();
+  });
+
+  it('มีป้ายในทุกหน้าของเจ้าของบนเครื่องขาย', async () => {
+    await pair();
+    await button(/^เจ้าของสมมติ/).click();
+    for (const digit of '482915') await button(digit).click();
+    const menu = page.getByRole('navigation', { name: 'เมนูเจ้าของ' }).getByRole('button');
+    await menu.first().waitFor();
+    const names = await menu.allInnerTexts();
+    expect(names.length).toBeGreaterThan(3);
+    for (const name of names) {
+      await menu.getByText(name, { exact: true }).click();
+      await pill('ส่งครบแล้ว').waitFor();
+    }
   });
 });
 

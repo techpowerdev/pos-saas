@@ -1,0 +1,26 @@
+.detail {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.bills {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bills > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.bills > li > span:first-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
