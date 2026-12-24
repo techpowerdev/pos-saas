@@ -104,7 +104,10 @@ describe.each(['pos', 'tenant_restored'])('แยกข้อมูลร้า�
       const [row] = await queryAs<{ shops: number }>(
         'pos',
         name,
-        `SELECT count(DISTINCT ${key})::int AS shops FROM pos.${table}`,
+        `SELECT count(DISTINCT ${key})::int AS shops FROM pos.${table}
+         WHERE ${key} = ANY($1)`,
+        // ชุดทดสอบอื่นสร้างร้านของตัวเองในฐานเดียวกัน
+        [[idOf(cafe, 'shop'), idOf(grocery, 'shop')]],
       );
       expect(row?.shops, `${table} ไม่มีข้อมูลใน tests/fixtures`).toBe(2);
     }
