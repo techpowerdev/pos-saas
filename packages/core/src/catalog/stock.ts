@@ -73,6 +73,15 @@ export const stockPullSchema = z.object({
 });
 export type StockPull = z.infer<typeof stockPullSchema>;
 
+type StockLevel = { trackStock: boolean; lowStockMilli: number | null };
+
+/** "ใกล้หมด" คือเหลือไม่เกินที่เจ้าของตั้ง ไม่ตั้ง ไม่ตัดสต๊อก หรือไม่รู้ยอด (`null`) คือไม่เตือน */
+export const isLow = (
+  { trackStock, lowStockMilli }: StockLevel,
+  onHandMilli: number | null,
+): boolean =>
+  trackStock && lowStockMilli !== null && onHandMilli !== null && onHandMilli <= lowStockMilli;
+
 const QUANTITY_PATTERN = /^(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d{0,3}))?$/;
 
 /** แปลงจำนวนที่คนพิมพ์เป็นหนึ่งในพันของหน่วย คืน `null` เมื่ออ่านไม่ได้ เกินเพดาน หรือเป็นเศษของชิ้น */

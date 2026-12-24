@@ -36,6 +36,7 @@ export {
   watchShopData,
 } from './shop-data.ts';
 export {
+  applyStock,
   type LocalStock,
   onHandOf,
   type UnsentStock,

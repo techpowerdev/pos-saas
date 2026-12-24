@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   createStockMovementSchema,
+  isLow,
   MAX_STOCK_MILLI,
   parseQuantity,
   STOCK_KINDS,
@@ -52,4 +53,18 @@ it.each([
 ])('อ่านจำนวน "%s"', (text, piece, weight) => {
   expect(parseQuantity(text, 'piece')).toBe(piece);
   expect(parseQuantity(text, 'weight')).toBe(weight);
+});
+
+it('ใกล้หมดเมื่อเหลือไม่เกินที่ตั้ง ไม่ตั้ง ไม่รู้ยอด หรือไม่ตัดสต๊อกคือไม่เตือน', () => {
+  const product = { trackStock: true, lowStockMilli: 5000 };
+  expect([5001, 5000, 0, -1000].map((onHand) => isLow(product, onHand))).toEqual([
+    false,
+    true,
+    true,
+    true,
+  ]);
+  expect(isLow(product, null)).toBe(false);
+  expect(isLow({ ...product, lowStockMilli: null }, 0)).toBe(false);
+  expect(isLow({ ...product, trackStock: false }, 0)).toBe(false);
+  expect(isLow({ ...product, lowStockMilli: 0 }, 0)).toBe(true);
 });

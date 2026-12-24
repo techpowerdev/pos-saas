@@ -1,11 +1,11 @@
-import type { CatalogProduct, StockHistory } from '@pos/core';
+import { type CatalogProduct, isLow, type StockHistory } from '@pos/core';
 import { useEffect, useState } from 'react';
 import { Button, Card, formatQuantity, Snackbar } from '../platform/index.ts';
 import type { UnsentStock } from '../sync/index.ts';
 import styles from './catalog.module.css';
 import { type CatalogClient, type Connection, codeOf } from './connection.ts';
 import { StockDialog } from './stock-dialog.tsx';
-import { isLow, reasonName, signed, timeText } from './stock-text.ts';
+import { reasonName, signed, timeText } from './stock-text.ts';
 import { onHandFrom, type StockSource } from './stock-worker.ts';
 
 type StockCardProps = {

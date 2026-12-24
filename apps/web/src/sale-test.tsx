@@ -7,7 +7,7 @@ import type { DeviceDatabase } from './sync/index.ts';
 
 /**
  * หน้าลองขายด้วยร้านสมมติ ไม่อยู่ในแอปที่ปล่อย
- * เลือกได้ที่ท้ายที่อยู่ เช่น ?shop=no-vat&products=2000&text=large
+ * เลือกได้ที่ท้ายที่อยู่ เช่น ?shop=no-vat&products=2000&text=large&stock=low
  */
 
 const navItems = [
@@ -37,7 +37,8 @@ if (!root) throw new Error('ไม่พบ #root');
 const reactRoot = createRoot(root);
 
 async function show(shop: Scenario): Promise<void> {
-  const database = await openTestShop(shop, Number(parameters.get('products') ?? 0));
+  const total = Number(parameters.get('products') ?? 0);
+  const database = await openTestShop(shop, total, parameters.get('stock') === 'low');
   reactRoot.render(
     <StrictMode>
       <SaleTest database={database} />

@@ -297,6 +297,107 @@ describe('เครื่องขาย', () => {
   });
 });
 
+describe('หน้าขาย', () => {
+  const bill = () => page.getByRole('region', { name: 'บิล' });
+  const billRow = (name: string) => bill().getByRole('listitem').filter({ hasText: name });
+  const tile = (name: string) => page.locator('[class*="grid"] button').filter({ hasText: name });
+  const openSale = async () => {
+    await openDevice();
+    await button('ขาย').click();
+    await tile('โซดา').waitFor();
+  };
+
+  it('ใส่บิลเกินคงเหลือแล้วเตือนที่แถวนั้น แต่ใส่ต่อและรับเงินได้ ลดจำนวนแล้วเลิกเตือน', async () => {
+    api.onHand.set(SODA, 3000).set(SHALLOT, 500);
+    await openSale();
+    for (let count = 0; count < 3; count += 1) await tile('โซดา').click();
+    expect(await bill().getByText('แต่ขายต่อได้').count(), 'ใส่เท่าที่เหลือพอดี').toBe(0);
+    await tile('โซดา').click();
+    await billRow('โซดา').getByText('เหลือในสต๊อก 3 แต่ขายต่อได้').waitFor();
+    await bill().getByRole('status').getByText('โซดา เหลือในสต๊อก 3 แต่ขายต่อได้').waitFor();
+    await tile('โซดา').click();
+    await button('รับเงิน 60.00').click();
+    await dialog('ยังรับเงินไม่ได้').waitFor();
+    await page.keyboard.press('Escape');
+    for (let count = 0; count < 2; count += 1) await button('ลดจำนวน โซดา').click();
+    await bill().getByText('แต่ขายต่อได้').waitFor({ state: 'detached' });
+
+    // ชั่งสองครั้งได้สองแถว แต่ละแถวไม่เกิน รวมกันแล้วเกิน จึงเตือนที่แถวท้าย
+    for (let count = 0; count < 2; count += 1) {
+      await tile('หอมแดง').click();
+      for (const key of ['3', '00']) await button(key).click();
+      await button(/^ใส่บิล/).click();
+      await page.waitForTimeout(500);
+    }
+    await billRow('หอมแดง').last().getByText('เหลือในสต๊อก 0.5 แต่ขายต่อได้').waitFor();
+    expect(await billRow('แต่ขายต่อได้').count()).toBe(1);
+  });
+
+  it('บอกจำนวนเฉพาะสินค้าที่ใกล้หมด และเปลี่ยนตามการขายและยอดใหม่โดยไม่ต้องเปิดใหม่', async () => {
+    api.onHand.set(WATER, 6000).set(SODA, 1000);
+    await openSale();
+    await tile('น้ำดื่ม').click();
+    expect(await page.getByText(/^เหลือ/).count()).toBe(0);
+    await setOnline(false);
+    await sell(WATER, 2000);
+    await tile('น้ำดื่ม').getByText('เหลือ 4', { exact: true }).waitFor();
+    expect(await tile('โซดา').getByText('เหลือ').count(), 'ไม่ได้ตั้งจำนวนเตือน').toBe(0);
+    // ขายจนติดลบยังใส่บิลได้
+    await sell(WATER, 5000);
+    await tile('น้ำดื่ม').getByText('เหลือ −1', { exact: true }).waitFor();
+    await tile('น้ำดื่ม').click();
+    await billRow('น้ำดื่ม').getByText('ในสต๊อกไม่เหลือแล้ว แต่ขายต่อได้').waitFor();
+    await setOnline(true);
+    await expect.poll(() => api.received.size, { timeout: 15_000 }).toBe(2);
+    api.onHand.set(WATER, 20_000);
+    expect(await syncNow()).toBe(true);
+    await expect.poll(() => tile('น้ำดื่ม').getByText('เหลือ').count()).toBe(0);
+    await expect.poll(() => bill().getByText('แต่ขายต่อได้').count()).toBe(0);
+  });
+
+  it('ไม่ตัดสต๊อก หรือยังไม่เคยได้ยอด ไม่เตือน', async () => {
+    api.overrides.set(PULL_STOCK, FakeApi.refuse(500, 'internal', 'ระบบขัดข้อง'));
+    await page.goto(web.origin);
+    await button('จับคู่เครื่องนี้กับร้าน').click();
+    await field('รหัสจับคู่ 8 หลัก').fill(pairingCode);
+    await button('จับคู่เครื่อง').click();
+    await heading('ใครกำลังขาย').waitFor();
+    api.shopData = await run(`
+      const page = shopData('vat', data.testId(1, 1), 0);
+      page.products[0].lowStockMilli = 5000;
+      page.products[1].trackStock = false;
+      return page;`);
+    await syncNow();
+    await enter('ฝน');
+    await button('ขาย').click();
+    await tile('น้ำดื่ม').click();
+    await tile('โซดา').click();
+    await billRow('โซดา').waitFor();
+    expect(await page.getByText(/เหลือ/).count()).toBe(0);
+    // ได้ยอดแล้วจึงเตือนเฉพาะสินค้าที่ตัดสต๊อก
+    api.overrides.clear();
+    expect(await syncNow()).toBe(true);
+    await billRow('น้ำดื่ม').getByText('ในสต๊อกไม่เหลือแล้ว').waitFor();
+    expect(await billRow('โซดา').getByText('ในสต๊อก').count()).toBe(0);
+  });
+
+  it('มือถือเตือนใต้รายการสินค้าทันทีที่แตะหรือสแกนเกิน และหายเมื่อใส่อย่างอื่น', async () => {
+    api.onHand.set(WATER, 1000).set(SODA, 9000);
+    await page.setViewportSize({ width: 360, height: 800 });
+    await openSale();
+    const said = (text: string) =>
+      page.getByRole('region', { name: 'สินค้า' }).getByRole('status').getByText(text);
+    await tile('น้ำดื่ม').click();
+    await tile('น้ำดื่ม').click();
+    await said('น้ำดื่ม 600 มล. เหลือในสต๊อก 1 แต่ขายต่อได้').waitFor();
+    await page.keyboard.type('8850000000013');
+    await page.keyboard.press('Enter');
+    await said('สแกนแล้ว: น้ำดื่ม 600 มล. เหลือในสต๊อก 1 แต่ขายต่อได้').waitFor();
+    await tile('โซดา').click();
+    await said('แต่ขายต่อได้').waitFor({ state: 'detached' });
+  });
+});
+
 describe('มือถือเจ้าของ', () => {
   async function openPhone(onHandMilli = 12_000) {
     const milk = api.addProduct({
@@ -398,5 +499,19 @@ describe.each([
       .getByRole('textbox')
       .fill('1000000');
     await look('count');
+
+    await page.keyboard.press('Escape');
+    await button('ขาย').click();
+    const tile = page.locator('[class*="grid"] button').filter({ hasText: 'น้ำดื่ม' });
+    await tile.getByText('เหลือ 2', { exact: true }).waitFor();
+    for (let count = 0; count < 3; count += 1) await tile.click();
+    await look('sale');
+    if (width < 960) await button(/^ดูบิล/).click();
+    await page
+      .getByRole('region', { name: 'บิล' })
+      .getByRole('listitem')
+      .getByText('เหลือในสต๊อก 2')
+      .waitFor();
+    await look('bill');
   });
 });
