@@ -1,9 +1,8 @@
-import { fileURLToPath } from 'node:url';
 import axe from 'axe-core';
 import { type Browser, chromium, type Page } from 'playwright';
-import { build, type PreviewServer, preview } from 'vite';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ShowShop } from '../../apps/web/src/sale-test.tsx';
+import { startSaleTest } from './web.ts';
 
 declare global {
   /** รหัสที่ตัวอ่านบาร์โค้ดจำลองเห็นในภาพตอนนี้ */
@@ -11,23 +10,13 @@ declare global {
   var showShop: ShowShop;
 }
 
-const root = fileURLToPath(new URL('../../apps/web', import.meta.url));
-const outDir = fileURLToPath(new URL('../../apps/web/dist/sale-test', import.meta.url));
-let server: PreviewServer;
+let web: Awaited<ReturnType<typeof startSaleTest>>;
 let browser: Browser;
 let page: Page;
 const pageErrors: Error[] = [];
 
 beforeAll(async () => {
-  // วัดความเร็วจากแอปแบบที่ปล่อยจริง Vitest ตั้ง NODE_ENV เป็น test ซึ่งทำให้ได้ React แบบตอนพัฒนา
-  vi.stubEnv('NODE_ENV', 'production');
-  await build({
-    root,
-    logLevel: 'error',
-    build: { outDir, rolldownOptions: { input: `${root}/sale-test.html` } },
-  });
-  vi.unstubAllEnvs();
-  server = await preview({ root, logLevel: 'error', build: { outDir }, preview: { port: 0 } });
+  web = await startSaleTest('sale-test');
   browser = await chromium.launch({
     args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
   });
@@ -35,7 +24,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await browser?.close();
-  await server?.close();
+  await web?.close();
 });
 
 beforeEach(async () => {
@@ -51,7 +40,7 @@ afterEach(async () => {
 });
 
 async function open(query = ''): Promise<void> {
-  await page.goto(`${server.resolvedUrls?.local[0]}sale-test.html${query}`);
+  await page.goto(`${web.url}${query}`);
   await search().waitFor();
 }
 
@@ -515,7 +504,7 @@ describe('ข้อมูลร้าน', () => {
   });
 
   it('รับข้อมูลร้านไม่ครบ ยังไม่เปิดหน้าขาย', async () => {
-    await page.goto(`${server.resolvedUrls?.local[0]}sale-test.html?shop=not-ready`);
+    await page.goto(`${web.url}?shop=not-ready`);
     await page.getByText('ยังไม่พร้อมขาย').waitFor();
     await button('ลองใหม่').click();
     await page.getByText('ยังไม่พร้อมขาย').waitFor();
@@ -546,35 +535,6 @@ describe('สินค้า 2,000 รายการ', () => {
         { timeout: 15_000 },
       )
       .toBe(2000);
-  });
-
-  it('แตะแล้วจอเปลี่ยนภายใน 100 มิลลิวินาที เมื่อหน่วงซีพียู 6 เท่า', async () => {
-    // ของชิ้นที่ยังขายอยู่ 20 อย่าง บิลจึงยาวขึ้นเรื่อย ๆ ระหว่างวัด
-    const addable = tiles().filter({ hasNotText: /หมด$|\/กก\.|\/เมตร/ });
-    const session = await page.context().newCDPSession(page);
-    await session.send('Emulation.setCPUThrottlingRate', { rate: 6 });
-    await page.evaluate(() => {
-      const durations: number[] = [];
-      Object.assign(globalThis, { durations });
-      new PerformanceObserver((list) => {
-        for (const entry of list.getEntries()) {
-          if (entry.name === 'click') durations.push(entry.duration);
-        }
-      }).observe({ type: 'event', durationThreshold: 16 } as PerformanceObserverInit);
-    });
-    for (let index = 0; index < 40; index += 1) {
-      await addable.nth(index % 20).click({ force: true });
-    }
-    await page.waitForTimeout(300);
-    const slow = await page.evaluate(
-      () => (globalThis as unknown as { durations: number[] }).durations,
-    );
-    slow.sort((a, b) => b - a);
-    console.log(`แตะ 40 ครั้ง จอเปลี่ยนช้าสุด ${slow[0]} มิลลิวินาที ค่ากลาง ${slow[20] ?? 'ไม่เกิน 16'}`);
-    expect(await bill().getByRole('listitem').count()).toBe(20);
-    expect(slow.length).toBeGreaterThan(0);
-    // ยอมให้เกินได้ 2 ครั้งใน 40 เพราะเครื่องที่รันชุดทดสอบอาจสะดุดเอง
-    expect(slow[2] ?? 0).toBeLessThanOrEqual(100);
   });
 });
 

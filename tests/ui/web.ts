@@ -19,6 +19,25 @@ export async function startBuiltWeb(outDir: string) {
   return { origin, close: () => server.close() };
 }
 
+/** หน้าลองขายของร้านสมมติที่ build แบบเดียวกับที่ปล่อยจริง ไฟล์ทดสอบแต่ละไฟล์ใช้ `name` คนละชื่อ */
+export async function startSaleTest(name: string) {
+  const output = { outDir: `${root}/dist/${name}` };
+  // vitest ตั้ง NODE_ENV เป็น test ซึ่งทำให้ได้ React แบบตอนพัฒนาที่ช้ากว่า
+  const { NODE_ENV } = process.env;
+  process.env.NODE_ENV = 'production';
+  await build({
+    root,
+    logLevel: 'error',
+    build: { ...output, rolldownOptions: { input: `${root}/sale-test.html` } },
+  });
+  process.env.NODE_ENV = NODE_ENV;
+  const server = await preview({ root, logLevel: 'error', build: output, preview: { port: 0 } });
+  return {
+    url: `${server.resolvedUrls?.local[0]}sale-test.html`,
+    close: () => server.close(),
+  };
+}
+
 /** หน้าเว็บจากซอร์สและเบราว์เซอร์ ใช้ร่วมกันทั้งไฟล์ทดสอบ */
 export async function startWeb() {
   const server = await createServer({
