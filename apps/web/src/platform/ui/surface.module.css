@@ -75,3 +75,9 @@
   box-shadow: none;
   color: #fff;
 }
+
+.sync[data-attention] {
+  background: var(--bad-soft);
+  box-shadow: none;
+  color: #86180f;
+}

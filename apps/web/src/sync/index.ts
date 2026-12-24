@@ -35,5 +35,6 @@ export {
   watchShopData,
 } from './shop-data.ts';
 export { startSync, syncNow } from './sync-loop.ts';
+export { SyncPill } from './sync-pill.tsx';
 export { useSaleTab } from './use-sale-tab.ts';
 export { useSyncStatus } from './use-sync-status.ts';
