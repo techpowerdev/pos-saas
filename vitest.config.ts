@@ -14,6 +14,17 @@ export default defineConfig({
         test: {
           name: 'ui',
           include: ['tests/ui/**/*.test.ts'],
+          exclude: ['tests/ui/**/*-speed.test.ts'],
+          testTimeout: 30_000,
+          hookTimeout: 60_000,
+        },
+      },
+      {
+        // วัดความเร็วหลังชุด ui จบ จะได้ไม่แย่งซีพียูกับเบราว์เซอร์ของไฟล์อื่น
+        test: {
+          name: 'ui-speed',
+          include: ['tests/ui/**/*-speed.test.ts'],
+          sequence: { groupOrder: 1 },
           testTimeout: 30_000,
           hookTimeout: 60_000,
         },

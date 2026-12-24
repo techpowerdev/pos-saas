@@ -20,7 +20,7 @@
     "format": "biome check --write .",
     "typecheck": "tsc -p tsconfig.json && tsc -p packages/core && tsc -p apps/web && tsc -p apps/web/tsconfig.service-worker.json && tsc -p tests/ui",
     "test": "vitest run --project unit",
-    "test:ui": "vitest run --project ui",
+    "test:ui": "vitest run --project ui --project ui-speed",
     "test:image": "vitest run --project image",
     "docs": "node scripts/docs-index.ts",
     "check:repo": "node scripts/check-repo.ts",
