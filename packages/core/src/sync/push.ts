@@ -51,6 +51,7 @@ export const syncErrorCodeSchema = z.enum([
   'missing_reference',
   'already_exists',
   'wrong_time',
+  'wrong_document_no',
   'device_revoked',
   'operation_conflict',
   'internal_error',

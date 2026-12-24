@@ -1,7 +1,7 @@
 import { type OrderCreate, orderCreateSchema, toJsonNames } from '@pos/core';
 import type { ShopTransaction } from '../platform/index.ts';
 import { defineHandler, type ReceivedOperation, type Sender } from './handler.ts';
-import { requireAmounts, requireContext } from './order-check.ts';
+import { requireAmounts, requireContext, requireDocument } from './order-check.ts';
 import { auditDiscount } from './order-discount.ts';
 import { requireRecentTimes } from './time.ts';
 
@@ -10,12 +10,13 @@ export const createOrder = defineHandler(orderCreateSchema, async (tx, sender, o
   const { entityId: orderId, payload: order } = operation;
   const { shopId } = sender;
   requireAmounts(order);
+  requireDocument(operation);
   await requireRecentTimes(tx, [
     order.soldAt,
     order.document.issuedAt,
     ...order.payments.map((payment) => payment.paidAt),
   ]);
-  const branchId = await requireContext(tx, sender, order);
+  const branchId = await requireContext(tx, sender, operation);
 
   await insertOrder(tx, sender, branchId, operation);
   await insertItems(tx, shopId, orderId, order);
