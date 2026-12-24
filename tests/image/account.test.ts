@@ -615,7 +615,9 @@ describe('ลืม PIN และพนักงาน', () => {
 
   it('คนขายใส่รหัส SMS ผิดบนเครื่องขาย ไม่กันมือถือของเจ้าของ', async () => {
     const { owner, phone, registerId } = await openShop();
-    const { device } = await enroll(owner, registerId);
+    // มือถืออีกเครื่องของเจ้าของที่กลายเป็นเครื่องขาย
+    const device = owner.copy();
+    await device.post('/v1/devices/enroll', { registerId, label: 'ก' });
     const expire = () => admin('DELETE FROM auth.rate_limits WHERE hits = 1');
     for (let round = 0; round < 4; round += 1) {
       const { body } = await device.post('/v1/auth/otp', { phone });

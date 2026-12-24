@@ -32,10 +32,13 @@ async function quotaOf(
   request: FastifyRequest,
   phone: string,
 ): Promise<string> {
-  const cookie = readCookie(request, 'known') ?? '';
-  if (sameBytes(Buffer.from(cookie), Buffer.from(knownBrowser(keyed, phone)))) return 'known';
   const { device } = request.identity;
-  if (device?.status !== 'active') return 'stranger';
+  // ดูเครื่องขายก่อนคุกกี้ เพราะมือถือเจ้าของที่กลายเป็นเครื่องขายยังมีคุกกี้ แต่คนขายใช้ร่วมแล้ว
+  if (device?.status !== 'active') {
+    const cookie = readCookie(request, 'known') ?? '';
+    const known = sameBytes(Buffer.from(cookie), Buffer.from(knownBrowser(keyed, phone)));
+    return known ? 'known' : 'stranger';
+  }
   const { rowCount } = await tx.query(
     `SELECT 1 FROM auth.memberships m JOIN auth.accounts a ON a.id = m.account_id
      WHERE a.phone_e164 = $1 AND m.shop_id = $2`,
