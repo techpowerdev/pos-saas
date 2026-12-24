@@ -208,6 +208,11 @@
   font-weight: 700;
 }
 
+.lowStock {
+  color: var(--bad);
+  font-weight: 600;
+}
+
 .badge {
   position: absolute;
   top: 8px;
@@ -313,6 +318,13 @@
   color: var(--ink-2);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
+}
+
+.lineOversold {
+  margin: 0;
+  color: var(--bad);
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 
 .lineTools {
@@ -472,6 +484,25 @@
   font-size: var(--text-2xl);
   font-weight: 700;
   overflow-wrap: anywhere;
+}
+
+/* จองที่หนึ่งบรรทัดไว้ก่อน ถ้าคำเตือนดันรายการสินค้าขึ้น การแตะรัวที่แถวล่างสุดจะพลาดไปโดนคำเตือน */
+
+.phoneSnack {
+  flex: none;
+  font-size: var(--text-sm);
+}
+
+.phoneSnack[data-reserved] {
+  min-height: calc(1lh + 12px);
+}
+
+.phoneSnack[data-one-line] [role="status"] span {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
 }
 
 @media (max-width: 959.98px) {

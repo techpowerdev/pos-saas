@@ -1,6 +1,12 @@
 import type { PullResponse } from '@pos/core';
 import { emptyPull, testDevice, testId, testProduct } from './storage-test-data.ts';
-import { applyPull, type DeviceDatabase, enrollDevice, readPullProgress } from './sync/index.ts';
+import {
+  applyPull,
+  applyStock,
+  type DeviceDatabase,
+  enrollDevice,
+  readPullProgress,
+} from './sync/index.ts';
 
 /** ร้านของชำและร้านกาแฟสมมติสำหรับลองหน้าขาย ห้ามใส่ข้อมูลของร้านจริง */
 
@@ -202,10 +208,26 @@ export function shopData(scenario: Scenario, deviceId: string, total: number): P
 }
 
 /** แต่ละแบบใช้คนละเครื่อง ข้อมูลจึงไม่ปนกัน */
-export async function openTestShop(scenario: Scenario, total: number): Promise<DeviceDatabase> {
+export async function openTestShop(
+  scenario: Scenario,
+  total: number,
+  /** ทุกสินค้าเหลือ 3 และใกล้หมด */
+  hasLowStock = false,
+): Promise<DeviceDatabase> {
   const device = testDevice(100 + scenarios.indexOf(scenario) * 10_000 + total);
   const database = await enrollDevice(device);
   const { cursor } = await readPullProgress(database);
-  if (cursor === 0) await applyPull(database, shopData(scenario, device.deviceId, total));
+  if (cursor > 0) return database;
+  const data = shopData(scenario, device.deviceId, total);
+  if (hasLowStock) {
+    for (const product of data.products) product.lowStockMilli = 5000;
+  }
+  await applyPull(database, data);
+  if (hasLowStock) {
+    const balances = data.products.map(({ id }) => ({ productId: id, onHandMilli: 3000 }));
+    const { deviceId } = device;
+    const time = new Date().toISOString();
+    await applyStock(database, { deviceId, serverTime: time, lastSeq: 0, balances }, true);
+  }
   return database;
 }
