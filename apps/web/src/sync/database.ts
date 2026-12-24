@@ -101,8 +101,8 @@ type State = {
   cart: readonly CartLine[];
   /** ของบิลใน `cart` ต้องล้างพร้อมกัน */
   cartChannel: CartChannel;
-  /** เลขคิวล่าสุดของวันที่ขายนั้น */
-  queue: { businessDate: string; last: number };
+  /** เลขคิวล่าสุดของแต่ละวันที่ขาย วันที่ใช้ล่าสุดอยู่ก่อน */
+  queue: readonly { businessDate: string; last: number }[];
 };
 type StateRow = { [Key in keyof State]: { key: Key; value: State[Key] } }[keyof State];
 

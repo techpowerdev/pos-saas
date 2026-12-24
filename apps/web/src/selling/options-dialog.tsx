@@ -53,7 +53,7 @@ export function OptionsDialog(props: OptionsDialogProps) {
   else if (missing.length > 0) problem = `ยังไม่ได้เลือก ${joinNames(missing)}`;
 
   return (
-    <Dialog title={product.name} onClose={onClose}>
+    <Dialog title={product.name} guardBehind onClose={onClose}>
       {scanRejected && <Notice>เลือกเมนูนี้ให้เสร็จก่อน แล้วสแกนชิ้นถัดไปอีกครั้ง</Notice>}
       {groups.map((group) => (
         <fieldset key={group.id} className={styles.optionGroup}>

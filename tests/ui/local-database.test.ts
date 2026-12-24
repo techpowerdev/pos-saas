@@ -521,6 +521,14 @@ describe('บันทึกงาน', () => {
       ]);
     });
 
+    it('นาฬิกาข้ามวันผิดแล้วกลับมา เลขของวันเดิมนับต่อ', async () => {
+      await openRegister('01');
+      const today = '2026-12-24T09:00:00+07:00';
+      const tomorrow = '2026-12-25T09:00:00+07:00';
+      const numbers = await sell([today, today, tomorrow, today, tomorrow]);
+      expect(numbers).toEqual(['1', '2', '1', '3', '2']);
+    });
+
     it('สองแท็บออกพร้อมกัน เลขไม่ซ้ำและไม่ข้าม', async () => {
       await openRegister('02');
       const other = await openPage();

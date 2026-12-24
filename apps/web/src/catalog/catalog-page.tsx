@@ -77,6 +77,7 @@ export function CatalogPage(props: CatalogPageProps) {
       setLoaded({ catalog, source: 'server' });
       setError(null);
     } catch (caught) {
+      if (started < loads.current.shown) return;
       setError(connection.messageOf(caught));
       if (codeOf(caught) !== 'offline') return;
       const database = await openDatabase().catch(() => null);
