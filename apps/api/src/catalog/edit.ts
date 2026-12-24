@@ -7,7 +7,7 @@ export const idParams = z.object({ id: z.guid() });
 
 type Change = {
   action: 'create' | 'update' | 'archive';
-  entity: 'product' | 'category';
+  entity: 'product' | 'category' | 'modifier_group';
   id: string;
   /** ชื่อช่องเป็น snake_case และใส่เฉพาะช่องที่เปลี่ยน */
   before?: object;

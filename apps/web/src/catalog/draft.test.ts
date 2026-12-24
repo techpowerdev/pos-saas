@@ -10,6 +10,11 @@ import {
   mergeChanges,
 } from './draft.ts';
 
+const [SIZE, SWEET] = [
+  '00000000-0000-4000-8000-000000000001',
+  '00000000-0000-4000-8000-000000000002',
+] as const;
+
 const base: FormValues = {
   name: 'ลาเต้เย็น',
   categoryId: null,
@@ -21,6 +26,7 @@ const base: FormValues = {
   taxCategory: 'vat',
   trackStock: false,
   barcodes: ['1111', '2222'],
+  modifierGroupIds: [SIZE, SWEET],
 };
 
 describe('ช่องกรอกกับค่าที่ส่ง', () => {

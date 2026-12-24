@@ -53,6 +53,21 @@ describe('รูปแบบข้อมูลที่ส่งลงเคร�
     expect(parsed).toEqual(response());
   });
 
+  it('เซิร์ฟเวอร์รุ่นก่อนไม่ส่งค่าตั้งต้นของตัวเลือก ถือว่าไม่ใช่ค่าตั้งต้น', () => {
+    const modifier = {
+      id: id(4),
+      rev: 5,
+      archivedAt: null,
+      groupId: id(5),
+      name: 'แก้วใหญ่',
+      priceSatang: 1000,
+      isAvailable: true,
+      sortOrder: 1,
+    };
+    const parsed = pullResponseSchema.parse({ ...response(), modifiers: [modifier] });
+    expect(parsed.modifiers).toEqual([{ ...modifier, isDefault: false }]);
+  });
+
   it('การดึงครั้งแรกรวมแถวที่ rev เป็น 0', () => {
     const page = response({ products: [{ ...product, rev: 0 }] });
     expect(pullResponseSchema.safeParse(page).success).toBe(true);

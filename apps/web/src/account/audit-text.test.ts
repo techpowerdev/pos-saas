@@ -55,6 +55,40 @@ it.each<[Partial<AuditLog>, string]>([
     'แก้สินค้า ลาเต้: เปลี่ยนชื่อเป็น ลาเต้เย็น, หมดชั่วคราว',
   ],
   [{ action: 'product.archive', before: { name: 'ลาเต้', barcodes: [] } }, 'เลิกขาย ลาเต้'],
+  [
+    {
+      action: 'modifier_group.create',
+      after: { name: 'ขนาด', modifiers: [{ id: 'a', name: 'ใหญ่', priceSatang: 1000 }] },
+    },
+    'เพิ่มกลุ่มตัวเลือก ขนาด: ใหญ่ 10.00 บาท',
+  ],
+  [
+    {
+      action: 'modifier_group.update',
+      before: {
+        name: 'ขนาด',
+        modifiers: [
+          { id: 'a', name: 'ใหญ่', priceSatang: 1000, isDefault: false, isAvailable: true },
+          { id: 'b', name: 'เล็ก', priceSatang: 0, isDefault: true, isAvailable: true },
+        ],
+      },
+      after: {
+        modifiers: [
+          { id: 'a', name: 'ใหญ่', priceSatang: 1500, isDefault: true, isAvailable: true },
+          { id: 'c', name: 'ยักษ์', priceSatang: 2500, isDefault: false, isAvailable: true },
+        ],
+      },
+    },
+    'แก้กลุ่มตัวเลือก ขนาด: ราคา ใหญ่ จาก 10.00 บาท เป็น 15.00 บาท, แก้ค่าตั้งต้นหรือสถานะหมดของ ใหญ่, เพิ่ม ยักษ์ 25.00 บาท, เอา เล็ก ออก',
+  ],
+  [
+    { action: 'modifier_group.update', before: { name: 'ขนาด' }, after: { minSelect: 0 } },
+    'แก้กลุ่มตัวเลือก ขนาด: แก้วิธีเลือก',
+  ],
+  [
+    { action: 'modifier_group.archive', before: { name: 'ขนาด' }, after: { affectedProducts: 2 } },
+    'เลิกใช้กลุ่มตัวเลือก ขนาด เอาออกจาก 2 เมนู',
+  ],
   [{ action: 'category.create', after: { name: 'กาแฟ' } }, 'เพิ่มหมวด กาแฟ'],
   [
     { action: 'category.update', before: { name: 'กาแฟ' }, after: { name: 'ชา' } },

@@ -21,6 +21,11 @@
   gap: 14px;
 }
 
+.header > h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .header {
   display: flex;
   align-items: center;

@@ -42,6 +42,7 @@ const PRODUCT_FIELDS = {
   taxCategory: 'VAT',
   trackStock: 'การตัดสต๊อก',
   barcodes: 'บาร์โค้ด',
+  modifierGroupIds: 'ตัวเลือก',
 };
 
 /** ราคาและต้นทุนบอกค่าก่อนและหลัง ช่องอื่นบอกว่าแก้ช่องไหน */
@@ -59,6 +60,47 @@ function productUpdate(before: Details, after: Details): string {
     others.length > 0 && `แก้${others.join(' ')}`,
   ].filter(Boolean);
   return `แก้สินค้า ${text(before, 'name')}: ${changes.join(', ')}`;
+}
+
+type ModifierDetails = { name: string; price: string; rest: string };
+/** ตัวเลือกในประวัติ ตามรหัส ข้อมูลที่อ่านไม่ได้ถูกข้าม */
+function modifiersOf(details: Details): Map<string, ModifierDetails> {
+  const list = Array.isArray(details.modifiers) ? (details.modifiers as Details[]) : [];
+  return new Map(
+    list.map((item) => [
+      text(item, 'id'),
+      {
+        name: text(item, 'name'),
+        price: bahtText(item, 'priceSatang'),
+        rest: JSON.stringify([item.isDefault, item.isAvailable]),
+      },
+    ]),
+  );
+}
+
+const modifierList = (details: Details) =>
+  [...modifiersOf(details).values()].map(({ name, price }) => `${name} ${price}`).join(', ');
+
+function modifierGroupUpdate(before: Details, after: Details): string {
+  const old = modifiersOf(before);
+  const now = modifiersOf(after);
+  const changes = [
+    'name' in after && `เปลี่ยนชื่อเป็น ${text(after, 'name')}`,
+    ...[...now].flatMap(([id, item]) => {
+      const was = old.get(id);
+      if (!was) return [`เพิ่ม ${item.name} ${item.price}`];
+      return [
+        was.name !== item.name && `เปลี่ยนชื่อ ${was.name} เป็น ${item.name}`,
+        was.price !== item.price && `ราคา ${item.name} จาก ${was.price} เป็น ${item.price}`,
+        was.rest !== item.rest && `แก้ค่าตั้งต้นหรือสถานะหมดของ ${item.name}`,
+      ];
+    }),
+    ...('modifiers' in after
+      ? [...old].flatMap(([id, item]) => (now.has(id) ? [] : [`เอา ${item.name} ออก`]))
+      : []),
+    ('minSelect' in after || 'maxSelect' in after) && 'แก้วิธีเลือก',
+  ].filter(Boolean);
+  return `แก้กลุ่มตัวเลือก ${text(before, 'name')}: ${changes.join(', ') || 'สลับลำดับ'}`;
 }
 
 /** งานที่เพิ่มเรื่องใหม่ในประวัติต้องเพิ่มข้อความที่นี่ด้วย */
@@ -90,6 +132,13 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   }),
   'category.archive': (before, after) => ({
     what: `เลิกใช้หมวด ${text(before, 'name')} สินค้า ${number(after, 'uncategorizedProducts') ?? 0} รายการไม่มีหมวด`,
+  }),
+  'modifier_group.create': (_, after) => ({
+    what: `เพิ่มกลุ่มตัวเลือก ${text(after, 'name')}: ${modifierList(after)}`,
+  }),
+  'modifier_group.update': (before, after) => ({ what: modifierGroupUpdate(before, after) }),
+  'modifier_group.archive': (before, after) => ({
+    what: `เลิกใช้กลุ่มตัวเลือก ${text(before, 'name')} เอาออกจาก ${number(after, 'affectedProducts') ?? 0} เมนู`,
   }),
   'order.discount': (_, after) => ({
     what: `ลดราคาบิล ${text(after, 'receiptNo')}`,

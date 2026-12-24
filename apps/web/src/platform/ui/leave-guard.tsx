@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { LeaveState } from '../catalog/index.ts';
-import { Button, Dialog } from '../platform/index.ts';
+import { Button } from './button.tsx';
+import { Dialog } from './dialog.tsx';
+
+/** `saving` คือส่งไปแล้วแต่ยังไม่รู้ผล ออกตอนนี้ค่าอาจถูกบันทึกแล้ว */
+export type LeaveState = 'clean' | 'edited' | 'saving';
 
 /** ถามก่อนออกจากหน้าที่มีค่ายังไม่บันทึก ทั้งปุ่มในแอปและการปิดหรือโหลดหน้าใหม่ */
 export function useLeaveGuard() {
