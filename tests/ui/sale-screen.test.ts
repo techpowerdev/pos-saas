@@ -3,10 +3,12 @@ import axe from 'axe-core';
 import { type Browser, chromium, type Page } from 'playwright';
 import { build, type PreviewServer, preview } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ShowShop } from '../../apps/web/src/sale-test.tsx';
 
 declare global {
   /** รหัสที่ตัวอ่านบาร์โค้ดจำลองเห็นในภาพตอนนี้ */
   var visibleCodes: string[];
+  var showShop: ShowShop;
 }
 
 const root = fileURLToPath(new URL('../../apps/web', import.meta.url));
@@ -172,7 +174,8 @@ describe('เครื่องสแกน', () => {
 
   it('ไม่ทิ้งตัวเลขไว้ในช่องค้นหา และคำที่พิมพ์ค้างยังอยู่', async () => {
     await search().pressSequentially('สบู่', { delay: 80 });
-    await page.waitForTimeout(100);
+    // คนวางมือจากแป้นพิมพ์แล้วจึงหยิบของมาสแกน
+    await page.waitForTimeout(400);
     await scan('8850000000013');
     await bill().getByText('สแกนแล้ว').waitFor();
     expect(await search().inputValue()).toBe('สบู่');
@@ -206,6 +209,20 @@ describe('เครื่องสแกน', () => {
     expect(await search().inputValue()).toBe('');
   });
 
+  it('เครื่องสแกนที่ส่งช้าหรือส่ง Enter สองครั้ง ไม่กดสินค้าที่แตะไว้ก่อนหน้า', async () => {
+    await tile('โซดา').click();
+    await page.keyboard.type('8850000000013', { delay: 80 });
+    await page.keyboard.press('Enter');
+    await bill().getByText('สแกนแล้ว').waitFor();
+    await scan('8850000000013');
+    await page.keyboard.press('Enter');
+    expect(await lines()).toEqual(['โซดา 12.00 1', 'น้ำดื่ม 600 มล. 14.00 2']);
+    await page.keyboard.type('885');
+    await page.keyboard.press('Enter');
+    await bill().getByText('อ่านบาร์โค้ดไม่ครบ').waitFor();
+    expect(await lines()).toEqual(['โซดา 12.00 1', 'น้ำดื่ม 600 มล. 14.00 2']);
+  });
+
   it('ไม่พบสินค้า บอกเลข ไม่เปลี่ยนบิล และสแกนชิ้นถัดไปได้เลย', async () => {
     await tile('โซดา').click();
     await scan('8859999999999');
@@ -232,7 +249,11 @@ describe('เครื่องสแกน', () => {
 });
 
 describe('กล้อง', () => {
-  it('สแกนต่อเนื่อง ถือค้างไว้นับครั้งเดียว และปิดกล้องเมื่อออก', async () => {
+  const show = (...codes: string[]) =>
+    page.evaluate((now) => {
+      globalThis.visibleCodes = now;
+    }, codes);
+  const openCamera = async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => {
       globalThis.visibleCodes = [];
@@ -242,12 +263,25 @@ describe('กล้อง', () => {
       }
       Object.assign(globalThis, { BarcodeDetector: FakeDetector });
     });
-    const show = (...codes: string[]) =>
-      page.evaluate((now) => {
-        globalThis.visibleCodes = now;
-      }, codes);
     await open();
     await button('สแกนด้วยกล้อง').click();
+  };
+
+  it.each([
+    ['ของชั่งน้ำหนัก', '8850000000037', 'กล้วยน้ำว้า'],
+    ['ของที่ไม่พบ', '8859999999999', 'ไม่พบสินค้านี้'],
+  ])('%sอยู่ในภาพเดียวกับของอื่น หน้าต่างไม่หายไปเอง', async (_name, code, title) => {
+    await openCamera();
+    await show(code, '8850000000013');
+    await dialog(title).waitFor();
+    await page.waitForTimeout(1000);
+    expect(await dialog(title).count()).toBe(1);
+    await dialog(title).getByRole('button', { name: 'ปิด' }).click();
+    await button(/^ดูบิล 1 รายการ/).waitFor();
+  });
+
+  it('สแกนต่อเนื่อง ถือค้างไว้นับครั้งเดียว และปิดกล้องเมื่อออก', async () => {
+    await openCamera();
     await show('8850000000013');
     await button(/^ดูบิล 1 รายการ/).waitFor();
     await page.waitForTimeout(2000);
@@ -284,7 +318,7 @@ describe('กล้อง', () => {
 
 describe('เก็บบิลที่ทำอยู่', () => {
   /** เปิดฐานของเครื่องจากนอกแอป แล้วทำงานหนึ่ง transaction ซึ่งเริ่มหลังการบันทึกที่แอปสั่งไว้ก่อน */
-  const inDatabase = (storeName: string, change: { name: string; priceSatang: number } | null) =>
+  const inDatabase = (storeName: string, change: Record<string, unknown> | null) =>
     page.evaluate(
       async ([store, update]) => {
         const names = (await indexedDB.databases()).map(({ name }) => name ?? '');
@@ -297,7 +331,7 @@ describe('เก็บบิลที่ทำอยู่', () => {
             const rows = transaction.objectStore(store);
             const reading = rows.getAll();
             reading.onsuccess = () => {
-              const row = reading.result.find((item) => item.name === update?.name);
+              const row = reading.result.find((item) => item.name && item.name === update?.name);
               if (update) rows.put({ ...row, ...update });
             };
             transaction.oncomplete = () => {
@@ -309,6 +343,20 @@ describe('เก็บบิลที่ทำอยู่', () => {
       },
       [storeName, change] as const,
     );
+  const breakSaving = () =>
+    page.evaluate(() => {
+      const { put } = IDBObjectStore.prototype;
+      Object.assign(globalThis, {
+        repairSaving: () => {
+          IDBObjectStore.prototype.put = put;
+        },
+      });
+      IDBObjectStore.prototype.put = () => {
+        throw new DOMException('', 'QuotaExceededError');
+      };
+    });
+  const repairSaving = () =>
+    page.evaluate(() => (globalThis as unknown as { repairSaving(): void }).repairSaving());
   /** การแตะไม่รอดิสก์ จึงให้การบันทึกครั้งสุดท้ายจบก่อนปิดหน้า */
   const reopen = async () => {
     await inDatabase('state', null);
@@ -363,20 +411,72 @@ describe('เก็บบิลที่ทำอยู่', () => {
     expect(await lines()).toEqual(['โซดา 12.00 1', 'โซดา 15.00 1']);
   });
 
+  it('เปลี่ยนเครื่องขณะเปิดหน้าขาย บิลไม่ตามไปอยู่ในร้านอื่น', async () => {
+    await open();
+    await tile('โซดา').click();
+    await page.evaluate(() => globalThis.showShop('no-vat'));
+    await page.getByText('บิลยังว่าง').waitFor();
+    await tile('ปลาเส้น').click();
+    expect(await lines()).toEqual(['ปลาเส้น 10.00 1']);
+  });
+
+  it('รายการที่แอปรุ่นนี้อ่านไม่ได้ ไม่ทำให้หน้าขายเปิดไม่ขึ้น และลบออกได้', async () => {
+    await open();
+    await inDatabase('state', {
+      key: 'cart',
+      value: [
+        {
+          id: 1,
+          productId: 'x',
+          name: 'ของรุ่นใหม่',
+          sellBy: 'piece',
+          unitName: 'ชิ้น',
+          taxCategory: 'unknown',
+          unitPriceSatang: 1000,
+          modifiersSatang: 0,
+          qtyMilli: 1000,
+        },
+      ],
+    });
+    await reopen();
+    await page.getByRole('alert').getByText('มีรายการที่แอปรุ่นนี้อ่านไม่ได้').waitFor();
+    expect(await pay('–').getAttribute('aria-disabled')).toBe('true');
+    await button('ลบ ของรุ่นใหม่').click();
+    await tile('โซดา').click();
+    await pay('12.00').waitFor();
+  });
+
+  it('บันทึกไม่ได้แล้วไปหน้าอื่น บิลยังอยู่ และบันทึกเองเมื่อทำได้', async () => {
+    await page.clock.install();
+    await open();
+    await tile('โซดา').click();
+    await inDatabase('state', null);
+    await breakSaving();
+    await tile('ปลาเส้น').click();
+    await tile('สบู่ก้อน').click();
+    await button('ลบ โซดา').click();
+    const warning = page.getByText('ถ้าปิดแอปตอนนี้รายการจะหาย').filter({ visible: true });
+    await warning.waitFor();
+    await button('ปิดกะ').click();
+    await button('ขาย').click();
+    await search().waitFor();
+    expect(await lines()).toEqual(['ปลาเส้น 10.00 1', 'สบู่ก้อน 18.00 1']);
+    await warning.waitFor();
+    await repairSaving();
+    await page.clock.runFor(10_000);
+    await warning.waitFor({ state: 'detached' });
+    await reopen();
+    expect(await lines()).toEqual(['ปลาเส้น 10.00 1', 'สบู่ก้อน 18.00 1']);
+  });
+
   it.each([1280, 360])('จอ %i px บันทึกไม่ได้ก็ขายต่อได้ และเตือนจนกว่าจะบันทึกได้', async (width) => {
     await page.setViewportSize({ width, height: 800 });
     await open();
     const warning = page.getByText('ถ้าปิดแอปตอนนี้รายการจะหาย').filter({ visible: true });
-    await page.evaluate(() => {
-      const { put } = IDBObjectStore.prototype;
-      Object.assign(globalThis, { restorePut: () => (IDBObjectStore.prototype.put = put) });
-      IDBObjectStore.prototype.put = () => {
-        throw new DOMException('', 'QuotaExceededError');
-      };
-    });
+    await breakSaving();
     await tile('โซดา').click();
     await warning.waitFor();
-    await page.evaluate(() => (globalThis as unknown as { restorePut(): void }).restorePut());
+    await repairSaving();
     await tile('ปลาเส้น').click();
     await warning.waitFor({ state: 'detached' });
     await reopen();
@@ -435,6 +535,8 @@ describe('สินค้า 2,000 รายการ', () => {
   });
 
   it('แตะแล้วจอเปลี่ยนภายใน 100 มิลลิวินาที เมื่อหน่วงซีพียู 6 เท่า', async () => {
+    // ของชิ้นที่ยังขายอยู่ 20 อย่าง บิลจึงยาวขึ้นเรื่อย ๆ ระหว่างวัด
+    const addable = tiles().filter({ hasNotText: /หมด$|\/กก\.|\/เมตร/ });
     const session = await page.context().newCDPSession(page);
     await session.send('Emulation.setCPUThrottlingRate', { rate: 6 });
     await page.evaluate(() => {
@@ -447,10 +549,7 @@ describe('สินค้า 2,000 รายการ', () => {
       }).observe({ type: 'event', durationThreshold: 16 } as PerformanceObserverInit);
     });
     for (let index = 0; index < 40; index += 1) {
-      const target = tiles().nth(index % 11);
-      await target.click({ force: true });
-      const popup = page.getByRole('dialog');
-      if (await popup.count()) await popup.getByRole('button', { name: 'ปิด' }).click();
+      await addable.nth(index % 20).click({ force: true });
     }
     await page.waitForTimeout(300);
     const slow = await page.evaluate(
@@ -458,6 +557,7 @@ describe('สินค้า 2,000 รายการ', () => {
     );
     slow.sort((a, b) => b - a);
     console.log(`แตะ 40 ครั้ง จอเปลี่ยนช้าสุด ${slow[0]} มิลลิวินาที ค่ากลาง ${slow[20] ?? 'ไม่เกิน 16'}`);
+    expect(await bill().getByRole('listitem').count()).toBe(20);
     expect(slow.length).toBeGreaterThan(0);
     // ยอมให้เกินได้ 2 ครั้งใน 40 เพราะเครื่องที่รันชุดทดสอบอาจสะดุดเอง
     expect(slow[2] ?? 0).toBeLessThanOrEqual(100);

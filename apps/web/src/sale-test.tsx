@@ -34,13 +34,18 @@ if (parameters.get('text') === 'large') document.documentElement.dataset.textSiz
 
 const root = document.getElementById('root');
 if (!root) throw new Error('ไม่พบ #root');
-const database = await openTestShop(
-  scenario satisfies Scenario,
-  Number(parameters.get('products') ?? 0),
-);
+const reactRoot = createRoot(root);
 
-createRoot(root).render(
-  <StrictMode>
-    <SaleTest database={database} />
-  </StrictMode>,
-);
+async function show(shop: Scenario): Promise<void> {
+  const database = await openTestShop(shop, Number(parameters.get('products') ?? 0));
+  reactRoot.render(
+    <StrictMode>
+      <SaleTest database={database} />
+    </StrictMode>,
+  );
+}
+
+/** ให้ชุดทดสอบเปลี่ยนเครื่องขณะเปิดหน้าขายอยู่ */
+export type ShowShop = typeof show;
+Object.assign(window, { showShop: show });
+await show(scenario);

@@ -26,11 +26,17 @@ function problemOf(error: unknown): CameraProblem {
     : 'unavailable';
 }
 
+type CameraEvents = {
+  onCode: (code: string) => void;
+  onProblem: (problem: CameraProblem) => void;
+  /** มีหน้าต่างเปิดรอคนอ่านอยู่หรือไม่ */
+  isBusy: () => boolean;
+};
+
 /** เปิดกล้องหลังและอ่านบาร์โค้ดต่อเนื่องจนกว่าจะสั่งหยุด */
 export function startCamera(
   video: HTMLVideoElement,
-  onCode: (code: string) => void,
-  onProblem: (problem: CameraProblem) => void,
+  { onCode, onProblem, isBusy }: CameraEvents,
 ): () => void {
   let stopped = false;
   let stream: MediaStream | undefined;
@@ -53,19 +59,22 @@ export function startCamera(
     if (stopped) return stop();
     for (const track of stream.getTracks()) {
       track.addEventListener('ended', () => {
-        if (!stopped) onProblem('unavailable');
+        if (stopped) return;
+        stop();
+        onProblem('unavailable');
       });
     }
     video.srcObject = stream;
     await video.play();
 
-    const newCodes = createHoldGuard();
+    const nextCode = createHoldGuard();
     const scan = async () => {
       // บางภาพถอดรหัสไม่ได้ เช่น กล้องยังไม่พร้อม ให้ลองภาพถัดไป
       const found = await detector.detect(video).catch(() => []);
       if (stopped) return;
       const codes = found.map(({ rawValue }) => rawValue);
-      for (const code of newCodes(codes, performance.now())) onCode(code);
+      const code = nextCode(codes, performance.now(), isBusy());
+      if (code !== null) onCode(code);
       timer = setTimeout(scan, scanEveryMs);
     };
     void scan();

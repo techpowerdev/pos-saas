@@ -11,16 +11,20 @@ const problemTexts: Record<CameraProblem, string> = {
 };
 
 /** ภาพจากกล้องพร้อมกรอบวางบาร์โค้ด กล้องปิดเมื่อออกจากหน้านี้ */
-export function CameraPanel({ onCode }: { onCode: (code: string) => void }) {
+export function CameraPanel(props: { isBusy: boolean; onCode: (code: string) => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [problem, setProblem] = useState<CameraProblem | null>(null);
-  const latest = useRef(onCode);
+  const latest = useRef(props);
   useEffect(() => {
-    latest.current = onCode;
+    latest.current = props;
   });
   useEffect(() => {
     if (!video.current) return;
-    return startCamera(video.current, (code) => latest.current(code), setProblem);
+    return startCamera(video.current, {
+      onCode: (code) => latest.current.onCode(code),
+      onProblem: setProblem,
+      isBusy: () => latest.current.isBusy,
+    });
   }, []);
 
   if (problem) return <Notice tone="error">{problemTexts[problem]}</Notice>;

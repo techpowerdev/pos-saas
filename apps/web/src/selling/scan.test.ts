@@ -3,27 +3,31 @@ import { createHoldGuard, createKeyReader, type KeyPress, scanCharacter } from '
 
 const press = (key: string, code = '', shiftKey = false): KeyPress => ({ key, code, shiftKey });
 
-/** พิมพ์ทีละตัวห่างกัน `gap` มิลลิวินาที แล้วจบด้วยปุ่ม `end` */
-function type(text: string, gap: number, end = 'Enter', reader = createKeyReader()) {
-  let time = 1000;
-  for (const character of text) {
-    reader.press(press(character), time);
-    time += gap;
-  }
-  return reader.press(press(end), time);
-}
+type Options = { end?: string; inField?: boolean; at?: number; slow?: Record<number, number> };
 
-describe('แยกเครื่องสแกนออกจากคน', () => {
+/** กดทีละตัวห่างกัน `gap` มิลลิวินาที ยกเว้นตัวที่ระบุใน `slow` แล้วจบด้วยปุ่ม `end` */
+function type(text: string, gap: number, options: Options = {}, reader = createKeyReader()) {
+  const { end = 'Enter', inField = true, at = 1000, slow = {} } = options;
+  let time = at;
+  for (const [index, character] of [...text].entries()) {
+    time += slow[index] ?? gap;
+    reader.press(press(character), time, inField);
+  }
+  return reader.press(press(end), time + gap, inField);
+}
+const water = '8850000000013';
+
+describe('แยกเครื่องสแกนออกจากคนในช่องพิมพ์', () => {
   it.each([5, 20, 50])('ห่างกัน %i มิลลิวินาทีคือเครื่องสแกน', (gap) => {
-    expect(type('8850000000013', gap)).toBe('8850000000013');
+    expect(type(water, gap)).toEqual({ code: water });
   });
 
   it('จบด้วย Tab ได้', () => {
-    expect(type('8850000000013', 10, 'Tab')).toBe('8850000000013');
+    expect(type(water, 10, { end: 'Tab' })).toEqual({ code: water });
   });
 
   it.each([
-    ['คนพิมพ์', '8850000000013', 80],
+    ['คนพิมพ์', water, 80],
     ['สั้นเกินไป', '123', 10],
   ])('%s ไม่ใช่การสแกน', (_name, text, gap) => {
     expect(type(text, gap)).toBeNull();
@@ -31,22 +35,46 @@ describe('แยกเครื่องสแกนออกจากคน', (
 
   it('คนพิมพ์ค้างไว้แล้วสแกนต่อ ได้เฉพาะรหัสที่สแกน', () => {
     const reader = createKeyReader();
-    reader.press(press('น'), 0);
-    reader.press(press('1'), 400);
-    expect(type('8850000000013', 10, 'Enter', reader)).toBe('8850000000013');
+    reader.press(press('น'), 0, true);
+    reader.press(press('1'), 400, true);
+    expect(type(water, 10, {}, reader)).toEqual({ code: water });
+  });
+
+  it('รหัสขาดช่วงกลางทาง ไม่เดาจากส่วนท้าย', () => {
+    expect(type(water, 10, { slow: { 7: 80 } })).toBe('incomplete');
   });
 
   it('สแกนสองครั้งติดกันได้สองรหัส', () => {
     const reader = createKeyReader();
-    expect(type('11112222', 10, 'Enter', reader)).toBe('11112222');
-    expect(type('33334444', 10, 'Enter', reader)).toBe('33334444');
+    expect(type('11112222', 10, {}, reader)).toEqual({ code: '11112222' });
+    expect(type('33334444', 10, { at: 1100 }, reader)).toEqual({ code: '33334444' });
   });
 
   it('ปุ่มอื่นคั่นกลางทำให้เริ่มใหม่', () => {
     const reader = createKeyReader();
-    reader.press(press('9'), 0);
-    reader.press(press('ArrowLeft'), 5);
-    expect(type('1234', 5, 'Enter', reader)).toBe('1234');
+    reader.press(press('9'), 0, true);
+    reader.press(press('ArrowLeft'), 5, true);
+    expect(type('1234', 5, { at: 5 }, reader)).toEqual({ code: '1234' });
+  });
+});
+
+describe('สแกนขณะไม่ได้อยู่ในช่องพิมพ์', () => {
+  it.each([10, 80, 300])('เครื่องสแกนที่ส่งห่างกัน %i มิลลิวินาทียังอ่านได้', (gap) => {
+    expect(type(water, gap, { inField: false })).toEqual({ code: water });
+  });
+
+  it.each([
+    ['ขาดช่วงนาน', water, { 7: 500 }],
+    ['สั้นเกินไป', '123', {}],
+  ])('%s ต้องสแกนใหม่ และ Enter ไม่กดปุ่มที่โฟกัส', (_name, text, slow) => {
+    expect(type(text, 10, { inField: false, slow })).toBe('incomplete');
+  });
+
+  it('Enter ที่เกินมาหลังสแกนไม่กดปุ่ม แต่ Enter ของคนยังกดได้', () => {
+    const reader = createKeyReader();
+    expect(type(water, 10, { inField: false }, reader)).toEqual({ code: water });
+    expect(reader.press(press('Enter'), 1150, false)).toBe('ignore');
+    expect(reader.press(press('Enter'), 3000, false)).toBeNull();
   });
 });
 
@@ -68,17 +96,26 @@ describe('อ่านจากตำแหน่งปุ่ม', () => {
 
 describe('กล้อง', () => {
   it('ถือค้างไว้นับครั้งเดียว เอาออกแล้วสแกนใหม่จึงนับอีก', () => {
-    const guard = createHoldGuard();
-    expect(guard(['A'], 0)).toEqual(['A']);
-    for (let time = 150; time < 5000; time += 150) expect(guard(['A'], time)).toEqual([]);
-    expect(guard([], 5100)).toEqual([]);
-    expect(guard(['A'], 5400)).toEqual([]);
-    expect(guard(['A'], 7000)).toEqual(['A']);
+    const next = createHoldGuard();
+    expect(next(['A'], 0, false)).toBe('A');
+    for (let time = 150; time < 5000; time += 150) expect(next(['A'], time, false)).toBeNull();
+    expect(next([], 5100, false)).toBeNull();
+    expect(next(['A'], 5400, false)).toBeNull();
+    expect(next(['A'], 7000, false)).toBe('A');
   });
 
-  it('เปลี่ยนเป็นสินค้าอื่นนับทันที และรหัสซ้ำในภาพเดียวนับครั้งเดียว', () => {
-    const guard = createHoldGuard();
-    guard(['A'], 0);
-    expect(guard(['A', 'B', 'B'], 100)).toEqual(['B']);
+  it('หลายรหัสในภาพเดียวได้ทีละรหัส ไม่ซ้ำและไม่ตกหล่น', () => {
+    const next = createHoldGuard();
+    expect(next(['A', 'B', 'B'], 0, false)).toBe('A');
+    expect(next(['A', 'B', 'B'], 150, false)).toBe('B');
+    expect(next(['A', 'B', 'B'], 300, false)).toBeNull();
+  });
+
+  it('มีหน้าต่างเปิดอยู่ รอให้ของเดิมออกจากภาพก่อนจึงรับรหัสอื่น', () => {
+    const next = createHoldGuard();
+    expect(next(['A', 'B'], 0, false)).toBe('A');
+    expect(next(['A', 'B'], 150, true)).toBeNull();
+    expect(next(['B'], 300, true)).toBeNull();
+    expect(next(['B'], 1700, true)).toBe('B');
   });
 });

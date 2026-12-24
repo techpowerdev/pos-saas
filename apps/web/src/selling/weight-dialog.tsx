@@ -19,7 +19,8 @@ const kilogramNames = ['กก.', 'กก', 'กิโลกรัม', 'กิ�
 
 function applyKey(digits: string, key: KeypadKey): string {
   if (key === 'backspace') return digits.slice(0, -1);
-  return (digits + key).replace(/^0+/, '').slice(0, maxDigits);
+  const next = (digits + key).replace(/^0+/, '');
+  return next.length > maxDigits ? digits : next;
 }
 
 type WeightDialogProps = {

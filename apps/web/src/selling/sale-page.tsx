@@ -1,5 +1,5 @@
 import { calculateBill, findVatRate, MoneyError } from '@pos/core';
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Dialog,
@@ -10,13 +10,14 @@ import {
   Snackbar,
   TextField,
 } from '../platform/index.ts';
-import type { CartLine } from '../sync/index.ts';
+import type { CartLine, DeviceDatabase, LocalErrorCode } from '../sync/index.ts';
 import { BillPanel, type Snack, type Totals } from './bill-panel.tsx';
 import { CameraPanel } from './camera-panel.tsx';
 import { addToCart, piecesInCart, quantityByProduct, removeLine, setQuantity } from './cart.ts';
 import { type Catalog, findByBarcode, listProducts, type Product } from './catalog.ts';
 import { ProductGrid } from './product-grid.tsx';
 import styles from './sale.module.css';
+import { useSavedCart } from './use-saved-cart.ts';
 import { useScanner } from './use-scanner.ts';
 import { WeightDialog } from './weight-dialog.tsx';
 
@@ -27,8 +28,8 @@ type SalePageProps = {
   tax: TaxInfo;
   /** บิลที่ทำค้างไว้ก่อนปิดแอป */
   savedLines: readonly CartLine[];
-  /** ต้องเป็นฟังก์ชันเดิมทุกครั้งที่วาดหน้า */
-  onSave: (lines: readonly CartLine[]) => Promise<void>;
+  /** เก็บบิลที่ทำอยู่ลงฐานนี้ */
+  database: DeviceDatabase;
 };
 
 /** จอกว้างเห็นสินค้ากับบิลพร้อมกัน ส่วนมือถือเห็นทีละส่วน */
@@ -53,26 +54,17 @@ function currentVatRate(hour: number, tax: TaxInfo): number | null | undefined {
   }
 }
 
-/** บันทึกทุกครั้งที่บิลเปลี่ยนโดยไม่ให้การแตะรอ คืนว่าครั้งล่าสุดบันทึกไม่ได้ */
-function useSaveOnChange(lines: Lines, onSave: SalePageProps['onSave']): boolean {
-  const [failed, setFailed] = useState(false);
-  const saved = useRef(lines);
-  useEffect(() => {
-    if (saved.current === lines) return;
-    saved.current = lines;
-    const finish = (isFailed: boolean) => {
-      // ผลของครั้งก่อนที่มาช้าไม่ทับผลของครั้งล่าสุด
-      if (saved.current === lines) setFailed(isFailed);
-    };
-    onSave(lines).then(
-      () => finish(false),
-      () => finish(true),
-    );
-  }, [lines, onSave]);
-  return failed;
+const deviceChanged = 'เครื่องนี้ถูกเปลี่ยนการจับคู่แล้ว บิลนี้จึงเก็บต่อไม่ได้ โหลดหน้านี้ใหม่';
+
+/** `null` คือไม่ต้องบอกอะไร */
+function saveWarning(problem: LocalErrorCode | null): string | null {
+  if (!problem) return null;
+  if (problem === 'device_replaced' || problem === 'not_enrolled') return deviceChanged;
+  const advice = problem === 'storage_full' ? ' ลบไฟล์ที่ไม่ใช้เพื่อเพิ่มที่ว่างในเครื่อง' : '';
+  return `เก็บบิลนี้ลงเครื่องไม่ได้ ขายต่อได้ แต่ถ้าปิดแอปตอนนี้รายการจะหาย${advice}`;
 }
 
-export function SalePage({ catalog, tax, savedLines, onSave }: SalePageProps) {
+export function SalePage({ catalog, tax, savedLines, database }: SalePageProps) {
   const [sale, setSale] = useState<Sale>({
     lines: savedLines,
     message: null,
@@ -85,14 +77,20 @@ export function SalePage({ catalog, tax, savedLines, onSave }: SalePageProps) {
   const search = useRef<HTMLInputElement>(null);
 
   const { lines } = sale;
-  const saveFailed = useSaveOnChange(lines, onSave);
+  const warningText = saveWarning(useSavedCart(database, lines, savedLines));
   // อัตราเปลี่ยนตอนเที่ยงคืนของร้านเท่านั้น จึงหาใหม่ชั่วโมงละครั้งแทนทุกครั้งที่แตะ
   const hour = Math.floor(Date.now() / hourMs);
   const vatRateBp = useMemo(() => currentVatRate(hour, tax), [hour, tax]);
   const totals = useMemo((): Totals => {
     if (lines.length === 0) return { status: 'empty' };
-    if (vatRateBp === undefined) return { status: 'failed' };
-    return { status: 'ok', bill: calculateBill({ lines, vatRateBp }) };
+    if (vatRateBp === undefined) return { status: 'failed', reason: 'no-vat-rate' };
+    try {
+      return { status: 'ok', bill: calculateBill({ lines, vatRateBp }) };
+    } catch (error) {
+      // บิลที่เก็บไว้อาจมาจากแอปรุ่นที่ใหม่กว่า ถ้าปล่อยให้ล้ม หน้าขายจะเปิดไม่ได้อีกเลย
+      if (error instanceof MoneyError) return { status: 'failed', reason: 'bad-line' };
+      throw error;
+    }
   }, [lines, vatRateBp]);
   const quantities = useMemo(() => quantityByProduct(lines), [lines]);
   // ให้ตัวอักษรที่พิมพ์ขึ้นก่อน แล้วค่อยกรองสินค้า
@@ -134,7 +132,10 @@ export function SalePage({ catalog, tax, savedLines, onSave }: SalePageProps) {
     if (product.sellBy === 'weight') return pick(product);
     change((now) => addToCart(now, product, 1000), `สแกนแล้ว: ${product.name}`);
   };
-  useScanner(scan);
+  useScanner({
+    onScan: scan,
+    onIncomplete: () => say('อ่านบาร์โค้ดไม่ครบ ไม่ได้ใส่บิล สแกนอีกครั้ง'),
+  });
 
   const clearSearch = () => {
     setQuery('');
@@ -161,11 +162,7 @@ export function SalePage({ catalog, tax, savedLines, onSave }: SalePageProps) {
       </Button>
     </div>
   );
-  const warning = saveFailed && (
-    <Notice tone="error">
-      เก็บบิลนี้ลงเครื่องไม่ได้ ขายต่อได้ แต่ถ้าปิดแอปตอนนี้รายการจะหาย ลองลบไฟล์ที่ไม่ใช้เพื่อเพิ่มที่ว่างในเครื่อง
-    </Notice>
-  );
+  const warning = warningText && <Notice tone="error">{warningText}</Notice>;
   const phoneSnack = (
     <div className={styles.phoneOnly}>
       {warning}
@@ -183,7 +180,7 @@ export function SalePage({ catalog, tax, savedLines, onSave }: SalePageProps) {
               กลับหน้าขาย
             </Button>
           </div>
-          <CameraPanel onCode={scan} />
+          <CameraPanel isBusy={popup !== null} onCode={scan} />
           {phoneSnack}
           {openBill}
         </section>

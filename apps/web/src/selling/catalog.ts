@@ -14,8 +14,11 @@ export type Catalog = {
 
 const searchable = (text: string) => text.normalize('NFC').toLowerCase().replace(/\s+/g, '');
 
-/** กล้องและเครื่องสแกนบางรุ่นอ่าน UPC 12 หลักเป็น EAN 13 หลักที่เติม 0 ข้างหน้า */
-const barcodeKey = (code: string) => (/^\d{12}$/.test(code) ? `0${code}` : code);
+/** เลขเดียวกันอีกรูปแบบ กล้องและเครื่องสแกนบางรุ่นอ่าน UPC 12 หลักเป็น EAN 13 หลักที่เติม 0 ข้างหน้า */
+function otherForm(code: string): string | null {
+  if (/^\d{12}$/.test(code)) return `0${code}`;
+  return /^0\d{12}$/.test(code) ? code.slice(1) : null;
+}
 
 const byName = new Intl.Collator('th').compare;
 
@@ -34,8 +37,8 @@ export function buildCatalog({ categories, products, productBarcodes }: CatalogR
   for (const { productId, barcode } of productBarcodes) {
     const product = byId.get(productId);
     if (!product) continue;
-    byBarcode.set(barcodeKey(barcode), product);
-    codes.set(productId, [...(codes.get(productId) ?? []), barcode]);
+    byBarcode.set(barcode, product);
+    codes.set(productId, [...(codes.get(productId) ?? []), barcode, otherForm(barcode) ?? '']);
   }
 
   return {
@@ -66,5 +69,8 @@ export function listProducts(
     : products.filter((product) => product.categoryId === categoryId);
 }
 
-export const findByBarcode = ({ byBarcode }: Catalog, code: string): Product | undefined =>
-  byBarcode.get(barcodeKey(code.trim()));
+/** เลขที่ตรงทุกตัวมาก่อน เพราะร้านอาจมีสินค้าสองตัวที่ใช้เลขเดียวกันคนละรูปแบบ */
+export function findByBarcode({ byBarcode }: Catalog, code: string): Product | undefined {
+  const exact = code.trim();
+  return byBarcode.get(exact) ?? byBarcode.get(otherForm(exact) ?? '');
+}

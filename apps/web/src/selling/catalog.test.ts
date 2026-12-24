@@ -65,6 +65,7 @@ describe('รายการสินค้า', () => {
     ['ไม่สนตัวพิมพ์', 'classic', ['chips']],
     ['รหัสสินค้า', 'tea-0', ['tea']],
     ['บาร์โค้ด', '885000', ['water']],
+    ['บาร์โค้ดอีกรูปแบบ', '0012345678905', ['tea']],
     ['ไม่มี', 'กาแฟ', []],
   ])('ค้นหาด้วย%s', (_name, query, expected) => {
     expect(names(null, query)).toEqual(expected);
@@ -82,6 +83,16 @@ describe('หาจากบาร์โค้ด', () => {
     expect(find('8850000000013')).toBe('water');
     expect(find('AB-12')).toBe('chips');
     expect(find('885000000001')).toBeUndefined();
+  });
+
+  it('ร้านมีสินค้าสองตัวที่ใช้เลขเดียวกันคนละรูปแบบ ได้ตัวที่ตรงทุกหลัก', () => {
+    const both = buildCatalog({
+      categories: [],
+      products: [product('upc', 'ก', null), product('ean', 'ข', null)],
+      productBarcodes: [barcode('upc', '012345678905'), barcode('ean', '0012345678905')],
+    });
+    expect(findByBarcode(both, '012345678905')?.id).toBe('upc');
+    expect(findByBarcode(both, '0012345678905')?.id).toBe('ean');
   });
 
   it('UPC 12 หลักกับ EAN 13 หลักที่ขึ้นต้นด้วย 0 เป็นเลขเดียวกัน', () => {
