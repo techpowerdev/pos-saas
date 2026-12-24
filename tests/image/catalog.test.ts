@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { type Catalog, type CatalogProduct, catalogSchema, productSchema } from '@pos/core';
+import {
+  type Catalog,
+  type CatalogProduct,
+  catalogSchema,
+  type PullResponse,
+  productSchema,
+} from '@pos/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client, createHelpers, newPhone, newShop, ownerPin, startApp } from './account-client.ts';
 import { queryAs } from './database.ts';
@@ -376,6 +382,27 @@ describe('สิทธิ์', () => {
       product.id,
     ]);
     expect(rows.map((row) => row.device_id)).toEqual([null, deviceId]);
+  });
+
+  it('เครื่องขายดึงได้เฉพาะสินค้าที่แก้หรือเลิกขายหลังดึงครั้งก่อน และไม่เห็นต้นทุน', async () => {
+    const latte = await addProduct({ priceSatang: 6500, costSatang: 2000 });
+    const tea = await addProduct();
+    await addProduct({ name: 'ไม่ได้แก้' });
+    const { device } = await enroll(owner, shop.registerId);
+    const pull = async (from: number) =>
+      (await device.get(`/v1/sync/pull?from=${from}`)).body as PullResponse;
+    let { to, hasMore } = await pull(0);
+    while (hasMore) ({ to, hasMore } = await pull(to));
+
+    await edit(latte, { priceSatang: 7000, costSatang: 2100, barcodes: ['77001122'] });
+    await edit(tea, { archived: true });
+    const page = await pull(to);
+    const { products, productBarcodes } = page;
+    expect(products).toHaveLength(2);
+    expect(products.find(({ id }) => id === latte.id)).toMatchObject({ priceSatang: 7000 });
+    expect(products.find(({ id }) => id === tea.id)?.archivedAt).toEqual(expect.any(String));
+    expect(productBarcodes).toMatchObject([{ productId: latte.id, barcode: '77001122' }]);
+    expect(JSON.stringify(page)).not.toContain('cost');
   });
 
   it('แก้แค่ราคา ประวัติยังบอกชื่อสินค้า', async () => {
