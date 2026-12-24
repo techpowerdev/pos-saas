@@ -12,7 +12,7 @@ import { AuditPage } from './audit-page.tsx';
 import { useNewPin } from './new-pin.tsx';
 import { useOwnerTask } from './owner-task.tsx';
 import { Form } from './screen.tsx';
-import { percentText, roleNames } from './texts.ts';
+import { percentText, ROLE_NAMES } from './texts.ts';
 
 const CAP_OPTIONS = DISCOUNT_CAP_CHOICES_BP.map((bp) => ({
   value: String(bp),
@@ -75,7 +75,7 @@ export function StaffPage({ onEnded, onChanged }: StaffPageProps) {
               <div>
                 <h2>{person.name}</h2>
                 <p className={styles.detail}>
-                  {roleNames[person.role]}{' '}
+                  {ROLE_NAMES[person.role]}{' '}
                   {person.role === 'owner' ? 'เห็นทุกอย่าง' : 'ไม่เห็นต้นทุน กำไร และรายงาน'}
                 </p>
               </div>

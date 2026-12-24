@@ -12,7 +12,7 @@ type ScreenProps = {
   children?: ReactNode;
 };
 
-const signUpSteps = 4;
+const SIGN_UP_STEPS = 4;
 
 /** หน้าเดี่ยวก่อนเข้าแอป เต็มจอบนมือถือ และเป็นการ์ดกลางจอบนแท็บเล็ต */
 export function Screen({ title, lead, step, onBack, children }: ScreenProps) {
@@ -22,10 +22,10 @@ export function Screen({ title, lead, step, onBack, children }: ScreenProps) {
         {step && (
           <div className={styles.steps}>
             <span>
-              ขั้นที่ {step} จาก {signUpSteps}
+              ขั้นที่ {step} จาก {SIGN_UP_STEPS}
             </span>
             <div className={styles.bars} aria-hidden="true">
-              {Array.from({ length: signUpSteps }, (_, index) => (
+              {Array.from({ length: SIGN_UP_STEPS }, (_, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: จำนวนขั้นคงที่
                 <span key={index} data-done={index < step ? '' : undefined} />
               ))}

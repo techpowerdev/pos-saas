@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export type StaffRole = 'owner' | 'cashier';
 
-export const pinLengths: Record<StaffRole, number> = { owner: 6, cashier: 4 };
+export const PIN_LENGTHS: Record<StaffRole, number> = { owner: 6, cashier: 4 };
 
 /** เลขซ้ำทั้งหมดหรือเลขเรียงเป็นเลขที่คนเดาก่อน */
 const isGuessable = (pin: string) =>
@@ -11,7 +11,7 @@ const isGuessable = (pin: string) =>
 export const pinSchema = (role: StaffRole) =>
   z
     .string()
-    .regex(new RegExp(`^[0-9]{${pinLengths[role]}}$`), `ใส่ตัวเลข ${pinLengths[role]} หลัก`)
+    .regex(new RegExp(`^[0-9]{${PIN_LENGTHS[role]}}$`), `ใส่ตัวเลข ${PIN_LENGTHS[role]} หลัก`)
     .refine((pin) => !isGuessable(pin), 'เลขซ้ำหรือเลขเรียงเดาง่ายเกินไป');
 
 type KeyHandle = { readonly type: string };
@@ -34,8 +34,8 @@ declare const crypto: {
   };
 };
 
-const scheme = 'pbkdf2-sha256';
-const defaultIterations = 600_000;
+const HASH_SCHEME = 'pbkdf2-sha256';
+const DEFAULT_ITERATIONS = 600_000;
 
 const toHex = (bytes: Uint8Array) =>
   Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -54,9 +54,9 @@ async function derive(pin: string, salt: Uint8Array, iterations: number): Promis
 }
 
 /** เก็บจำนวนรอบไว้ในข้อความ จึงเพิ่มรอบทีหลังได้โดย PIN เดิมยังใช้ได้ */
-export async function hashPin(pin: string, iterations = defaultIterations): Promise<string> {
+export async function hashPin(pin: string, iterations = DEFAULT_ITERATIONS): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  return [scheme, iterations, toHex(salt), await derive(pin, salt, iterations)].join('$');
+  return [HASH_SCHEME, iterations, toHex(salt), await derive(pin, salt, iterations)].join('$');
 }
 
 /** ใช้ทั้งในเครื่องตอนไม่มีเน็ตและบนเซิร์ฟเวอร์ ค่าที่อ่านไม่ออกถือว่าไม่ตรง */

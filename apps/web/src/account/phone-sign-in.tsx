@@ -4,7 +4,7 @@ import { Button, TextField } from '../platform/index.ts';
 import { api } from './api.ts';
 import { Form, fieldErrors, onlyDigits, useTask } from './screen.tsx';
 
-const resendSeconds = 60;
+const RESEND_SECONDS = 60;
 
 /** ยืนยันเบอร์โทรด้วยรหัส SMS ใช้ทั้งสมัคร เข้าใช้ และลืม PIN */
 export function PhoneSignIn({ onDone }: { onDone: () => void }) {
@@ -29,7 +29,7 @@ export function PhoneSignIn({ onDone }: { onDone: () => void }) {
       const { challengeId } = await api.requestOtp(phone);
       setChallenge(challengeId);
       setCode('');
-      setWait(resendSeconds);
+      setWait(RESEND_SECONDS);
     });
   };
 

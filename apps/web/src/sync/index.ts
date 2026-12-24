@@ -1,3 +1,4 @@
+export { isBrowserSafe } from './browser.ts';
 export { readCart, saveCart } from './cart.ts';
 export type {
   CartLine,

@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Button, Notice, TextField } from '../platform/index.ts';
+import { isBrowserSafe } from '../sync/index.ts';
 import { api } from './api.ts';
 import { Form, onlyDigits, Screen, useTask } from './screen.tsx';
+import { OUTDATED_BROWSER_TEXT } from './texts.ts';
 
 const grouped = (digits: string) =>
   digits.length > 4 ? `${digits.slice(0, 4)}-${digits.slice(4)}` : digits;
@@ -17,6 +19,21 @@ type PairDeviceProps = {
 export function PairDevice({ dataLost, onDone, onOwner }: PairDeviceProps) {
   const [code, setCode] = useState('');
   const { busy, error, run } = useTask();
+  const ownerButton = <Button onClick={onOwner}>ฉันเป็นเจ้าของ เข้าด้วยเบอร์โทร</Button>;
+  const dataLostNotice = dataLost && (
+    <Notice tone="error">
+      ข้อมูลร้านในเครื่องนี้หายไป จึงต้องจับคู่ใหม่ ให้เจ้าของถอดเครื่องนี้ที่เมนูเครื่องขายก่อน แล้วสร้างรหัสใหม่
+    </Notice>
+  );
+  if (!isBrowserSafe()) {
+    return (
+      <Screen title="อัปเดต Chrome ก่อนจับคู่เครื่องนี้">
+        <Notice tone="error">{OUTDATED_BROWSER_TEXT}</Notice>
+        {dataLostNotice}
+        {ownerButton}
+      </Screen>
+    );
+  }
   return (
     <Screen
       title="จับคู่เครื่องนี้กับร้าน"
@@ -41,16 +58,12 @@ export function PairDevice({ dataLost, onDone, onOwner }: PairDeviceProps) {
           value={grouped(code)}
           onChange={(event) => setCode(onlyDigits(event.target.value, 8))}
         />
-        {dataLost && (
-          <Notice tone="error">
-            ข้อมูลร้านในเครื่องนี้หายไป จึงต้องจับคู่ใหม่ ให้เจ้าของถอดเครื่องนี้ที่เมนูเครื่องขายก่อน แล้วสร้างรหัสใหม่
-          </Notice>
-        )}
+        {dataLostNotice}
         <Notice>
           ถ้าใช้แทนเครื่องเดิม ให้เครื่องเดิมส่งบิลให้ครบก่อน บิลที่ยังไม่ส่งจะไม่ย้ายมา และเลขบิลจะเริ่มชุดใหม่
         </Notice>
       </Form>
-      <Button onClick={onOwner}>ฉันเป็นเจ้าของ เข้าด้วยเบอร์โทร</Button>
+      {ownerButton}
     </Screen>
   );
 }
@@ -74,7 +87,11 @@ export function ChooseDevice({ usesFirstPin, onEnrolled, onOther }: ChooseDevice
           PIN
         </Notice>
       )}
-      <Form submit="ขายด้วยเครื่องนี้" busy={busy} error={error} onSubmit={enrollThis} />
+      {isBrowserSafe() ? (
+        <Form submit="ขายด้วยเครื่องนี้" busy={busy} error={error} onSubmit={enrollThis} />
+      ) : (
+        <Notice tone="error">{OUTDATED_BROWSER_TEXT}</Notice>
+      )}
       <Button disabled={busy} onClick={onOther}>
         ขายด้วยเครื่องอื่น
       </Button>

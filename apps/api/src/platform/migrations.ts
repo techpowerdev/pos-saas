@@ -3,13 +3,13 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Client } from 'pg';
 
-const filePattern = /^\d{4}-[a-z0-9-]+\.sql$/;
+const FILE_PATTERN = /^\d{4}-[a-z0-9-]+\.sql$/;
 /** เลขคงที่ของระบบนี้ ใช้กันการรัน migration ซ้อนกัน */
-const lockKey = 7_032_001;
+const LOCK_KEY = 7_032_001;
 
 /** ข้อความ คอมเมนต์ และเนื้อฟังก์ชัน ซึ่งอาจมีคำว่า BEGIN หรือ END ได้ตามปกติ */
-const quotedParts = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"[^"]*"|\$(\w*)\$[\s\S]*?\$\1\$/g;
-const transactionControl = /(?:^|;)\s*(begin|start|commit|end|abort|rollback|prepare)\b/i;
+const QUOTED_PARTS = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"[^"]*"|\$(\w*)\$[\s\S]*?\$\1\$/g;
+const TRANSACTION_CONTROL = /(?:^|;)\s*(begin|start|commit|end|abort|rollback|prepare)\b/i;
 
 type Migration = { name: string; sql: string; checksum: string };
 
@@ -20,10 +20,10 @@ async function readMigrations(directory: string): Promise<Migration[]> {
   if (repeated) throw new Error(`${repeated}: เลขซ้ำกับไฟล์อื่น`);
   return Promise.all(
     names.map(async (name) => {
-      if (!filePattern.test(name)) throw new Error(`${name}: ชื่อต้องเป็นแบบ 0002-add-tables.sql`);
+      if (!FILE_PATTERN.test(name)) throw new Error(`${name}: ชื่อต้องเป็นแบบ 0002-add-tables.sql`);
       // Windows อาจเปลี่ยนตัวขึ้นบรรทัดตอน checkout ลายนิ้วมือจึงต้องไม่ขึ้นกับมัน
       const sql = (await readFile(join(directory, name), 'utf8')).replaceAll('\r\n', '\n');
-      if (transactionControl.test(sql.replace(quotedParts, ' '))) {
+      if (TRANSACTION_CONTROL.test(sql.replace(QUOTED_PARTS, ' '))) {
         throw new Error(`${name}: ห้ามคุม transaction ในไฟล์ เพราะจะยกเลิกทั้งไฟล์ไม่ได้`);
       }
       return { name, sql, checksum: createHash('sha256').update(sql).digest('hex') };
@@ -56,7 +56,7 @@ export async function migrate(connectionString: string, directory: string): Prom
   client.on('error', () => {});
   await client.connect();
   try {
-    await client.query('SELECT pg_advisory_lock($1)', [lockKey]);
+    await client.query('SELECT pg_advisory_lock($1)', [LOCK_KEY]);
     // ตั้งหลังได้ล็อกของเราแล้ว เพื่อให้ตัวที่รันซ้อนรอได้ แต่ไม่รอตารางที่กำลังรับบิลนานเกินไป
     await client.query("SET lock_timeout = '5s'");
     await client.query('CREATE SCHEMA IF NOT EXISTS meta');

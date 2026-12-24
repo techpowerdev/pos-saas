@@ -29,7 +29,7 @@ export const otpVerifySchema = z.object({
 });
 
 /** ร้านนั่งโต๊ะยังไม่เปิดให้สมัคร */
-export const businessTypes = ['cafe', 'retail', 'service', 'other'] as const;
+export const BUSINESS_TYPES = ['cafe', 'retail', 'service', 'other'] as const;
 
 export const vatSchema = z.discriminatedUnion('registered', [
   z.object({ registered: z.literal(false) }),
@@ -43,7 +43,7 @@ export const vatSchema = z.discriminatedUnion('registered', [
 
 export const createShopSchema = z.object({
   name,
-  businessType: z.enum(businessTypes),
+  businessType: z.enum(BUSINESS_TYPES),
   vat: vatSchema,
   ownerName: name,
   pin: pinSchema('owner'),

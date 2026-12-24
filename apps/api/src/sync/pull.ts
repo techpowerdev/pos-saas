@@ -37,7 +37,7 @@ const pageSql = `SELECT ${Object.entries(TABLES)
   )
   .join(', ')}`;
 
-const contextSql = `SELECT
+const CONTEXT_SQL = `SELECT
   (SELECT coalesce(jsonb_agg(to_jsonb(v)), '[]') FROM ref.vat_rates v) AS vat_rates,
   (SELECT coalesce(jsonb_agg(to_jsonb(d)), '[]') FROM pos.doc_series d
    WHERE d.shop_id = $1 AND d.device_id = $2) AS doc_series,
@@ -64,7 +64,7 @@ export async function pull(
     const { rows: ends } = await tx.query<{ rev: string }>(pageEndSql, [shopId, after, last]);
     const to = Number(ends[0]?.rev ?? last);
     const { rows: pages } = await tx.query<object>(pageSql, [shopId, after, to]);
-    const { rows: contexts } = await tx.query<object>(contextSql, [shopId, deviceId]);
+    const { rows: contexts } = await tx.query<object>(CONTEXT_SQL, [shopId, deviceId]);
     return pullResponseSchema.parse({
       ...(fromJsonNames({ ...pages[0] }) as object),
       context: fromJsonNames({ ...contexts[0] }),

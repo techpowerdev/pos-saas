@@ -14,7 +14,7 @@ import { LockScreen, type Seller } from './lock-screen.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
 import { Screen } from './screen.tsx';
 import { StaffPage } from './staff-page.tsx';
-import { roleNames } from './texts.ts';
+import { ROLE_NAMES } from './texts.ts';
 
 type View =
   | { name: 'loading' | 'sign-in' | 'create-shop' | 'revoked' }
@@ -59,7 +59,7 @@ async function storedView(): Promise<View | null> {
   return profile && { name: 'device', profile };
 }
 
-const refreshMs = 60_000;
+const REFRESH_MS = 60_000;
 
 export function AccountApp() {
   const [view, setView] = useState<View>({ name: 'loading' });
@@ -177,7 +177,7 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
     const run = () => {
       if (document.visibilityState === 'visible') latestRefresh.current();
     };
-    const timer = setInterval(run, refreshMs);
+    const timer = setInterval(run, REFRESH_MS);
     window.addEventListener('online', run);
     document.addEventListener('visibilitychange', run);
     return () => {
@@ -206,7 +206,7 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
     );
   }
 
-  const detail = `${profile.register.name}: ${seller.name} (${roleNames[seller.role]})`;
+  const detail = `${profile.register.name}: ${seller.name} (${ROLE_NAMES[seller.role]})`;
   const person = profile.staff.find(({ id }) => id === seller.id);
   if (seller.role === 'owner' && person) {
     return (

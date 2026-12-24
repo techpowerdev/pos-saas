@@ -43,11 +43,11 @@ declare module 'fastify' {
 }
 
 /** Chrome เก็บคุกกี้ไม่เกิน 400 วัน จึงต่ออายุทุกครั้งที่เครื่องติดต่อมา */
-const deviceCookieSeconds = 400 * 24 * 60 * 60;
+const DEVICE_COOKIE_SECONDS = 400 * 24 * 60 * 60;
 export const setDeviceCookie = (reply: FastifyReply, token: string) =>
-  setCookie(reply, 'device', token, deviceCookieSeconds);
+  setCookie(reply, 'device', token, DEVICE_COOKIE_SECONDS);
 
-const nobody: Identity = { device: null, owner: null };
+const NOBODY: Identity = { device: null, owner: null };
 
 type Databases = { database: Database; auth: AuthDatabase };
 
@@ -97,7 +97,7 @@ async function identify(
 ): Promise<Identity> {
   const deviceToken = readCookie(request, 'device');
   const sessionToken = readCookie(request, 'session');
-  if (!deviceToken && !sessionToken) return nobody;
+  if (!deviceToken && !sessionToken) return NOBODY;
 
   const { credential, session } = await auth.withAuth(async (tx) => ({
     credential:

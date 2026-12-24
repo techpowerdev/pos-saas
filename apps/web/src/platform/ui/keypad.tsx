@@ -1,9 +1,9 @@
 import { Button, IconButton } from './button.tsx';
 import styles from './keypad.module.css';
 
-const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
+const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 
-export type KeypadKey = (typeof digits)[number] | '0' | '00' | 'backspace';
+export type KeypadKey = (typeof DIGITS)[number] | '0' | '00' | 'backspace';
 
 type KeypadProps = {
   onKey: (key: KeypadKey) => void;
@@ -15,7 +15,7 @@ type KeypadProps = {
 export function Keypad({ onKey, doubleZero = true }: KeypadProps) {
   return (
     <div className={styles.keypad}>
-      {digits.map((key) => (
+      {DIGITS.map((key) => (
         <Button key={key} onClick={() => onKey(key)}>
           {key}
         </Button>

@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 const databaseUrl = z.string().regex(/^postgres(ql)?:\/\//);
 
-const localHosts = ['localhost', '127.0.0.1'];
+const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
 
 const configSchema = z
   .object({
@@ -31,7 +31,7 @@ const configSchema = z
   .refine(
     (config) =>
       config.SMS_PROVIDER !== 'log' ||
-      localHosts.some((host) => URL.parse(config.APP_ORIGIN)?.hostname === host),
+      LOCAL_HOSTS.some((host) => URL.parse(config.APP_ORIGIN)?.hostname === host),
     { path: ['SMS_PROVIDER'] },
   );
 

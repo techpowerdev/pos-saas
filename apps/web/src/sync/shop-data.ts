@@ -8,7 +8,7 @@ type ArchivableTable = {
     : never;
 }[keyof PullResponse];
 
-const keyed = [
+const KEYED_TABLES = [
   'branches',
   'registers',
   'staff',
@@ -26,14 +26,14 @@ export type PullProgress = {
   complete: boolean;
 };
 
-const initialProgress: PullProgress = { cursor: 0, complete: false };
+const INITIAL_PROGRESS: PullProgress = { cursor: 0, complete: false };
 
 /** ความคืบหน้าของการรับข้อมูลร้านลงเครื่อง */
 export function readPullProgress(database: DeviceDatabase): Promise<PullProgress> {
   return withLocalErrors(() =>
     database.transaction('r', database.state, async () => {
       await database.requireDevice();
-      return (await database.readState('pull')) ?? initialProgress;
+      return (await database.readState('pull')) ?? INITIAL_PROGRESS;
     }),
   );
 }
@@ -53,18 +53,18 @@ export function applyPull(database: DeviceDatabase, response: unknown): Promise<
       database.shops,
       database.taxProfiles,
       database.productModifierGroups,
-      ...keyed.map((name) => database.table(name)),
+      ...KEYED_TABLES.map((name) => database.table(name)),
     ];
     return database.transaction('rw', tables, async () => {
       const device = await database.requireActiveDevice();
       if (page.shopId !== device.shopId) throw new LocalError('wrong_shop');
       if (page.deviceId !== device.deviceId) throw new LocalError('wrong_device');
-      const current = (await database.readState('pull')) ?? initialProgress;
+      const current = (await database.readState('pull')) ?? INITIAL_PROGRESS;
       if (page.from !== current.cursor) return current;
 
       await database.shops.bulkPut(page.shops);
       await database.taxProfiles.bulkPut(page.taxProfiles);
-      for (const name of keyed) {
+      for (const name of KEYED_TABLES) {
         const table = database.table(name);
         const rows: { id: string; archivedAt: string | null }[] = page[name];
         await table.bulkPut(rows.filter((row) => row.archivedAt === null));

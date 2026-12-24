@@ -4,7 +4,7 @@ import { type CameraProblem, startCamera } from './camera.ts';
 import styles from './sale.module.css';
 import type { CameraMode } from './scan.ts';
 
-const problemTexts: Record<CameraProblem, string> = {
+const PROBLEM_TEXTS: Record<CameraProblem, string> = {
   unsupported:
     'เบราว์เซอร์นี้สแกนด้วยกล้องไม่ได้ ใช้ Chrome บน Android หรือต่อเครื่องสแกน ระหว่างนี้ค้นหาหรือแตะสินค้าได้ตามปกติ',
   denied: 'แอปยังไม่ได้รับอนุญาตให้ใช้กล้อง เปิดสิทธิ์กล้องของเว็บนี้ในการตั้งค่าเบราว์เซอร์ แล้วกดสแกนอีกครั้ง บิลยังอยู่ครบ',
@@ -28,7 +28,7 @@ export function CameraPanel(props: { mode: CameraMode; onCode: (code: string) =>
     });
   }, []);
 
-  if (problem) return <Notice tone="error">{problemTexts[problem]}</Notice>;
+  if (problem) return <Notice tone="error">{PROBLEM_TEXTS[problem]}</Notice>;
   return (
     <>
       <div className={styles.camera}>
