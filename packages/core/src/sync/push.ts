@@ -73,6 +73,22 @@ export const pushResponseSchema = z.object({
 });
 export type PushResponse = z.infer<typeof pushResponseSchema>;
 
+/**
+ * คำตอบตามที่แอปอ่าน แอปรุ่นเก่าต้องส่งบิลต่อได้แม้เซิร์ฟเวอร์รุ่นใหม่ตอบรหัสที่ไม่รู้จัก
+ * จึงอ่านผลทีละงานด้วย `pushResultSchema` ไม่ทิ้งทั้งชุดเพราะงานเดียว
+ */
+export const pushReplySchema = z.object({
+  results: z.array(z.unknown()),
+  serverTime: pushResponseSchema.shape.serverTime,
+  lastRev: pushResponseSchema.shape.lastRev,
+});
+export const pushResultSchema = z.object({
+  opId: id,
+  status: z.enum(['applied', 'duplicate', 'quarantined']),
+  errorCode: z.string().nullish().default(null),
+});
+export type PushResult = z.infer<typeof pushResultSchema>;
+
 // เนื้อหางานใช้ strictObject ช่องที่ไม่รู้จักจึงทำให้งานถูกกัก ไม่หายไปเงียบ ๆ
 
 /** เนื้อหาของงาน `shift.open` รหัสกะอยู่ใน `entityId` */

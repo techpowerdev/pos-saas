@@ -1,6 +1,6 @@
 import type { DeviceDatabase, SyncRecord } from './database.ts';
 import { withLocalErrors } from './local-error.ts';
-import { type OfflineState, offlineState } from './offline-days.ts';
+import { type OfflineState, offlineMs, offlineState } from './offline-days.ts';
 
 export type { OfflineState } from './offline-days.ts';
 
@@ -9,7 +9,8 @@ const MAX_CLOCK_SKEW_MS = 5 * 60_000;
 /** การจับคู่ต้องคุยกับเซิร์ฟเวอร์ เครื่องที่ยังไม่มีบันทึกจึงเริ่มนับจากตอนนี้ */
 const newRecord = (now: number): SyncRecord => ({
   contactAt: now,
-  latestAt: now,
+  offlineMs: 0,
+  seenAt: now,
   clockSkewMs: 0,
   quarantined: 0,
   stuck: 0,
@@ -18,14 +19,18 @@ const newRecord = (now: number): SyncRecord => ({
 export const readRecord = async (database: DeviceDatabase, now: number): Promise<SyncRecord> =>
   (await database.readState('sync')) ?? newRecord(now);
 
-/** จำเวลาล่าสุดที่เครื่องเห็น */
+/** บวกเวลาที่ผ่านไปตั้งแต่ครั้งก่อน */
 export function noteClock(database: DeviceDatabase): Promise<void> {
   return withLocalErrors(() =>
     database.transaction('rw', database.state, async () => {
       await database.requireActiveDevice();
       const now = Date.now();
       const record = await readRecord(database, now);
-      await database.writeState('sync', { ...record, latestAt: Math.max(record.latestAt, now) });
+      await database.writeState('sync', {
+        ...record,
+        offlineMs: offlineMs(record, now),
+        seenAt: now,
+      });
     }),
   );
 }

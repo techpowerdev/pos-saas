@@ -12,13 +12,14 @@ export type OfflineState = {
   daysLeft: number;
 };
 
-/** หมุนนาฬิกาย้อนไม่ช่วย เพราะนับจากเวลาล่าสุดที่เครื่องเคยเห็น */
-export function offlineState(
-  record: Pick<SyncRecord, 'contactAt' | 'latestAt'> | undefined,
-  now: number,
-): OfflineState {
-  const elapsedMs = record ? Math.max(now, record.latestAt) - record.contactAt : 0;
-  const days = Math.max(0, Math.floor(elapsedMs / DAY_MS));
+type Elapsed = Pick<SyncRecord, 'offlineMs' | 'seenAt'>;
+
+/** ช่วงที่นาฬิกาถอยหลังนับเป็นศูนย์ จึงหมุนย้อนเพื่อลดวันไม่ได้ */
+export const offlineMs = (record: Elapsed, now: number): number =>
+  record.offlineMs + Math.max(0, now - record.seenAt);
+
+export function offlineState(record: Elapsed, now: number): OfflineState {
+  const days = Math.floor(offlineMs(record, now) / DAY_MS);
   let level: OfflineState['level'] = 'ok';
   if (days >= BLOCKED_DAYS) level = 'blocked';
   else if (days >= WARNING_DAYS) level = 'warning';

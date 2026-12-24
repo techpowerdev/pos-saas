@@ -1,37 +1,13 @@
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { Button, Notice, TextField } from '../platform/index.ts';
-import { isBrowserSafe, syncNow, useSyncStatus } from '../sync/index.ts';
-import { ApiError, api } from './api.ts';
+import { isBrowserSafe } from '../sync/index.ts';
+import { api } from './api.ts';
 import { Form, onlyDigits, Screen, useTask } from './screen.tsx';
 import { OUTDATED_BROWSER_TEXT } from './texts.ts';
-import { useDeviceDatabase } from './use-device-database.ts';
+import { UnsentBeforePairing, UnsentNotice } from './unsent-notice.tsx';
 
 const grouped = (digits: string) =>
   digits.length > 4 ? `${digits.slice(0, 4)}-${digits.slice(4)}` : digits;
-
-/** งานที่เครื่องนี้ยังไม่ได้ส่ง ไม่แสดงอะไรเมื่อส่งครบแล้ว */
-function UnsentNotice({ children }: { children: ReactNode }) {
-  const status = useSyncStatus(useDeviceDatabase().database);
-  const { busy, error, run } = useTask();
-  const send = () =>
-    run(async () => {
-      if (!(await syncNow())) {
-        throw new ApiError('offline', 'ยังส่งไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่ ถ้ายังไม่ได้ให้ติดต่อผู้ดูแลระบบ');
-      }
-    });
-  if (!status?.pending) return null;
-  return (
-    <>
-      <Notice tone="error" icon="cloud">
-        มี {status.pending.toLocaleString('en')} รายการที่ยังไม่ได้ส่ง อยู่ในเครื่องนี้ที่เดียว {children}
-      </Notice>
-      {error && <Notice tone="error">{error}</Notice>}
-      <Button disabled={busy} onClick={send}>
-        {busy ? 'กำลังส่ง' : 'ลองส่งอีกครั้ง'}
-      </Button>
-    </>
-  );
-}
 
 type PairDeviceProps = {
   /** เคยจับคู่แล้ว แต่ข้อมูลในเครื่องหายไป */
@@ -64,9 +40,7 @@ export function PairDevice({ dataLost, onDone, onOwner }: PairDeviceProps) {
       title="จับคู่เครื่องนี้กับร้าน"
       lead="เจ้าของเปิดแอปในมือถือ ไปที่เมนูเครื่องขาย แล้วกดสร้างรหัสจับคู่ รหัสใช้ได้ครั้งเดียว"
     >
-      <UnsentNotice>
-        ถ้าจับคู่ใหม่ตอนนี้ รายการเหล่านี้จะยังอยู่ในเครื่อง แต่แอปส่งให้เองไม่ได้อีก ควรส่งให้ครบก่อน
-      </UnsentNotice>
+      <UnsentBeforePairing />
       <Form
         submit="จับคู่เครื่อง"
         busy={busy}

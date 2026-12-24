@@ -1,4 +1,4 @@
-import { MAX_PUSH_OPERATIONS, type PushResponse, toJsonNames } from '@pos/core';
+import { MAX_PUSH_OPERATIONS, type PushResult, toJsonNames } from '@pos/core';
 import { readRecord } from './contact.ts';
 import type { DeviceDatabase, Operation } from './database.ts';
 import { withLocalErrors } from './local-error.ts';
@@ -40,7 +40,8 @@ export function readBatch(database: DeviceDatabase, after: number): Promise<Batc
 /** บันทึกคำตอบทั้งชุดในครั้งเดียว ถ้าแอปปิดก่อนหน้านี้ งานจะถูกส่งซ้ำและเซิร์ฟเวอร์ตอบว่าเคยรับแล้ว */
 export function saveResults(
   database: DeviceDatabase,
-  { results, serverTime }: PushResponse,
+  results: PushResult[],
+  serverTime: string,
 ): Promise<void> {
   return withLocalErrors(() =>
     database.transaction('rw', database.state, database.operations, async () => {
@@ -58,7 +59,8 @@ export function saveResults(
       await database.writeState('sync', {
         ...record,
         contactAt: now,
-        latestAt: now,
+        offlineMs: 0,
+        seenAt: now,
         clockSkewMs: now - Date.parse(serverTime),
         quarantined: record.quarantined + quarantined,
       });
@@ -66,21 +68,29 @@ export function saveResults(
   );
 }
 
-/** จบรอบส่ง: จำจำนวนงานที่ส่งไม่ได้ และลบงานที่ส่งแล้วนานพอ */
-export function finishSending(database: DeviceDatabase, stuck: number): Promise<void> {
+export function saveStuck(database: DeviceDatabase, stuck: number): Promise<void> {
+  return withLocalErrors(() =>
+    database.transaction('rw', database.state, async () => {
+      await database.requireDevice();
+      const record = await readRecord(database, Date.now());
+      if (record.stuck !== stuck) await database.writeState('sync', { ...record, stuck });
+    }),
+  );
+}
+
+/** ลบงานที่ส่งแล้วนานพอ คืนพื้นที่ให้เครื่อง */
+export function deleteOldSent(database: DeviceDatabase): Promise<void> {
   return withLocalErrors(() =>
     database.transaction('rw', database.state, database.operations, async () => {
       await database.requireDevice();
-      const now = Date.now();
-      const record = await readRecord(database, now);
-      if (record.stuck !== stuck) await database.writeState('sync', { ...record, stuck });
-      const expired = await database.operations
+      const keepAfter = Date.now() - KEEP_SENT_MS;
+      const old = await database.operations
         .orderBy('seq')
-        .until(({ sentAt }) => sentAt !== undefined && sentAt > now - KEEP_SENT_MS)
+        .until(({ sentAt }) => sentAt !== undefined && sentAt > keepAfter)
         .filter(({ sentAt }) => sentAt !== undefined)
         .limit(DELETE_LIMIT)
         .primaryKeys();
-      await database.operations.bulkDelete(expired);
+      await database.operations.bulkDelete(old);
     }),
   );
 }

@@ -1,7 +1,7 @@
-import { type PushResponse, pushResponseSchema } from '@pos/core';
+import { type PushResult, pushReplySchema, pushResultSchema } from '@pos/core';
 import { fetchJson } from '../platform/index.ts';
 import type { DeviceDatabase } from './database.ts';
-import { type Batch, finishSending, readBatch, saveResults } from './queue.ts';
+import { type Batch, deleteOldSent, readBatch, saveResults, saveStuck } from './queue.ts';
 import { applyPull, readPullProgress } from './shop-data.ts';
 
 const TIMEOUT_MS = 60_000;
@@ -11,13 +11,27 @@ class NotFinished extends Error {
   override name = 'NotFinished';
 }
 
+type Reply = {
+  results: PushResult[];
+  /** เซิร์ฟเวอร์ตอบแล้วแต่แอปรุ่นนี้อ่านผลไม่ได้ */
+  unreadable: number;
+  serverTime: string;
+  lastRev: number;
+};
+
+function readReply(value: unknown): Reply {
+  const { results, serverTime, lastRev } = pushReplySchema.parse(value);
+  const readable = results.flatMap((result) => pushResultSchema.safeParse(result).data ?? []);
+  return { results: readable, unreadable: results.length - readable.length, serverTime, lastRev };
+}
+
 const errorCode = (result: unknown) => (result as { code?: unknown } | null)?.code;
 
 /** `null` คือเซิร์ฟเวอร์อ่านคำขอนี้แล้วไม่รับรูปแบบหรือขนาด ส่งชุดเดิมซ้ำก็ได้ผลเดิม */
 async function pushBatch(
   { deviceId, pendingCount, operations }: Batch,
   onRevoked: () => Promise<void>,
-): Promise<PushResponse | null> {
+): Promise<Reply | null> {
   const reply = await fetchJson('POST', '/v1/sync/push', {
     body: {
       deviceId,
@@ -33,7 +47,7 @@ async function pushBatch(
     },
     timeoutMs: TIMEOUT_MS,
   });
-  if (reply.ok) return pushResponseSchema.parse(reply.result);
+  if (reply.ok) return readReply(reply.result);
   const code = errorCode(reply.result);
   if ((reply.status === 400 || reply.status === 413) && typeof code === 'string') return null;
   if (code === 'device_revoked') await onRevoked();
@@ -49,35 +63,47 @@ export async function pushAll(
   onRevoked: () => Promise<void>,
 ): Promise<number> {
   let lastRev: number | undefined;
-  let skipped = 0;
+  /** งานถึงลำดับนี้ลองแล้วในรอบนี้ แม้ยังอยู่ในคิว */
+  let triedUntil = 0;
   let stuck = 0;
   /** ส่งทีละงานจนพ้นลำดับนี้ เพราะทั้งชุดเพิ่งถูกปฏิเสธ */
   let oneByOneUntil = 0;
+  let saveError: unknown;
   for (;;) {
-    const batch = await readBatch(database, skipped);
+    const batch = await readBatch(database, triedUntil);
     const first = batch.operations[0];
     if (!first && lastRev !== undefined) break;
     if (first && first.seq <= oneByOneUntil) batch.operations = [first];
+    const lastSeq = batch.operations.at(-1)?.seq ?? triedUntil;
 
     const reply = await pushBatch(batch, onRevoked);
     if (reply) {
-      await saveResults(database, reply);
-      const answered = new Set(reply.results.map(({ opId }) => opId));
-      if (!batch.operations.every(({ opId }) => answered.has(opId))) {
+      const { results, unreadable, serverTime } = reply;
+      try {
+        await saveResults(database, results, serverTime);
+      } catch (error) {
+        // พื้นที่เต็มก็ยังส่งงานที่เหลือให้ถึงเซิร์ฟเวอร์ก่อน รอบหน้าส่งซ้ำได้เพราะเซิร์ฟเวอร์กันซ้ำ
+        saveError = error;
+      }
+      if (results.length + unreadable < batch.operations.length) {
         throw new NotFinished('เซิร์ฟเวอร์หยุดกลางชุด');
       }
+      stuck += unreadable;
+      triedUntil = lastSeq;
       lastRev = reply.lastRev;
     } else if (!first) {
       throw new NotFinished('เซิร์ฟเวอร์ไม่รับคำขอที่ไม่มีงาน');
     } else if (batch.operations.length > 1) {
-      oneByOneUntil = batch.operations.at(-1)?.seq ?? 0;
+      oneByOneUntil = lastSeq;
     } else {
       // งานยังอยู่ในคิว แต่ไม่ขวางงานถัดไป
       stuck += 1;
-      skipped = first.seq;
+      triedUntil = first.seq;
     }
   }
-  await finishSending(database, stuck);
+  await deleteOldSent(database);
+  if (saveError) throw saveError;
+  await saveStuck(database, stuck);
   return lastRev;
 }
 

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { offlineState } from './offline-days.ts';
+import { offlineMs, offlineState } from './offline-days.ts';
 
 const DAY_MS = 86_400_000;
 const start = Date.UTC(2026, 11, 1);
-const after = (days: number, latest = 0) =>
-  offlineState({ contactAt: start, latestAt: start + latest * DAY_MS }, start + days * DAY_MS);
+const after = (days: number) =>
+  offlineState({ offlineMs: 0, seenAt: start }, start + days * DAY_MS);
 
 describe('นับวันที่ไม่ได้ต่อเน็ต', () => {
   it.each([
@@ -18,12 +18,20 @@ describe('นับวันที่ไม่ได้ต่อเน็ต', (
     expect(after(days)).toEqual({ level, days: Math.floor(days), daysLeft });
   });
 
-  it('หมุนนาฬิกาย้อนแล้วยังนับจากเวลาล่าสุดที่เคยเห็น', () => {
-    expect(after(1, 14).level).toBe('blocked');
-    expect(after(-5, 0)).toEqual({ level: 'ok', days: 0, daysLeft: 14 });
+  it('หมุนนาฬิกาย้อนทุกวันแล้วเวลายังสะสม', () => {
+    let record = { offlineMs: 0, seenAt: start };
+    for (let day = 0; day < 14; day += 1) {
+      const evening = start + DAY_MS;
+      record = { offlineMs: offlineMs(record, evening), seenAt: evening };
+      record = { offlineMs: offlineMs(record, start), seenAt: start };
+    }
+    expect(offlineState(record, start).level).toBe('blocked');
   });
 
-  it('ยังไม่มีบันทึกถือว่าเพิ่งจับคู่', () => {
-    expect(offlineState(undefined, start).level).toBe('ok');
+  it('นาฬิกาที่เร็วไป 20 วันถูกแก้ให้ตรงแล้ว ยังล็อกเมื่อครบ 14 วันจริง', () => {
+    const seen = { offlineMs: 0, seenAt: start + 20 * DAY_MS };
+    const fixed = { offlineMs: offlineMs(seen, start), seenAt: start };
+    expect(offlineState(fixed, start + 13 * DAY_MS).level).toBe('warning');
+    expect(offlineState(fixed, start + 14 * DAY_MS).level).toBe('blocked');
   });
 });

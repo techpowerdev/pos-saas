@@ -1,7 +1,7 @@
 import type { BrowserContext, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SyncStatus } from '../../apps/web/src/sync/index.ts';
-import { FakeApi, pairingCode } from './fake-api.ts';
+import { FakeApi, pairingCode, smsCode } from './fake-api.ts';
 import { expectAccessible, startWeb } from './web.ts';
 
 const DAY_MS = 86_400_000;
@@ -230,6 +230,56 @@ describe('ส่งบิลเอง', () => {
     expect(await status()).toMatchObject({ pending: 0, stuck: 0 });
   });
 
+  it('พื้นที่เต็มจนเขียนลงเครื่องไม่ได้เลย ยังส่งบิลค้างถึงเซิร์ฟเวอร์ครบ และจบเองเมื่อมีที่ว่าง', async () => {
+    await pairWithShop();
+    api.online = false;
+    const sold = await sell(120);
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = () => {
+        throw new DOMException('เต็ม', 'QuotaExceededError');
+      };
+      Object.assign(globalThis, {
+        freeSpace: () => {
+          IDBObjectStore.prototype.put = put;
+        },
+      });
+    });
+    api.online = true;
+    expect(await syncNow()).toBe(false);
+    expect([...api.received.keys()]).toEqual(sold);
+    expect((await status()).pending).toBe(120);
+    await page.evaluate('freeSpace()');
+    expect(await syncNow()).toBe(true);
+    expect((await status()).pending).toBe(0);
+    expect(api.received.size).toBe(120);
+  });
+
+  it('รหัสที่แอปรุ่นนี้ไม่รู้จักไม่ทำให้คิวติด', async () => {
+    await pairWithShop();
+    api.online = false;
+    const sold = await sell(4);
+    const answers = [
+      { status: 'quarantined', errorCode: 'added_later' },
+      { status: 'added_later', errorCode: null },
+      { status: 'applied', errorCode: null },
+      { status: 'applied' },
+    ];
+    api.refusePush = (operations) => ({
+      json: {
+        results: operations.map(({ opId }) => ({ opId, ...answers[sold.indexOf(opId)] })),
+        serverTime: new Date().toISOString(),
+        lastRev: 1,
+      },
+    });
+    api.online = true;
+    expect(await syncNow()).toBe(true);
+    expect(await status()).toMatchObject({ pending: 1, stuck: 1, quarantined: 1 });
+    api.refusePush = () => null;
+    await sell();
+    await pendingBecomes(0);
+  });
+
   it('คำตอบที่ไม่ใช่ของระบบไม่นับว่าส่งแล้ว', async () => {
     await pairWithShop();
     api.overrides.set(PUSH, { json: { results: 'เข้าสู่ระบบ Wi-Fi' } });
@@ -286,12 +336,38 @@ describe('ดึงข้อมูลร้านเอง', () => {
   });
 });
 
+describe('การดึงที่มีปัญหาไม่ทำให้บิลต้องรอ', () => {
+  const isReceived = (opId: string | undefined, timeout: number) =>
+    vi.waitFor(() => expect(api.received.has(opId ?? '')).toBe(true), { timeout, interval: 20 });
+  beforeEach(async () => {
+    await pair();
+    await useShop();
+    expect(await syncNow()).toBe(true);
+  });
+
+  it('ดึงค้างไม่มีคำตอบ', async () => {
+    await context.route('**/v1/sync/pull*', () => {});
+    await run('void sync.syncNow();');
+    const [sold] = await sell();
+    await isReceived(sold, 1000);
+  });
+
+  it('ดึงล้มสะสมแล้วส่งล้มครั้งเดียว ลองส่งใหม่ในไม่กี่วินาที', async () => {
+    api.shopData = null;
+    for (let i = 0; i < 9; i += 1) await syncNow();
+    let failures = 1;
+    api.refusePush = (operations) =>
+      operations.length > 0 && failures-- > 0 ? FakeApi.refuse(500, 'internal', 'ระบบขัดข้อง') : null;
+    const [sold] = await sell();
+    await isReceived(sold, 5000);
+  });
+});
+
 describe('ไม่ต่อเน็ตนาน', () => {
   /** ย้ายครั้งล่าสุดที่ติดต่อเซิร์ฟเวอร์ แทนการรอจริง */
   const lastContact = (days: number) =>
     run(`const record = await database.readState('sync');
-      const contactAt = Date.now() - ${days * DAY_MS};
-      await database.writeState('sync', { ...record, contactAt });`);
+      await database.writeState('sync', { ...record, offlineMs: ${days * DAY_MS} });`);
   async function openShop() {
     await pair();
     await useShop();
@@ -341,7 +417,7 @@ describe('ไม่ต่อเน็ตนาน', () => {
     await run(`const record = await database.readState('sync');
       const now = Date.now();
       await database.writeState('sync',
-        { ...record, contactAt: now - ${DAY_MS}, latestAt: now + ${14 * DAY_MS} });`);
+        { ...record, offlineMs: ${14 * DAY_MS}, seenAt: now + ${DAY_MS} });`);
     await heading('ต่อเน็ตก่อนเปิดบิลใหม่').waitFor();
     // งานใหม่ที่เวลาย้อนหลังต้องไม่ลดเวลาที่เคยเห็น
     await sell();
@@ -391,6 +467,22 @@ describe('เครื่องที่ถูกถอดหรือจับ�
     await button('ลองส่งอีกครั้ง').click();
     await page.getByText('รายการที่ยังไม่ได้ส่ง').waitFor({ state: 'detached' });
     expect(api.received.size).toBe(2);
+  });
+
+  it('เจ้าของที่จะจับคู่เครื่องนี้ใหม่จากหน้าเครื่องขายเห็นจำนวนที่ยังไม่ส่ง', async () => {
+    await pair();
+    api.overrides.set(PUSH, FakeApi.refuse(500, 'internal', 'ระบบขัดข้อง'));
+    await sell(2);
+    revoke();
+    await reopen();
+    await button('ใส่รหัสจับคู่ใหม่').click();
+    await button('ฉันเป็นเจ้าของ เข้าด้วยเบอร์โทร').click();
+    await page.getByLabel('เบอร์โทร').fill('0812345678');
+    await button('ส่งรหัสทาง SMS').click();
+    await page.getByLabel('รหัสจาก SMS').fill(smsCode);
+    await button('ไปต่อ').click();
+    await heading('เครื่องขาย').waitFor();
+    await page.getByText('มี 2 รายการที่ยังไม่ได้ส่ง').waitFor();
   });
 
   it('งานของเครื่องเดิมไม่ถูกส่งในนามเครื่องใหม่', async () => {
