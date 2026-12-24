@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -88,6 +88,34 @@ async function browserProcess(): Promise<number> {
   const pid = info?.processInfo.find(({ type }) => type === 'browser')?.id;
   if (!pid) throw new Error('หาโปรเซสของเบราว์เซอร์ไม่พบ');
   return pid;
+}
+
+/** บันทึก 1 งาน แล้วปิดด้วย SIGKILL ทันที เบราว์เซอร์จึงไม่มีโอกาสเก็บงานก่อนปิด */
+async function recordAndKill(): Promise<void> {
+  const pid = await browserProcess();
+  await page.evaluate(async () => {
+    const database = await storageTest.openCurrentDevice();
+    if (!database) throw new Error('ยังไม่ได้จับคู่');
+    await storageTest.recordOperations(database, [storageTest.testSale(crypto.randomUUID())]);
+  });
+  const closed = context.waitForEvent('close');
+  process.kill(pid, 'SIGKILL');
+  await closed;
+}
+
+/**
+ * ตัดเนื้อหาของรายการสุดท้ายในไฟล์ log ของ LevelDB ให้เหลือแค่ส่วนหัว 7 ไบต์
+ * เหมือนถูกปิดระหว่างที่เบราว์เซอร์เขียนสองส่วนนี้ ซึ่งเกิดเองได้น้อยมาก
+ */
+async function cutLastLogRecord(): Promise<void> {
+  const folder = join(profile, 'Default/IndexedDB');
+  const name = (await readdir(folder, { recursive: true })).find((path) => path.endsWith('.log'));
+  if (!name) throw new Error('เบราว์เซอร์ไม่ได้เก็บ IndexedDB ด้วย LevelDB แล้ว ต้องทบทวนข้อทดสอบนี้');
+  const file = join(folder, name);
+  const log = await readFile(file);
+  let last = 0;
+  for (let next = 0; next < log.length; next += 7 + log.readUInt16LE(next + 4)) last = next;
+  await truncate(file, last + 7);
 }
 
 const waitForOfflineReady = () =>
@@ -317,20 +345,22 @@ describe('บันทึกงาน', () => {
 
   it('บังคับปิดเบราว์เซอร์ทันทีหลังบันทึก 20 ครั้ง งานอยู่ครบ', async () => {
     for (let round = 1; round <= 20; round += 1) {
-      const pid = await browserProcess();
-      await page.evaluate(async () => {
-        const database = await storageTest.openCurrentDevice();
-        if (!database) throw new Error('ยังไม่ได้จับคู่');
-        await storageTest.recordOperations(database, [storageTest.testSale(crypto.randomUUID())]);
-      });
-      const closed = context.waitForEvent('close');
-      // SIGKILL เบราว์เซอร์จึงไม่มีโอกาสเก็บงานก่อนปิด
-      process.kill(pid, 'SIGKILL');
-      await closed;
+      await recordAndKill();
       await openBrowser();
       expect(await pendingSeqs()).toEqual(upTo(round));
     }
   }, 120_000);
+
+  it('ปิดขณะเบราว์เซอร์เขียนไฟล์ค้าง แล้วบันทึกต่อ งานอยู่ครบ', async () => {
+    // Chromium รุ่น 158 และเก่ากว่าเขียนต่อท้ายส่วนที่ขาด แล้วลบฐานทั้งหมดตอนเปิดครั้งถัดไป
+    await recordAndKill();
+    await cutLastLogRecord();
+    await openBrowser();
+    expect(await pendingSeqs()).toEqual([1]);
+    await recordAndKill();
+    await openBrowser();
+    expect(await pendingSeqs()).toEqual([1, 2]);
+  });
 
   it('บิลที่ทำอยู่อยู่ครบหลังบังคับปิดเบราว์เซอร์ และได้ค่าล่าสุดแม้สั่งบันทึกรัว', async () => {
     const readCart = () =>
