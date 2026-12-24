@@ -1,0 +1,21 @@
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stepper[data-size="large"] {
+  gap: 20px;
+}
+
+.value {
+  min-width: 40px;
+  font-size: 1.1875rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.stepper[data-size="large"] .value {
+  min-width: 56px;
+  font-size: 2rem;
+}

@@ -1,0 +1,61 @@
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+
+.label {
+  font-weight: 600;
+}
+
+.box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 0 14px;
+  border: 1.5px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+}
+
+.box:focus-within {
+  outline: 3px solid var(--info);
+  outline-offset: 2px;
+}
+
+.input {
+  flex: 1;
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: var(--text-lg);
+}
+
+.input::placeholder {
+  color: var(--ink-2);
+  opacity: 1;
+}
+
+.hint {
+  color: var(--ink-2);
+}
+
+.field[data-invalid] .box {
+  border: 2px solid var(--bad);
+}
+
+.field[data-invalid] .label,
+.error {
+  color: var(--bad);
+}
+
+.error {
+  font-weight: 600;
+}
