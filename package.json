@@ -1,0 +1,31 @@
+{
+  "name": "pos-saas",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:api": "node --env-file=.env --watch apps/api/src/main.ts",
+    "dev:web": "npm run dev -w @pos/web",
+    "build": "npm run build --workspaces --if-present",
+    "lint": "biome ci .",
+    "format": "biome check --write .",
+    "typecheck": "tsc -p tsconfig.json && tsc -p packages/core && tsc -p apps/web",
+    "test": "vitest run --project unit",
+    "test:image": "vitest run --project image",
+    "docs": "node scripts/docs-index.ts",
+    "check:repo": "node scripts/check-repo.ts",
+    "check": "npm run lint && npm run typecheck && npm run check:repo && npm test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,1 +1,43 @@
 # pos-saas
+
+ระบบขายหน้าร้านที่ใช้ได้แม้ไม่มีเน็ต
+
+## ลองบนเครื่องตัวเอง
+
+ต้องมี Docker
+
+```sh
+docker compose up --build
+```
+
+แล้วเปิด <http://localhost:3000> ต้องเห็นคำว่า "ระบบพร้อมใช้งาน" หยุดด้วย Ctrl+C และลบข้อมูลที่ลองด้วย `docker compose down -v`
+
+## พัฒนา
+
+ต้องมี Node.js ตามรุ่นใน `.nvmrc`
+
+```sh
+npm ci
+cp .env.example .env
+docker compose up -d db
+npm run dev:api   # หน้าต่างที่หนึ่ง
+npm run dev:web   # หน้าต่างที่สอง
+```
+
+| คำสั่ง | ใช้ทำอะไร |
+|---|---|
+| `npm run check` | ตรวจทุกอย่างที่ไม่ต้องใช้ Docker |
+| `docker compose build && npm run test:image` | ทดสอบ image จริงกับ PostgreSQL รวมการกู้ข้อมูล |
+| `npm run format` | จัดรูปแบบโค้ด |
+| `npm run docs` | สร้างสารบัญเอกสารใหม่ |
+
+## โครงโค้ด
+
+| ที่ | หน้าที่ |
+|---|---|
+| `packages/core` | สูตรและรูปแบบข้อมูลที่ใช้ร่วมกัน |
+| `apps/api` | API และตัวส่งไฟล์หน้าเว็บ |
+| `apps/web` | หน้าขายและหลังร้าน |
+| `docs` | [spec และ ADR](docs/README.md) |
+
+กติกาการทำงานอยู่ใน [CLAUDE.md](CLAUDE.md)

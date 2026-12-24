@@ -1,0 +1,48 @@
+import { posix } from 'node:path';
+import { groups } from './groups.ts';
+
+const importPattern = /(?:\bfrom\s*|\bimport\s*\(?\s*)(['"])([^'"\n]+)\1/g;
+const sourcePattern = /^((?:apps|packages)\/[^/]+)\/src\/(.+)$/;
+
+type Location = { part: string; group: string | undefined; rest: string };
+
+function locate(path: string): Location | undefined {
+  const match = sourcePattern.exec(path);
+  if (!match?.[1] || !match[2]) return undefined;
+  const [first = '', ...rest] = match[2].split('/');
+  return rest.length > 0
+    ? { part: match[1], group: first, rest: rest.join('/') }
+    : { part: match[1], group: undefined, rest: first };
+}
+
+/** ตรวจว่าโค้ดเรียกข้ามกลุ่มผ่าน index.ts เท่านั้น และ core ไม่ผูกกับ Node หรือเบราว์เซอร์ */
+export function checkBoundaries(path: string, source: string): string[] {
+  const from = locate(path);
+  if (!from) return [];
+  const problems: string[] = [];
+
+  if (from.group !== undefined && !Object.hasOwn(groups, from.group)) {
+    problems.push(`${path}: ไม่มีกลุ่ม "${from.group}" ใน scripts/lib/groups.ts`);
+  }
+
+  for (const [, , specifier = ''] of source.matchAll(importPattern)) {
+    if (!specifier.startsWith('.')) {
+      if (specifier.startsWith('@pos/') && specifier !== '@pos/core') {
+        problems.push(`${path}: เรียกข้ามส่วนได้เฉพาะ @pos/core ไม่ใช่ ${specifier}`);
+      }
+      const isTest = /\.test\.tsx?$/.test(path);
+      if (from.part === 'packages/core' && !isTest && specifier !== 'zod') {
+        problems.push(`${path}: core ใช้ได้เฉพาะ zod ไม่ใช่ ${specifier}`);
+      }
+      continue;
+    }
+    const target = posix.join(posix.dirname(path), specifier);
+    const to = locate(target);
+    if (to?.part !== from.part) {
+      problems.push(`${path}: ห้ามใช้ path ข้ามส่วน (${specifier}) ให้เรียกผ่าน @pos/core`);
+    } else if (to.group !== undefined && to.group !== from.group && to.rest !== 'index.ts') {
+      problems.push(`${path}: เรียกกลุ่ม ${to.group} ผ่าน index.ts เท่านั้น (${specifier})`);
+    }
+  }
+  return problems;
+}
