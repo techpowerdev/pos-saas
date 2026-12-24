@@ -1,4 +1,4 @@
-import type { DeviceProfile, PullResponse } from '@pos/core';
+import type { DeviceProfile, PullResponse, PushResponse } from '@pos/core';
 import { Dexie, type EntityTable, type Table } from 'dexie';
 import { LocalError } from './local-error.ts';
 
@@ -34,6 +34,23 @@ export type Operation = NewOperation & {
   seq: number;
   /** มีค่าเท่า `seq` จนกว่าจะส่งสำเร็จ แล้วจึงถูกลบ ดัชนีนี้จึงมีเฉพาะงานที่ยังไม่ส่ง */
   pendingSeq?: number;
+  /** เวลาที่เซิร์ฟเวอร์ตอบรับ ตามนาฬิกาของเครื่อง (มิลลิวินาที) */
+  sentAt?: number;
+  result?: Pick<PushResponse['results'][number], 'status' | 'errorCode'>;
+};
+
+/** ผลการติดต่อเซิร์ฟเวอร์ เวลาทั้งหมดเป็นมิลลิวินาทีตามนาฬิกาของเครื่อง */
+export type SyncRecord = {
+  /** ครั้งล่าสุดที่เซิร์ฟเวอร์ตอบ */
+  contactAt: number;
+  /** เวลาล่าสุดที่เครื่องเคยเห็นหลังจากนั้น หมุนนาฬิกาย้อนแล้วค่านี้ไม่ลด */
+  latestAt: number;
+  /** นาฬิกาเครื่องเร็วกว่าเซิร์ฟเวอร์เท่าไร */
+  clockSkewMs: number;
+  /** จำนวนงานที่เซิร์ฟเวอร์กักไว้ตั้งแต่จับคู่ */
+  quarantined: number;
+  /** จำนวนงานที่เซิร์ฟเวอร์ไม่รับคำขอ จึงยังอยู่ในคิว */
+  stuck: number;
 };
 
 /** จำนวนครั้งที่ใส่ PIN ผิดติดกัน และเวลาที่ลองใหม่ได้ (มิลลิวินาที) */
@@ -66,6 +83,7 @@ type State = {
   pull: { cursor: number; complete: boolean };
   context: PullResponse['context'] & Pick<PullResponse, 'serverTime'>;
   access: DeviceAccess;
+  sync: SyncRecord;
   /** บิลที่ทำอยู่ งานปิดบิลต้องล้างใน transaction เดียวกับที่บันทึกบิล ไม่งั้นบิลที่จ่ายแล้วกลับมาให้ขายซ้ำ */
   cart: readonly CartLine[];
 };

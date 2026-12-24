@@ -10,11 +10,17 @@ import {
   Snackbar,
   TextField,
 } from '../platform/index.ts';
-import type { CartLine, DeviceDatabase, LocalErrorCode } from '../sync/index.ts';
+import {
+  type CartLine,
+  type DeviceDatabase,
+  type LocalErrorCode,
+  useSyncStatus,
+} from '../sync/index.ts';
 import { BillPanel, type Snack, type Totals } from './bill-panel.tsx';
 import { CameraPanel } from './camera-panel.tsx';
 import { addToCart, piecesInCart, quantityByProduct, removeLine, setQuantity } from './cart.ts';
 import { type Catalog, findByBarcode, listProducts, type Product } from './catalog.ts';
+import { OfflineLock, OfflineNotice } from './offline-limit.tsx';
 import { ProductGrid } from './product-grid.tsx';
 import styles from './sale.module.css';
 import type { CameraMode } from './scan.ts';
@@ -79,6 +85,10 @@ export function SalePage({ catalog, tax, savedLines, database }: SalePageProps) 
 
   const { lines } = sale;
   const warningText = saveWarning(useSavedCart(database, lines, savedLines));
+  const status = useSyncStatus(database);
+  const isBlocked = status?.offline.level === 'blocked';
+  // บิลที่ทำค้างปิดได้ และรายการสุดท้ายที่เพิ่งลบยังย้อนกลับได้
+  const isLocked = isBlocked && lines.length === 0 && !sale.beforeRemove;
   // อัตราเปลี่ยนตอนเที่ยงคืนของร้านเท่านั้น จึงหาใหม่ชั่วโมงละครั้งแทนทุกครั้งที่แตะ
   const hour = Math.floor(Date.now() / HOUR_MS);
   const vatRateBp = useMemo(() => currentVatRate(hour, tax), [hour, tax]);
@@ -125,6 +135,7 @@ export function SalePage({ catalog, tax, savedLines, database }: SalePageProps) 
   );
 
   const scan = (code: string) => {
+    if (isLocked) return;
     if (popup?.name === 'weight') return setPopup({ ...popup, scanRejected: true });
     const product = findByBarcode(catalog, code);
     if (!product) return setPopup({ name: 'unknown-code', code });
@@ -134,6 +145,7 @@ export function SalePage({ catalog, tax, savedLines, database }: SalePageProps) 
     change((now) => addToCart(now, product, 1000), `สแกนแล้ว: ${product.name}`);
   };
   const askToScanAgain = () => {
+    if (isLocked) return;
     if (popup?.name === 'weight') return setPopup({ ...popup, scanRejected: true });
     setPopup(null);
     // บิลไม่เปลี่ยน รายการที่เพิ่งลบจึงยังย้อนกลับได้
@@ -176,110 +188,114 @@ export function SalePage({ catalog, tax, savedLines, database }: SalePageProps) 
     </div>
   );
 
+  if (isLocked) return <OfflineLock status={status} />;
   return (
-    <div className={styles.sale} data-view={view}>
-      {view === 'scan' ? (
-        <section className={styles.scan} aria-label="สแกนด้วยกล้อง">
-          <div>
-            <Button onClick={() => setView('products')}>
-              <Icon name="back" />
-              กลับหน้าขาย
-            </Button>
-          </div>
-          <CameraPanel mode={cameraMode} onCode={scan} />
-          {phoneSnack}
-          {openBill}
-        </section>
-      ) : (
-        <section className={styles.products} aria-label="สินค้า">
-          <div className={styles.tools}>
-            <div className={styles.search}>
-              <TextField
-                ref={search}
-                label="ค้นหาสินค้า"
-                hideLabel
-                icon="search"
-                placeholder="ค้นหาสินค้า"
-                enterKeyHint="search"
-                autoComplete="off"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
+    <div className={styles.frame}>
+      {status && status.offline.level !== 'ok' && <OfflineNotice status={status} />}
+      <div className={styles.sale} data-view={view}>
+        {view === 'scan' ? (
+          <section className={styles.scan} aria-label="สแกนด้วยกล้อง">
+            <div>
+              <Button onClick={() => setView('products')}>
+                <Icon name="back" />
+                กลับหน้าขาย
+              </Button>
             </div>
-            <IconButton icon="scan" label="สแกนด้วยกล้อง" onClick={() => setView('scan')} />
-          </div>
-          {catalog.categories.length > 0 && (
-            <fieldset className={styles.categories}>
-              <legend className={styles.srOnly}>หมวดสินค้า</legend>
-              {[{ id: null, name: 'ทั้งหมด' }, ...catalog.categories].map(({ id, name }) => (
-                <button
-                  key={id ?? 'all'}
-                  type="button"
-                  className={styles.category}
-                  aria-pressed={selectedCategory === id}
-                  onClick={() => {
-                    setCategory(id);
-                    setQuery('');
-                  }}
-                >
-                  {name}
-                </button>
-              ))}
-            </fieldset>
-          )}
-          <ProductGrid
-            key={`${selectedCategory}/${wanted}`}
-            products={products}
-            quantities={quantities}
-            onPick={pick}
-            onClearSearch={wanted ? clearSearch : null}
-          />
-          {phoneSnack}
-          {openBill}
-        </section>
-      )}
-      <BillPanel
-        lines={lines}
-        totals={totals}
-        snack={snack}
-        warning={warning}
-        onBack={() => setView('products')}
-        onQuantity={(id, qtyMilli) => change((now) => setQuantity(now, id, qtyMilli))}
-        onRemove={(line) =>
-          setSale((now) => ({
-            lines: removeLine(now.lines, line.id),
-            message: `ลบ ${line.name} แล้ว`,
-            beforeRemove: now.lines,
-          }))
-        }
-        onPay={() => setPopup({ name: 'payment' })}
-      />
-      {popup?.name === 'weight' && (
-        <WeightDialog
-          product={popup.product}
-          scanRejected={popup.scanRejected}
-          onClose={() => setPopup(null)}
-          onAdd={(product, qtyMilli) => {
-            setPopup(null);
-            change((now) => addToCart(now, product, qtyMilli));
-          }}
+            <CameraPanel mode={cameraMode} onCode={scan} />
+            {phoneSnack}
+            {openBill}
+          </section>
+        ) : (
+          <section className={styles.products} aria-label="สินค้า">
+            <div className={styles.tools}>
+              <div className={styles.search}>
+                <TextField
+                  ref={search}
+                  label="ค้นหาสินค้า"
+                  hideLabel
+                  icon="search"
+                  placeholder="ค้นหาสินค้า"
+                  enterKeyHint="search"
+                  autoComplete="off"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </div>
+              <IconButton icon="scan" label="สแกนด้วยกล้อง" onClick={() => setView('scan')} />
+            </div>
+            {catalog.categories.length > 0 && (
+              <fieldset className={styles.categories}>
+                <legend className={styles.srOnly}>หมวดสินค้า</legend>
+                {[{ id: null, name: 'ทั้งหมด' }, ...catalog.categories].map(({ id, name }) => (
+                  <button
+                    key={id ?? 'all'}
+                    type="button"
+                    className={styles.category}
+                    aria-pressed={selectedCategory === id}
+                    onClick={() => {
+                      setCategory(id);
+                      setQuery('');
+                    }}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </fieldset>
+            )}
+            <ProductGrid
+              key={`${selectedCategory}/${wanted}`}
+              products={products}
+              quantities={quantities}
+              onPick={pick}
+              onClearSearch={wanted ? clearSearch : null}
+            />
+            {phoneSnack}
+            {openBill}
+          </section>
+        )}
+        <BillPanel
+          lines={lines}
+          totals={totals}
+          snack={snack}
+          warning={warning}
+          onBack={() => setView('products')}
+          onQuantity={(id, qtyMilli) => change((now) => setQuantity(now, id, qtyMilli))}
+          onRemove={(line) =>
+            setSale((now) => ({
+              lines: removeLine(now.lines, line.id),
+              message: `ลบ ${line.name} แล้ว`,
+              beforeRemove: now.lines,
+            }))
+          }
+          onPay={() => setPopup({ name: 'payment' })}
         />
-      )}
-      {popup?.name === 'unknown-code' && (
-        <Dialog title="ไม่พบสินค้านี้" onClose={() => setPopup(null)}>
-          <p className={styles.code}>{popup.code}</p>
-          <p>ยังไม่มีสินค้าที่ใช้บาร์โค้ดนี้ บิลไม่เปลี่ยน ลองค้นหาด้วยชื่อ หรือสแกนชิ้นถัดไปได้เลย</p>
-          <Button variant="next" onClick={searchByName}>
-            ค้นหาด้วยชื่อ
-          </Button>
-        </Dialog>
-      )}
-      {popup?.name === 'payment' && (
-        <Dialog title="ยังรับเงินไม่ได้" onClose={() => setPopup(null)}>
-          <p>หน้ารับเงินกำลังพัฒนา รายการในบิลยังอยู่ครบ</p>
-          <Button onClick={() => setPopup(null)}>กลับไปที่บิล</Button>
-        </Dialog>
-      )}
+        {popup?.name === 'weight' && (
+          <WeightDialog
+            product={popup.product}
+            scanRejected={popup.scanRejected}
+            onClose={() => setPopup(null)}
+            onAdd={(product, qtyMilli) => {
+              setPopup(null);
+              change((now) => addToCart(now, product, qtyMilli));
+            }}
+          />
+        )}
+        {popup?.name === 'unknown-code' && (
+          <Dialog title="ไม่พบสินค้านี้" onClose={() => setPopup(null)}>
+            <p className={styles.code}>{popup.code}</p>
+            <p>ยังไม่มีสินค้าที่ใช้บาร์โค้ดนี้ บิลไม่เปลี่ยน ลองค้นหาด้วยชื่อ หรือสแกนชิ้นถัดไปได้เลย</p>
+            <Button variant="next" onClick={searchByName}>
+              ค้นหาด้วยชื่อ
+            </Button>
+          </Dialog>
+        )}
+        {popup?.name === 'payment' && (
+          <Dialog title="ยังรับเงินไม่ได้" onClose={() => setPopup(null)}>
+            <p>หน้ารับเงินกำลังพัฒนา รายการในบิลยังอยู่ครบ</p>
+            <Button onClick={() => setPopup(null)}>กลับไปที่บิล</Button>
+          </Dialog>
+        )}
+      </div>
     </div>
   );
 }

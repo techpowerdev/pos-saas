@@ -5,7 +5,6 @@ import {
   deviceProfileSchema,
   enrolledSchema,
   enrollmentCodeSchema,
-  fromJsonNames,
   meSchema,
   otpChallengeSchema,
   registerListSchema,
@@ -16,6 +15,7 @@ import {
   toJsonNames,
   type UpdateShopSettings,
 } from '@pos/core';
+import { fetchJson } from '../platform/index.ts';
 import { LocalError } from '../sync/index.ts';
 import { deviceStore } from './device-store.ts';
 import { OUTDATED_BROWSER_TEXT } from './texts.ts';
@@ -55,21 +55,10 @@ async function send<T>(
   body?: object,
   timeoutMs = 15_000,
 ): Promise<T> {
-  let response: Response;
-  let result: unknown;
-  try {
-    response = await fetch(url, {
-      method,
-      signal: AbortSignal.timeout(timeoutMs),
-      ...(body && {
-        body: JSON.stringify(toJsonNames(body)),
-        headers: { 'content-type': 'application/json' },
-      }),
-    });
-    result = fromJsonNames(await response.json());
-  } catch {
+  const response = await fetchJson(method, url, { body, timeoutMs }).catch(() => {
     throw offline();
-  }
+  });
+  const { result } = response;
   if (response.ok) return schema.parse(result);
   const { code, message } = result as { code?: string; message?: string };
   if (response.status >= 500 && !EXPECTED_5XX.includes(code ?? '')) throw offline();

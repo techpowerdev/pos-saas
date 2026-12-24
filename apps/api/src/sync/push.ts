@@ -17,9 +17,13 @@ type Reporter = {
 export async function push(
   database: Database,
   sender: Sender,
-  { operations, pendingCount }: PushRequest,
+  { deviceId, operations, pendingCount }: PushRequest,
   { onInternalError, onInterrupted }: Reporter,
 ): Promise<PushResponse> {
+  // จับคู่ใหม่แล้วแต่แท็บเก่ายังถือคิวของเครื่องเดิมอยู่ ถ้ารับไว้ บิลเดิมจะไปอยู่ในชื่อเครื่องใหม่
+  if (deviceId !== sender.deviceId) {
+    throw new AppError(409, 'wrong_device', 'เครื่องนี้ถูกเปลี่ยนการจับคู่แล้ว กรุณาเปิดแอปใหม่');
+  }
   await requireAccepted(database, sender);
   const results: OperationResult[] = [];
   for (const operation of operations) {

@@ -45,15 +45,20 @@ type Till = {
 
 type Send = Omit<PushedOperation, 'payload'> & { payload?: unknown };
 
-const send = async (till: Pick<Till, 'client'>, operations: Send[], pendingCount?: number) => {
+const send = async (
+  till: Pick<Till, 'client' | 'deviceId'>,
+  operations: Send[],
+  pendingCount?: number,
+) => {
   const { status, body } = await till.client.post('/v1/sync/push', {
+    deviceId: till.deviceId,
     pendingCount: pendingCount ?? operations.length,
     operations,
   });
   expect(status, JSON.stringify(body)).toBe(200);
   return body as PushResponse;
 };
-const sendOne = async (till: Pick<Till, 'client'>, operation: Send) =>
+const sendOne = async (till: Pick<Till, 'client' | 'deviceId'>, operation: Send) =>
   (await send(till, [operation])).results[0];
 
 const now = () => new Date().toISOString();
@@ -467,10 +472,11 @@ describe('กักบิล', () => {
 
   it('เครื่องอื่นในร้านใช้กะหรือชุดเลขของจุดนี้ไม่ได้', async () => {
     const { body: register } = await till.owner.post('/v1/registers', { name: 'จุดที่สอง' });
-    const { device: client } = await enroll(till.owner, register.id);
+    const { device: client, deviceId } = await enroll(till.owner, register.id);
     const second = {
       ...till,
       client,
+      deviceId,
       nextSeq: (() => {
         let n = 0;
         return () => ++n;
@@ -514,7 +520,11 @@ describe('ฐานข้อมูลขัดข้อง', () => {
   const through = async (till: Till, broken: ReturnType<typeof startApp>, operations: Send[]) => {
     const client = till.client.copy();
     Object.assign(client, { app: broken.app });
-    return client.post('/v1/sync/push', { pendingCount: operations.length, operations });
+    return client.post('/v1/sync/push', {
+      deviceId: till.deviceId,
+      pendingCount: operations.length,
+      operations,
+    });
   };
 
   it('ล่มกลางชุด ตอบเฉพาะบิลที่บันทึกแล้ว และไม่กักบิลที่เหลือ', async () => {
@@ -551,7 +561,11 @@ describe('ฐานข้อมูลขัดข้อง', () => {
     };
     const cutting = cut();
     for (let round = 0; round < 5; round++) {
-      const { status } = await till.client.post('/v1/sync/push', { pendingCount: 50, operations });
+      const { status } = await till.client.post('/v1/sync/push', {
+        deviceId: till.deviceId,
+        pendingCount: 50,
+        operations,
+      });
       expect([200, 500]).toContain(status);
     }
     sending = false;
@@ -605,7 +619,11 @@ describe('เครื่องที่ถูกถอด', () => {
       till.deviceId,
     ]);
     expect(
-      await till.client.post('/v1/sync/push', { pendingCount: 0, operations: [] }),
+      await till.client.post('/v1/sync/push', {
+        deviceId: till.deviceId,
+        pendingCount: 0,
+        operations: [],
+      }),
     ).toMatchObject({ status: 401, body: { code: 'device_revoked' } });
   });
 
@@ -619,6 +637,7 @@ describe('เครื่องที่ถูกถอด', () => {
       [till.shopId, till.deviceId],
     );
     const { status } = await till.client.post('/v1/sync/push', {
+      deviceId: till.deviceId,
       pendingCount: 1,
       operations: [sale(till)],
     });
@@ -635,6 +654,18 @@ describe('คำขอที่ผิดรูปแบบ', () => {
     const { status, body } = await till.client.post('/v1/sync/push', payload);
     expect([status, body.code]).toEqual([400, 'bad_request']);
   });
+});
+
+it('ไม่รับคิวของเครื่องเดิมในนามเครื่องที่จับคู่ใหม่', async () => {
+  const till = await openTill();
+  const { status, body } = await till.client.post('/v1/sync/push', {
+    deviceId: randomUUID(),
+    pendingCount: 1,
+    operations: [sale(till)],
+  });
+  expect([status, body.code]).toEqual([409, 'wrong_device']);
+  expect(await count('orders', till.shopId)).toBe(0);
+  expect(await count('sync_quarantine', till.shopId)).toBe(0);
 });
 
 describe('ดึงข้อมูลร้าน', () => {

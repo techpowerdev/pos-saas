@@ -34,6 +34,8 @@ const operation = z.object({
 });
 
 export const pushRequestSchema = z.object({
+  /** เครื่องเจ้าของคิว ใช้เทียบกับตัวตนที่ล็อกอินเท่านั้น ไม่ใช้แทนตัวตน */
+  deviceId: id,
   /** จำนวนงานที่ยังไม่ได้ส่งทั้งหมดในเครื่อง รวมงานในคำขอนี้ */
   pendingCount: z.int().nonnegative().max(2_147_483_647),
   operations: z.array(operation).max(MAX_PUSH_OPERATIONS),
