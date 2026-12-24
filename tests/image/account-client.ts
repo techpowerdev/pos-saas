@@ -1,0 +1,137 @@
+import type { FastifyInstance } from 'fastify';
+import { createApp } from '../../apps/api/src/app.ts';
+import { createAuthDatabase, createDatabase } from '../../apps/api/src/platform/index.ts';
+import { databaseUrl } from './database.ts';
+
+export const appOrigin = 'http://localhost';
+
+type Sms = { phone: string; text: string };
+
+/** API ตัวจริงกับ PostgreSQL ตัวจริง ต่างจาก image แค่ดักข้อความ SMS และ log ได้ */
+export function startApp(overrides: Partial<Parameters<typeof createApp>[0]> = {}) {
+  const sms: Sms[] = [];
+  const log: string[] = [];
+  const database = createDatabase(databaseUrl('pos_app'), () => {});
+  const auth = createAuthDatabase(databaseUrl('pos_auth'), () => {});
+  const app = createApp({
+    database,
+    auth,
+    authSecret: 'test-only-test-only-test-only-test-only',
+    appOrigin,
+    otpDailyLimit: 1_000_000,
+    logLevel: 'info',
+    logStream: { write: (line) => log.push(line) },
+    // ชุดทดสอบใส่ IP ที่ต่างกันได้ จึงไม่ติดเพดานของกันและกัน
+    trustedProxies: '127.0.0.1',
+    sendSms: async (phone, text) => {
+      sms.push({ phone, text });
+    },
+    ...overrides,
+  });
+  const close = async () => {
+    await app.close();
+    await Promise.all([database.close(), auth.close()]);
+  };
+  return { app, database, auth, sms, log, close };
+}
+
+let lastPhone = 10_000_000;
+export const newPhone = () => `08${(++lastPhone).toString()}`;
+let lastIp = 0;
+const newIp = () => `10.1.${Math.floor(++lastIp / 250)}.${lastIp % 250}`;
+
+type Reply<T> = { status: number; body: T; setCookie: string[] };
+
+/** เบราว์เซอร์หนึ่งตัว จำคุกกี้เหมือนของจริง */
+export class Client {
+  readonly cookies = new Map<string, string>();
+  readonly ip = newIp();
+  private readonly app: FastifyInstance;
+
+  constructor(app: FastifyInstance) {
+    this.app = app;
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: คำตอบต่างกันทุก API และชุดทดสอบตรวจค่าเอง
+  async send<T = any>(method: string, url: string, payload?: object): Promise<Reply<T>> {
+    const response = await this.app.inject({
+      method: method as 'GET',
+      url,
+      headers: {
+        origin: appOrigin,
+        'x-forwarded-for': this.ip,
+        cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; '),
+      },
+      ...(payload && { payload }),
+    });
+    const setCookie = [response.headers['set-cookie'] ?? []].flat();
+    for (const cookie of setCookie) {
+      const [, name = '', value = ''] = /^([^=]+)=([^;]*)/.exec(cookie) ?? [];
+      if (value) this.cookies.set(name, value);
+      else this.cookies.delete(name);
+    }
+    return { status: response.statusCode, body: response.json(), setCookie };
+  }
+
+  get = (url: string) => this.send('GET', url);
+  post = (url: string, payload?: object) => this.send('POST', url, payload);
+  patch = (url: string, payload: object) => this.send('PATCH', url, payload);
+
+  copy(): Client {
+    const copy = new Client(this.app);
+    for (const [name, value] of this.cookies) copy.cookies.set(name, value);
+    return copy;
+  }
+}
+
+export const ownerPin = '482915';
+export const newShop = {
+  name: 'ร้านสมมติ',
+  business_type: 'cafe',
+  vat: { registered: false },
+  owner_name: 'เจ้าของสมมติ',
+  pin: ownerPin,
+};
+
+export function createHelpers({ app, sms }: Pick<ReturnType<typeof startApp>, 'app' | 'sms'>) {
+  const lastCode = () => /\d{6}/.exec(sms.at(-1)?.text ?? '')?.[0] ?? '';
+
+  async function signIn(client: Client, phone: string) {
+    const { body } = await client.post('/v1/auth/otp', { phone });
+    return client.post('/v1/auth/otp/verify', {
+      challenge_id: body.challenge_id,
+      code: lastCode(),
+    });
+  }
+
+  /** เจ้าของที่มีร้านแล้วบนมือถือตัวเอง */
+  async function openShop() {
+    const phone = newPhone();
+    const owner = new Client(app);
+    await signIn(owner, phone);
+    const { body: shop } = await owner.post('/v1/shops', newShop);
+    const { body } = await owner.get('/v1/registers');
+    const { body: people } = await owner.get('/v1/staff');
+    return {
+      phone,
+      owner,
+      shopId: shop.id as string,
+      registerId: body.registers[0].id as string,
+      ownerId: people.staff[0].id as string,
+    };
+  }
+
+  async function newCode(owner: Client, registerId: string): Promise<string> {
+    const { body } = await owner.post('/v1/devices/enrollment-codes', { register_id: registerId });
+    return body.code;
+  }
+
+  async function enroll(owner: Client, registerId: string) {
+    const device = new Client(app);
+    const code = await newCode(owner, registerId);
+    const { body } = await device.post('/v1/devices/enroll', { code, label: 'แท็บเล็ตสมมติ' });
+    return { device, deviceId: body.device_id as string };
+  }
+
+  return { lastCode, signIn, openShop, newCode, enroll };
+}

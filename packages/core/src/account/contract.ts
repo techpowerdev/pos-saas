@@ -1,0 +1,129 @@
+import { z } from 'zod';
+import { pinSchema } from './pin.ts';
+
+const id = z.guid();
+const name = z.string().trim().min(1, 'กรุณาใส่ชื่อ').max(120, 'ชื่อยาวเกินไป');
+
+/** รับเบอร์มือถือไทยที่พิมพ์แบบใดก็ได้ แล้วคืนเป็น +66 */
+export const thaiMobileSchema = z
+  .string()
+  .transform((text) => text.replace(/[\s().-]/g, '').replace(/^(?:\+66|0066|66)/, '0'))
+  .pipe(z.string().regex(/^0[689][0-9]{8}$/, 'ใส่เบอร์มือถือ 10 หลัก'))
+  .transform((phone) => `+66${phone.slice(1)}`);
+
+/** หลักสุดท้ายคำนวณจาก 12 หลักแรก จึงจับเลขที่พิมพ์ผิดได้ */
+export function isThaiTaxId(text: string): boolean {
+  if (!/^[0-9]{13}$/.test(text)) return false;
+  const digits = Array.from(text, Number);
+  const sum = digits.slice(0, 12).reduce((total, digit, index) => total + digit * (13 - index), 0);
+  return digits[12] === (11 - (sum % 11)) % 10;
+}
+
+export const otpRequestSchema = z.object({ phone: thaiMobileSchema });
+export const otpChallengeSchema = z.object({ challenge_id: id });
+export const otpVerifySchema = z.object({
+  challenge_id: id,
+  code: z.string().regex(/^[0-9]{6}$/, 'ใส่ตัวเลข 6 หลัก'),
+});
+
+/** ร้านนั่งโต๊ะยังไม่เปิดให้สมัคร */
+export const businessTypes = ['cafe', 'retail', 'service', 'other'] as const;
+
+export const vatSchema = z.discriminatedUnion('registered', [
+  z.object({ registered: z.literal(false) }),
+  z.object({
+    registered: z.literal(true),
+    legal_name: z.string().trim().min(1, 'กรุณาใส่ชื่อผู้เสียภาษี').max(200),
+    tax_id: z.string().trim().refine(isThaiTaxId, 'เลขประจำตัวผู้เสียภาษีไม่ถูกต้อง'),
+    address: z.string().trim().min(1, 'กรุณาใส่ที่อยู่').max(500),
+  }),
+]);
+
+export const createShopSchema = z.object({
+  name,
+  business_type: z.enum(businessTypes),
+  vat: vatSchema,
+  owner_name: name,
+  pin: pinSchema('owner'),
+});
+
+export const ownerPinSchema = z.object({ staff_id: id, pin: z.string().regex(/^[0-9]{6}$/) });
+
+export const enrollmentCodeRequestSchema = z.object({ register_id: id });
+export const enrollmentCodeSchema = z.object({
+  code: z.string().regex(/^[0-9]{8}$/),
+  expires_at: z.iso.datetime(),
+});
+
+const deviceLabel = z.string().trim().min(1).max(60);
+export const enrollSchema = z.union([
+  z.strictObject({
+    code: z.string().regex(/^[0-9]{8}$/, 'ใส่ตัวเลข 8 หลัก'),
+    label: deviceLabel,
+  }),
+  z.strictObject({ register_id: id, label: deviceLabel }),
+]);
+export const enrolledSchema = z.object({ shop_id: id, device_id: id, register_id: id });
+
+export const createRegisterSchema = z.object({ name });
+export const registerSchema = z.object({
+  id,
+  code: z.string(),
+  name: z.string(),
+  device: z
+    .object({
+      id,
+      label: z.string(),
+      enrolled_at: z.iso.datetime(),
+      last_seen_at: z.iso.datetime().nullable(),
+      pending_ops: z.number().int(),
+    })
+    .nullable(),
+});
+export const registerListSchema = z.object({ registers: z.array(registerSchema) });
+
+const role = z.enum(['owner', 'cashier']);
+export const staffSchema = z.object({ id, name: z.string(), role });
+export const staffListSchema = z.object({ staff: z.array(staffSchema) });
+export const createStaffSchema = z.object({ name, pin: pinSchema('cashier') });
+/** ความยาว PIN ขึ้นกับบทบาท เซิร์ฟเวอร์จึงตรวจซ้ำหลังรู้ว่าเป็นใคร */
+export const updateStaffSchema = z
+  .strictObject({
+    name: name.optional(),
+    pin: z.union([pinSchema('owner'), pinSchema('cashier')]).optional(),
+    archived: z.literal(true).optional(),
+  })
+  .refine((change) => Object.keys(change).length > 0, 'ไม่มีอะไรให้แก้');
+
+/** ข้อมูลที่เครื่องต้องเก็บไว้ใช้ตอนไม่มีเน็ต */
+export const deviceProfileSchema = z.object({
+  shop: z.object({ id, name: z.string(), business_type: z.string() }),
+  register: z.object({ id, code: z.string(), name: z.string() }),
+  device: z.object({ id, label: z.string() }),
+  staff: z.array(staffSchema.extend({ pin_hash: z.string() })),
+});
+
+export const meSchema = z.object({
+  device: z
+    .object({
+      status: z.enum(['active', 'revoked']),
+      shop_id: id,
+      device_id: id,
+      register_id: id,
+    })
+    .nullable(),
+  owner: z
+    .object({
+      method: z.enum(['otp', 'pin']),
+      expires_at: z.iso.datetime(),
+      shop: z.object({ id, name: z.string() }).nullable(),
+    })
+    .nullable(),
+});
+
+export type CreateShop = z.infer<typeof createShopSchema>;
+export type DeviceProfile = z.infer<typeof deviceProfileSchema>;
+export type Enrolled = z.infer<typeof enrolledSchema>;
+export type Me = z.infer<typeof meSchema>;
+export type Register = z.infer<typeof registerSchema>;
+export type Staff = z.infer<typeof staffSchema>;

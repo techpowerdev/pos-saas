@@ -12,42 +12,83 @@ export type Database = {
   close(): Promise<void>;
 };
 
+export type AuthDatabase = {
+  ping(): Promise<void>;
+  /** ข้อมูลที่ต้องอ่านก่อนรู้ว่าเป็นร้านไหน ใช้ได้เฉพาะกลุ่ม account */
+  withAuth<T>(work: (tx: ShopTransaction) => Promise<T>): Promise<T>;
+  close(): Promise<void>;
+};
+
 export function createDatabase(
   connectionString: string,
   onIdleError: (error: Error) => void,
 ): Database {
-  const pool = new Pool({
-    connectionString,
-    connectionTimeoutMillis: 2_000,
-    query_timeout: 10_000,
-    onConnect: requireIsolatedRole,
-  });
-  // ถ้าไม่รับ event นี้ การเชื่อมต่อที่ว่างอยู่หลุดครั้งเดียวจะทำให้ทั้งโปรเซสล่ม
-  pool.on('error', onIdleError);
+  const pool = createPool(connectionString, 'pos_app', onIdleError);
   return {
-    ping: async () => {
-      await pool.query('SELECT 1');
-    },
+    ping: () => ping(pool),
     withShop: (shopId, work) => withShop(pool, shopId, work),
     close: () => pool.end(),
   };
 }
 
-/** กฎการแยกร้านเขียนให้ pos_app เท่านั้น จึงรับเฉพาะบทบาทนี้ และต้องไม่ได้สิทธิ์เพิ่มจากบทบาทอื่น */
-async function requireIsolatedRole(client: Pick<PoolClient, 'query'>): Promise<void> {
-  const { rows } = await client.query<{ safe: boolean }>(`
-    SELECT rolname = 'pos_app' AND NOT rolsuper AND NOT rolbypassrls
+export function createAuthDatabase(
+  connectionString: string,
+  onIdleError: (error: Error) => void,
+): AuthDatabase {
+  const pool = createPool(connectionString, 'pos_auth', onIdleError);
+  return {
+    ping: () => ping(pool),
+    withAuth: (work) => inTransaction(pool, async () => {}, work),
+    close: () => pool.end(),
+  };
+}
+
+const roles = {
+  pos_app: { schema: 'pos', variable: 'DATABASE_URL' },
+  pos_auth: { schema: 'auth', variable: 'AUTH_DATABASE_URL' },
+};
+
+function createPool(
+  connectionString: string,
+  role: keyof typeof roles,
+  onIdleError: (error: Error) => void,
+): Pool {
+  const pool = new Pool({
+    connectionString,
+    connectionTimeoutMillis: 2_000,
+    query_timeout: 10_000,
+    onConnect: (client) => requireRole(client, role),
+  });
+  // ถ้าไม่รับ event นี้ การเชื่อมต่อที่ว่างอยู่หลุดครั้งเดียวจะทำให้ทั้งโปรเซสล่ม
+  pool.on('error', onIdleError);
+  return pool;
+}
+
+async function ping(pool: Pool): Promise<void> {
+  await pool.query('SELECT 1');
+}
+
+/** กฎการแยกร้านและสิทธิ์เขียนให้แต่ละบทบาทโดยเฉพาะ จึงต้องตรงบทบาท และไม่ได้สิทธิ์เพิ่มจากบทบาทอื่น */
+async function requireRole(
+  client: Pick<PoolClient, 'query'>,
+  role: keyof typeof roles,
+): Promise<void> {
+  const { schema, variable } = roles[role];
+  const { rows } = await client.query<{ safe: boolean }>(
+    `SELECT rolname = $1 AND NOT rolsuper AND NOT rolbypassrls
       AND NOT EXISTS (SELECT 1 FROM pg_roles r
                       WHERE r.rolname <> current_user AND pg_has_role(current_user, r.oid, 'MEMBER'))
       AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                      WHERE n.nspname = 'pos' AND c.relowner = me.oid) AS safe
-    FROM pg_roles me WHERE rolname = current_user`);
+                      WHERE n.nspname = $2 AND c.relowner = me.oid) AS safe
+    FROM pg_roles me WHERE rolname = current_user`,
+    [role, schema],
+  );
   if (rows[0]?.safe !== true) {
-    throw new Error('DATABASE_URL ต้องใช้บทบาท pos_app ที่ไม่เป็นสมาชิกของบทบาทอื่น');
+    throw new Error(`${variable} ต้องใช้บทบาท ${role} ที่ไม่เป็นสมาชิกของบทบาทอื่น`);
   }
 }
 
-/** withShop เป็นคนเปิดและปิด transaction เอง ส่วน SAVEPOINT และ ROLLBACK TO ใช้ได้ */
+/** ตัวเรียกเป็นคนเปิดและปิด transaction เอง ส่วน SAVEPOINT และ ROLLBACK TO ใช้ได้ */
 const transactionControl = /^\s*(begin|start|commit|end|abort|rollback(?!\s+to))\b/i;
 
 export async function withShop<T>(
@@ -56,6 +97,17 @@ export async function withShop<T>(
   work: (tx: ShopTransaction) => Promise<T>,
 ): Promise<T> {
   if (!z.guid().safeParse(shopId).success) throw new Error('รหัสร้านไม่ใช่ UUID');
+  // true = ค่าหายเมื่อจบ transaction จึงไม่ค้างไปถึงคำขอถัดไป
+  const setShop = (client: PoolClient) =>
+    client.query("SELECT set_config('app.shop_id', $1, true)", [shopId]);
+  return inTransaction(pool, setShop, work);
+}
+
+async function inTransaction<T>(
+  pool: Pick<Pool, 'connect'>,
+  prepare: (client: PoolClient) => Promise<unknown>,
+  work: (tx: ShopTransaction) => Promise<T>,
+): Promise<T> {
   const client = await pool.connect();
   let open = true;
   const query = (...args: [string | { text: string }, ...unknown[]]) => {
@@ -63,7 +115,7 @@ export async function withShop<T>(
     if (!open) return Promise.reject(new Error('transaction นี้จบไปแล้ว'));
     const text = typeof args[0] === 'string' ? args[0] : args[0].text;
     if (transactionControl.test(text)) {
-      return Promise.reject(new Error('ห้ามคุม transaction เองใน withShop'));
+      return Promise.reject(new Error('ห้ามคุม transaction เอง'));
     }
     return Reflect.apply(client.query, client, args);
   };
@@ -71,8 +123,7 @@ export async function withShop<T>(
   try {
     // ระบุระดับเอง เพราะการตรวจยอดคืนเงินต้องเห็นใบคืนที่เพิ่งบันทึกจากเครื่องอื่น
     await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
-    // true = ค่าหายเมื่อจบ transaction จึงไม่ค้างไปถึงคำขอถัดไป
-    await client.query("SELECT set_config('app.shop_id', $1, true)", [shopId]);
+    await prepare(client);
     const result = await work({ query: query as unknown as ShopTransaction['query'] });
     open = false;
     // ถ้า work กลืนข้อผิดพลาดของคำสั่งไว้ PostgreSQL จะตอบ ROLLBACK แทน COMMIT โดยไม่แจ้งว่าผิดพลาด

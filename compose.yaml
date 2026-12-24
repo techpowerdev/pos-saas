@@ -32,6 +32,11 @@ services:
     build: .
     environment:
       DATABASE_URL: postgres://pos_app:pos-local-only@db:5432/pos
+      AUTH_DATABASE_URL: postgres://pos_auth:pos-local-only@db:5432/pos
+      AUTH_SECRET: pos-local-only-pos-local-only-pos-local-only
+      APP_ORIGIN: http://localhost:${APP_PORT:-3000}
+      SMS_PROVIDER: log # รหัส SMS อยู่ใน docker compose logs app
+      OTP_DAILY_LIMIT: 1000
     ports: ["127.0.0.1:${APP_PORT:-3000}:3000"]
     depends_on:
       migrate: { condition: service_completed_successfully }

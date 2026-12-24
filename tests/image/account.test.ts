@@ -1,0 +1,716 @@
+import { randomUUID } from 'node:crypto';
+import { hashPin, meSchema, registerListSchema, staffListSchema, verifyPin } from '@pos/core';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createAuthDatabase } from '../../apps/api/src/platform/index.ts';
+import { Client, createHelpers, newPhone, newShop, ownerPin, startApp } from './account-client.ts';
+import { databaseUrl, queryAs } from './database.ts';
+
+const server = startApp();
+const { app, sms } = server;
+const { lastCode, signIn, openShop, newCode, enroll } = createHelpers(server);
+afterAll(server.close);
+
+const admin = <Row extends object>(sql: string, values: unknown[] = []) =>
+  queryAs<Row & Record<string, unknown>>('pos', 'pos', sql, values);
+const wrongCode = (code: string) => (code === '000000' ? '111111' : '000000');
+
+describe('สมัครและสร้างร้าน', () => {
+  it('สมัครด้วยเบอร์โทร สร้างร้าน แล้วมีจุดคิดเงินและเจ้าของพร้อมใช้', async () => {
+    const { owner, shopId } = await openShop();
+    const me = meSchema.parse((await owner.get('/v1/me')).body);
+    expect(me).toMatchObject({ device: null, owner: { method: 'otp', shop: { id: shopId } } });
+    const { registers } = registerListSchema.parse((await owner.get('/v1/registers')).body);
+    expect(registers).toMatchObject([{ code: '01', device: null }]);
+    const { staff } = staffListSchema.parse((await owner.get('/v1/staff')).body);
+    expect(staff).toMatchObject([{ role: 'owner', name: newShop.owner_name }]);
+  });
+
+  it('ร้านที่จด VAT เก็บข้อมูลผู้เสียภาษี และเริ่มใช้วันนี้ตามเวลาไทย', async () => {
+    const owner = new Client(app);
+    await signIn(owner, newPhone());
+    const vat = {
+      registered: true,
+      legal_name: 'บริษัท สมมติ จำกัด',
+      tax_id: '1234567890121',
+      address: 'ที่อยู่สมมติ',
+    };
+    const { body } = await owner.post('/v1/shops', { ...newShop, vat });
+    const rows = await admin(
+      `SELECT vat_registered, tax_id, effective_from = (now() AT TIME ZONE 'Asia/Bangkok')::date AS today
+       FROM pos.shop_tax_profiles WHERE shop_id = $1`,
+      [body.id],
+    );
+    expect(rows).toEqual([{ vat_registered: true, tax_id: vat.tax_id, today: true }]);
+  });
+
+  it('กดสร้างพร้อมกันหลายครั้งได้ร้านเดียว', async () => {
+    const owner = new Client(app);
+    await signIn(owner, newPhone());
+    const replies = await Promise.all(
+      Array.from({ length: 5 }, () => owner.copy().post('/v1/shops', newShop)),
+    );
+    const created = replies.filter((reply) => reply.status === 201).map((reply) => reply.body.id);
+    expect(created.length).toBeGreaterThan(0);
+    expect(new Set(created).size).toBe(1);
+    expect((await owner.post('/v1/shops', newShop)).body.code).toBe('shop_exists');
+    const [row] = await admin(
+      `SELECT (SELECT count(*)::int FROM pos.registers WHERE shop_id = $1) AS registers,
+              (SELECT count(*)::int FROM pos.staff WHERE shop_id = $1) AS staff`,
+      [created[0]],
+    );
+    expect(row).toEqual({ registers: 1, staff: 1 });
+  });
+
+  it('ระบบล่มระหว่างสร้างร้าน แล้วทำต่อได้ร้านเดิมกับ PIN ที่กรอกล่าสุด', async () => {
+    const phone = newPhone();
+    let failures = 0;
+    const real = createAuthDatabase(databaseUrl('pos_auth'), () => {});
+    const flaky = startApp({
+      auth: {
+        ...real,
+        withAuth: (work) =>
+          real.withAuth((tx) =>
+            work({
+              query: ((sql: string, ...rest: unknown[]) => {
+                if (sql.includes('INSERT INTO auth.memberships') && failures++ === 0) {
+                  return Promise.reject(new Error('ล่ม'));
+                }
+                return Reflect.apply(tx.query, tx, [sql, ...rest]);
+              }) as typeof tx.query,
+            }),
+          ),
+      },
+    });
+    const owner = new Client(flaky.app);
+    await createHelpers(flaky).signIn(owner, phone);
+    expect((await owner.post('/v1/shops', newShop)).status).toBe(500);
+    expect((await owner.get('/v1/me')).body.owner.shop).toBeNull();
+    const again = await owner.post('/v1/shops', { ...newShop, name: 'ชื่อใหม่', pin: '937104' });
+    expect(again.status).toBe(201);
+    const rows = await admin<{ shop_id: string; name: string; pin_hash: string }>(
+      `SELECT g.shop_id, s.name, p.pin_hash FROM auth.accounts a
+       JOIN auth.shop_signups g ON g.account_id = a.id
+       JOIN pos.shops s ON s.id = g.shop_id JOIN pos.staff p ON p.shop_id = s.id
+       WHERE a.phone_e164 = $1`,
+      [`+66${phone.slice(1)}`],
+    );
+    expect(rows).toMatchObject([{ shop_id: again.body.id, name: 'ชื่อใหม่' }]);
+    expect(await verifyPin('937104', rows[0]?.pin_hash ?? '')).toBe(true);
+    await flaky.close();
+    await real.close();
+  });
+
+  it('ข้อมูลไม่ครบบอกจุดที่ผิดเป็นภาษาไทย และไม่สร้างร้าน', async () => {
+    const owner = new Client(app);
+    await signIn(owner, newPhone());
+    for (const bad of [{ pin: '123456' }, { name: ' ' }, { business_type: 'restaurant' }]) {
+      const reply = await owner.post('/v1/shops', { ...newShop, ...bad });
+      expect(reply.status).toBe(400);
+      expect(reply.body.message).toMatch(/[ก-๙]/);
+    }
+    expect((await owner.get('/v1/me')).body.owner.shop).toBeNull();
+  });
+});
+
+describe('รหัส SMS', () => {
+  const request = async (client = new Client(app), phone = newPhone()) => {
+    const { body } = await client.post('/v1/auth/otp', { phone });
+    return { client, phone, challenge_id: body.challenge_id as string, code: lastCode() };
+  };
+  const verify = (client: Client, challenge_id: string, code: string) =>
+    client.post('/v1/auth/otp/verify', { challenge_id, code });
+  /** ข้ามเวลารอหนึ่งนาที */
+  const skipCooldown = () =>
+    admin(`DELETE FROM auth.rate_limits WHERE expires_at <= now() + interval '1 minute'`);
+
+  it('ใช้ได้ครั้งเดียว แม้ส่งพร้อมกัน', async () => {
+    const { client, challenge_id, code } = await request();
+    const replies = await Promise.all(
+      Array.from({ length: 5 }, () => verify(client.copy(), challenge_id, code)),
+    );
+    expect(replies.filter((reply) => reply.status === 200)).toHaveLength(1);
+    expect((await verify(client, challenge_id, code)).body.code).toBe('otp_expired');
+  });
+
+  it('หมดอายุใน 5 นาที', async () => {
+    const { client, challenge_id, code } = await request();
+    const [row] = await admin(
+      `UPDATE auth.otp_challenges SET expires_at = now()
+       WHERE id = $1 RETURNING extract(epoch FROM created_at + interval '5 minutes' - now()) > 0 AS fresh`,
+      [challenge_id],
+    );
+    expect(row).toEqual({ fresh: true });
+    expect((await verify(client, challenge_id, code)).body.code).toBe('otp_expired');
+  });
+
+  it('ใส่ผิด 5 ครั้งแล้วรหัสที่ถูกก็ใช้ไม่ได้ แม้ลองพร้อมกัน', async () => {
+    const { client, challenge_id, code } = await request();
+    const replies = await Promise.all(
+      Array.from({ length: 12 }, () => verify(client, challenge_id, wrongCode(code))),
+    );
+    expect(replies.filter((reply) => reply.body.code === 'otp_wrong')).toHaveLength(5);
+    expect((await verify(client, challenge_id, code)).body.code).toBe('otp_expired');
+  });
+
+  it('ขอรหัสใหม่แล้วจำนวนที่ใส่ผิดไม่เริ่มนับใหม่', async () => {
+    const phone = newPhone();
+    for (let round = 0; round < 4; round += 1) {
+      const { client, challenge_id, code } = await request(new Client(app), phone);
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await verify(client, challenge_id, wrongCode(code));
+      }
+      await skipCooldown();
+    }
+    const { client, challenge_id, code } = await request(new Client(app), phone);
+    expect((await verify(client, challenge_id, code)).body.code).toBe('otp_limit');
+  });
+
+  it('ขอซ้ำใน 1 นาทีไม่ได้ และเกิน 5 ครั้งต่อชั่วโมงไม่ได้', async () => {
+    const phone = newPhone();
+    const before = sms.length;
+    const again = async () =>
+      (await new Client(app).post('/v1/auth/otp', { phone })).body.code ?? 'sent';
+    expect([await again(), await again()]).toEqual(['sent', 'otp_cooldown']);
+    for (let sent = 1; sent < 5; sent += 1) {
+      await skipCooldown();
+      expect(await again()).toBe('sent');
+    }
+    await skipCooldown();
+    expect(await again()).toBe('otp_limit');
+    expect(sms.length - before).toBe(5);
+  });
+
+  it('จำกัดต่อ IP และต่อทั้งระบบ', async () => {
+    const client = new Client(app);
+    const codes = [];
+    for (let i = 0; i < 31; i += 1) {
+      codes.push((await client.post('/v1/auth/otp', { phone: newPhone() })).body.code ?? 'sent');
+    }
+    expect(codes.slice(-2)).toEqual(['sent', 'otp_limit']);
+
+    await admin('DELETE FROM auth.rate_limits');
+    const small = startApp({ otpDailyLimit: 2 });
+    const replies = [];
+    for (let i = 0; i < 3; i += 1) {
+      const phone = newPhone();
+      replies.push((await new Client(small.app).post('/v1/auth/otp', { phone })).status);
+    }
+    expect(replies).toEqual([200, 200, 429]);
+    expect(small.log.join('')).toContain('daily otp limit reached');
+    await small.close();
+  });
+
+  it('ส่ง SMS ไม่สำเร็จแล้วบอกตามจริง และขอใหม่ได้ทันที', async () => {
+    let broken = true;
+    const flaky = startApp({
+      sendSms: async () => {
+        if (broken) throw new Error('ผู้ให้บริการไม่ตอบ');
+      },
+    });
+    const client = new Client(flaky.app);
+    const phone = newPhone();
+    expect((await client.post('/v1/auth/otp', { phone })).body.code).toBe('sms_failed');
+    broken = false;
+    expect((await client.post('/v1/auth/otp', { phone })).status).toBe(200);
+    await flaky.close();
+  });
+
+  it('เบอร์ที่มีบัญชีกับไม่มีบัญชีได้คำตอบแบบเดียวกัน', async () => {
+    const { phone } = await openShop();
+    await skipCooldown();
+    const known = await new Client(app).post('/v1/auth/otp', { phone });
+    const unknown = await new Client(app).post('/v1/auth/otp', { phone: newPhone() });
+    expect([known.status, Object.keys(known.body)]).toEqual([
+      unknown.status,
+      Object.keys(unknown.body),
+    ]);
+  });
+
+  it('บัญชีที่ถูกปิดเข้าใหม่ไม่ได้ และ session เดิมใช้ไม่ได้ทันที', async () => {
+    const { phone, owner } = await openShop();
+    await admin('UPDATE auth.accounts SET disabled_at = now() WHERE phone_e164 = $1', [
+      `+66${phone.slice(1)}`,
+    ]);
+    expect((await owner.get('/v1/staff')).status).toBe(401);
+    await skipCooldown();
+    expect((await signIn(new Client(app), phone)).body.code).toBe('account_disabled');
+  });
+});
+
+describe('session และคุกกี้', () => {
+  it('สคริปต์ในหน้าอ่านไม่ได้ และเว็บอื่นใช้แทนไม่ได้', async () => {
+    const { setCookie } = await signIn(new Client(app), newPhone());
+    expect(setCookie).toHaveLength(1);
+    expect(setCookie[0]).toMatch(/^__Host-pos_session=[\w-]{43}; Path=\/; Max-Age=2592000; /);
+    for (const flag of ['Secure', 'HttpOnly', 'SameSite=Strict']) {
+      expect(setCookie[0]).toContain(flag);
+    }
+  });
+
+  it('ออกจากระบบแล้ว token เดิมใช้ไม่ได้', async () => {
+    const { owner } = await openShop();
+    const stolen = owner.copy();
+    await owner.post('/v1/auth/logout');
+    expect(owner.cookies.size).toBe(0);
+    expect((await stolen.get('/v1/staff')).status).toBe(401);
+  });
+
+  it('หมดอายุแล้วใช้ไม่ได้', async () => {
+    const { owner, shopId } = await openShop();
+    await admin(
+      `UPDATE auth.sessions SET expires_at = now() WHERE account_id =
+         (SELECT account_id FROM auth.memberships WHERE shop_id = $1)`,
+      [shopId],
+    );
+    expect((await owner.get('/v1/staff')).body.code).toBe('owner_required');
+  });
+});
+
+describe('จับคู่เครื่อง', () => {
+  it('ใช้รหัสได้ครั้งเดียว แม้หลายเครื่องส่งพร้อมกัน', async () => {
+    const { owner, registerId, shopId } = await openShop();
+    const code = await newCode(owner, registerId);
+    const replies = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        new Client(app).post('/v1/devices/enroll', { code, label: `เครื่อง ${i}` }),
+      ),
+    );
+    expect(replies.map((reply) => reply.status).sort()).toEqual([201, 400, 400, 400, 400]);
+    expect(replies.find((reply) => reply.status === 201)?.body).toMatchObject({
+      shop_id: shopId,
+      register_id: registerId,
+    });
+  });
+
+  it('รหัสหมดอายุใน 10 นาที และรหัสใหม่ทำให้รหัสเก่าของจุดเดิมใช้ไม่ได้', async () => {
+    const { owner, registerId } = await openShop();
+    const old = await newCode(owner, registerId);
+    const fresh = await newCode(owner, registerId);
+    const enrollWith = (code: string) =>
+      new Client(app).post('/v1/devices/enroll', { code, label: 'ก' });
+    expect((await enrollWith(old)).body.code).toBe('code_wrong');
+    const [row] = await admin(
+      `UPDATE auth.device_enrollments SET expires_at = now()
+       WHERE register_id = $1 AND used_at IS NULL
+       RETURNING expires_at <= now() + interval '10 minutes' AS short`,
+      [registerId],
+    );
+    expect(row).toEqual({ short: true });
+    expect((await enrollWith(fresh)).body.code).toBe('code_wrong');
+  });
+
+  it('ใส่ผิดเกิน 10 ครั้งแล้วรหัสที่ถูกก็ใช้ไม่ได้', async () => {
+    const { owner, registerId } = await openShop();
+    const code = await newCode(owner, registerId);
+    const guesser = new Client(app);
+    const wrong = code === '00000000' ? '11111111' : '00000000';
+    for (let i = 0; i < 10; i += 1) {
+      await guesser.post('/v1/devices/enroll', { code: wrong, label: 'ก' });
+    }
+    const reply = await guesser.post('/v1/devices/enroll', { code, label: 'ก' });
+    expect(reply.body.code).toBe('code_limit');
+  });
+
+  it('เครื่องใหม่แทนเครื่องเดิมทันที และเครื่องเดิมรู้ว่าถูกถอด', async () => {
+    const { owner, registerId } = await openShop();
+    const first = await enroll(owner, registerId);
+    await newCode(owner, registerId);
+    expect((await first.device.get('/v1/device')).status, 'ยังไม่มีใครใช้รหัส').toBe(200);
+    const second = await enroll(owner, registerId);
+    expect((await first.device.get('/v1/device')).body.code).toBe('device_revoked');
+    expect((await first.device.get('/v1/me')).body.device.status).toBe('revoked');
+    expect((await second.device.get('/v1/device')).body.device.id).toBe(second.deviceId);
+    const { body } = await owner.get('/v1/registers');
+    expect(body.registers[0].device.id).toBe(second.deviceId);
+    expect((await first.device.post('/v1/devices/enroll', { code: '1', label: 'ก' })).status).toBe(
+      400,
+    );
+  });
+
+  it('จับคู่เข้าจุดเดียวกันพร้อมกันสองทาง เหลือเครื่องที่ใช้ได้เครื่องเดียว', async () => {
+    const { owner, registerId, phone } = await openShop();
+    const code = await newCode(owner, registerId);
+    await admin('DELETE FROM auth.rate_limits');
+    const tablet = new Client(app);
+    await signIn(tablet, phone);
+    const devices = [new Client(app), tablet];
+    const replies = await Promise.all([
+      devices[0]?.post('/v1/devices/enroll', { code, label: 'ก' }),
+      devices[1]?.post('/v1/devices/enroll', { register_id: registerId, label: 'ข' }),
+    ]);
+    expect(replies.map((reply) => reply?.status)).toEqual([201, 201]);
+    const statuses = await Promise.all(
+      devices.map(async (device) => (await device.get('/v1/device')).status),
+    );
+    expect(statuses.sort()).toEqual([200, 401]);
+  });
+
+  it('ถอดเครื่องแล้วคำขอถัดไปถูกปฏิเสธ รวมถึงสิทธิ์เจ้าของที่เปิดค้างบนเครื่องนั้น', async () => {
+    const { owner, registerId, ownerId } = await openShop();
+    const { device, deviceId } = await enroll(owner, registerId);
+    await device.post('/v1/auth/pin', { staff_id: ownerId, pin: ownerPin });
+    expect((await device.get('/v1/staff')).status).toBe(200);
+    expect((await owner.post(`/v1/devices/${deviceId}/revoke`)).status).toBe(200);
+    expect((await owner.post(`/v1/devices/${deviceId}/revoke`)).status, 'กดซ้ำได้').toBe(200);
+    expect((await device.get('/v1/device')).status).toBe(401);
+    expect((await device.get('/v1/staff')).status).toBe(401);
+  });
+
+  it('เจ้าของใช้เครื่องตัวเองเป็นเครื่องขาย แล้วสิทธิ์เจ้าของในเครื่องนั้นจบทันที', async () => {
+    const { owner, registerId } = await openShop();
+    const stolen = owner.copy();
+    const reply = await owner.post('/v1/devices/enroll', { register_id: registerId, label: 'ก' });
+    expect(reply.status).toBe(201);
+    expect((await owner.get('/v1/me')).body).toMatchObject({
+      device: { status: 'active' },
+      owner: null,
+    });
+    expect((await stolen.get('/v1/staff')).status, 'token เดิม').toBe(401);
+    expect(
+      (await owner.post('/v1/devices/enroll', { code: '12345678', label: 'ก' })).body.code,
+    ).toBe('device_enrolled');
+  });
+
+  it('เพิ่มจุดคิดเงินพร้อมกันได้เลขไม่ซ้ำ', async () => {
+    const { owner } = await openShop();
+    const replies = await Promise.all(
+      Array.from({ length: 4 }, (_, i) => owner.post('/v1/registers', { name: `จุด ${i}` })),
+    );
+    expect(replies.map((reply) => reply.body.code).sort()).toEqual(['02', '03', '04', '05']);
+  });
+
+  it('เครื่องได้ข้อมูลที่ใช้ตรวจ PIN ตอนไม่มีเน็ต', async () => {
+    const { owner, registerId } = await openShop();
+    await owner.post('/v1/staff', { name: 'คนขาย', pin: '4829' });
+    const { device } = await enroll(owner, registerId);
+    const { body } = await device.get('/v1/device');
+    expect(body.register).toMatchObject({ id: registerId, code: '01' });
+    expect(body.staff.map((person: { role: string }) => person.role)).toEqual(['owner', 'cashier']);
+    expect(await verifyPin(ownerPin, body.staff[0].pin_hash)).toBe(true);
+    expect(await verifyPin('4829', body.staff[1].pin_hash)).toBe(true);
+  });
+});
+
+describe('PIN เจ้าของบนเครื่องขาย', () => {
+  const pinAt = (device: Client, staff_id: string, pin: string) =>
+    device.post('/v1/auth/pin', { staff_id, pin });
+  const wrong = '000000';
+
+  it('เปิดงานประจำวันได้ 30 นาที แต่จับคู่เครื่องและแก้ PIN เจ้าของไม่ได้', async () => {
+    const { owner, registerId, ownerId } = await openShop();
+    const { device } = await enroll(owner, registerId);
+    const reply = await pinAt(device, ownerId, ownerPin);
+    expect(reply.setCookie[0]).toContain('Max-Age=1800;');
+    expect((await device.post('/v1/staff', { name: 'คนขาย', pin: '4829' })).status).toBe(201);
+    const blocked = [
+      await device.post('/v1/registers', { name: 'จุดใหม่' }),
+      await device.post('/v1/devices/enrollment-codes', { register_id: registerId }),
+      await device.patch(`/v1/staff/${ownerId}`, { pin: '937104' }),
+    ];
+    expect(blocked.map((item) => item.body.code)).toEqual(Array(3).fill('otp_required'));
+  });
+
+  it('token ของ PIN ใช้ได้เฉพาะคู่กับเครื่องเดิม และ PIN ใช้จากเครื่องที่ไม่ได้จับคู่ไม่ได้', async () => {
+    const { owner, registerId, ownerId } = await openShop();
+    const { device } = await enroll(owner, registerId);
+    await pinAt(device, ownerId, ownerPin);
+    const thief = new Client(app);
+    thief.cookies.set('__Host-pos_session', device.cookies.get('__Host-pos_session') ?? '');
+    expect((await thief.get('/v1/staff')).status).toBe(401);
+    expect((await pinAt(new Client(app), ownerId, ownerPin)).body.code).toBe('device_required');
+  });
+
+  it('ผิด 5 ครั้งพัก 1 นาที แม้ยิงพร้อมกัน และครบ 20 ครั้งต้องใช้ SMS', async () => {
+    const { owner, registerId, ownerId, phone } = await openShop();
+    const { device } = await enroll(owner, registerId);
+    const burst = await Promise.all(
+      Array.from({ length: 12 }, () => pinAt(device, ownerId, wrong)),
+    );
+    expect(burst.filter((reply) => reply.body.code === 'pin_wrong')).toHaveLength(5);
+    expect((await pinAt(device, ownerId, ownerPin)).body.code).toBe('pin_pause');
+
+    const skipPause = () => admin('DELETE FROM auth.rate_limits WHERE hits = 1');
+    for (let round = 0; round < 3; round += 1) {
+      await skipPause();
+      for (let i = 0; i < 5; i += 1) await pinAt(device, ownerId, wrong);
+    }
+    await skipPause();
+    expect((await pinAt(device, ownerId, ownerPin)).body.code).toBe('pin_limit');
+
+    // ตั้ง PIN ใหม่ด้วย SMS บนเครื่องเดิม แล้วใช้ PIN ใหม่ได้ทันที
+    expect((await signIn(device, phone)).status).toBe(200);
+    expect((await device.patch(`/v1/staff/${ownerId}`, { pin: '937104' })).status).toBe(200);
+    expect((await pinAt(device, ownerId, '937104')).status).toBe(200);
+  });
+
+  it('ใส่ถูกไม่นับเป็นครั้งที่ผิด', async () => {
+    const { owner, registerId, ownerId } = await openShop();
+    const { device } = await enroll(owner, registerId);
+    for (let i = 0; i < 11; i += 1) {
+      expect((await pinAt(device, ownerId, ownerPin)).status).toBe(200);
+    }
+  });
+
+  it('PIN คนขายเปิดสิทธิ์เจ้าของไม่ได้', async () => {
+    const { owner, registerId } = await openShop();
+    const { body: cashier } = await owner.post('/v1/staff', { name: 'คนขาย', pin: '4829' });
+    const { device } = await enroll(owner, registerId);
+    expect((await pinAt(device, cashier.id, '482900')).body.code).toBe('pin_wrong');
+  });
+});
+
+describe('ลืม PIN และพนักงาน', () => {
+  it('เจ้าของยืนยันด้วย SMS บนเครื่องขายได้ 30 นาที ส่วนเบอร์ร้านอื่นใช้ไม่ได้', async () => {
+    const { owner, registerId, phone } = await openShop();
+    const other = await openShop();
+    const { device } = await enroll(owner, registerId);
+    await admin('DELETE FROM auth.rate_limits');
+    expect((await signIn(device, other.phone)).body.code).toBe('other_shop');
+    expect((await device.get('/v1/me')).body.owner).toBeNull();
+    const reply = await signIn(device, phone);
+    expect(reply.setCookie[0]).toContain('Max-Age=1800;');
+    expect((await device.get('/v1/me')).body.owner).toMatchObject({ method: 'otp' });
+    const stranger = newPhone();
+    expect((await signIn(device, stranger)).body.code).toBe('other_shop');
+    expect(
+      await admin('SELECT 1 FROM auth.accounts WHERE phone_e164 = $1', [`+66${stranger.slice(1)}`]),
+    ).toEqual([]);
+  });
+
+  it('เปลี่ยน PIN เจ้าของแล้วสิทธิ์ที่เปิดด้วย PIN เก่าจบทันที', async () => {
+    const { owner, registerId, ownerId } = await openShop();
+    const { device } = await enroll(owner, registerId);
+    await device.post('/v1/auth/pin', { staff_id: ownerId, pin: ownerPin });
+    await owner.patch(`/v1/staff/${ownerId}`, { pin: '937104' });
+    expect((await device.get('/v1/staff')).status).toBe(401);
+  });
+
+  it('PIN ต้องยาวตามบทบาท เลิกใช้คนขายได้ แต่เลิกใช้เจ้าของไม่ได้', async () => {
+    const { owner, ownerId } = await openShop();
+    const { body: cashier } = await owner.post('/v1/staff', { name: 'คนขาย', pin: '4829' });
+    const change = (id: string, body: object) => owner.patch(`/v1/staff/${id}`, body);
+    expect((await change(cashier.id, { pin: '482915' })).status).toBe(400);
+    expect((await change(ownerId, { pin: '4829' })).status).toBe(400);
+    expect((await change(ownerId, { archived: true })).body.code).toBe('last_owner');
+    expect((await change(cashier.id, { name: 'ชื่อใหม่', pin: '7316' })).body.name).toBe('ชื่อใหม่');
+    expect((await change(cashier.id, { archived: true })).status).toBe(200);
+    expect((await change(cashier.id, { name: 'ข' })).status).toBe(404);
+    expect((await owner.get('/v1/staff')).body.staff).toHaveLength(1);
+  });
+});
+
+it('ทุกการเปลี่ยนพนักงาน PIN เครื่อง และจุดคิดเงินมีประวัติ โดยไม่มี PIN', async () => {
+  const { owner, registerId, ownerId, shopId } = await openShop();
+  const { body: cashier } = await owner.post('/v1/staff', { name: 'คนขาย', pin: '4829' });
+  await owner.patch(`/v1/staff/${cashier.id}`, { pin: '7316' });
+  await owner.patch(`/v1/staff/${cashier.id}`, { archived: true });
+  await owner.post('/v1/registers', { name: 'จุดใหม่' });
+  const { deviceId } = await enroll(owner, registerId);
+  await owner.post(`/v1/devices/${deviceId}/revoke`);
+  const logs = await admin<{ action: string }>(
+    'SELECT * FROM pos.audit_logs WHERE shop_id = $1 ORDER BY id',
+    [shopId],
+  );
+  expect(logs.map((entry) => entry.action)).toEqual([
+    'shop.create',
+    'staff.create',
+    'staff.update',
+    'staff.archive',
+    'register.create',
+    'device.enroll',
+    'device.revoke',
+  ]);
+  expect(logs.every((entry) => entry.actor_staff_id === ownerId)).toBe(true);
+  const text = JSON.stringify(logs);
+  for (const secret of ['4829', '7316', 'pbkdf2']) expect(text).not.toContain(secret);
+});
+
+describe('ใครเรียก API ไหนได้', () => {
+  type Shop = Awaited<ReturnType<typeof openShop>> & { cashierId: string; deviceId: string };
+  let own: Shop;
+  let other: Shop;
+  let clients: Record<'nobody' | 'device' | 'pin' | 'otp', Client>;
+
+  beforeAll(async () => {
+    const prepare = async () => {
+      const shop = await openShop();
+      const { body } = await shop.owner.post('/v1/staff', { name: 'คนขายลับ', pin: '4829' });
+      const { device, deviceId } = await enroll(shop.owner, shop.registerId);
+      return { ...shop, cashierId: body.id as string, deviceId, device };
+    };
+    const mine = await prepare();
+    own = mine;
+    other = await prepare();
+    const pin = mine.device.copy();
+    await pin.post('/v1/auth/pin', { staff_id: mine.ownerId, pin: ownerPin });
+    clients = { nobody: new Client(app), device: mine.device, pin, otp: mine.owner };
+  });
+
+  /** คำขอที่ถูกต้องแต่ชี้ไปที่ข้อมูลของร้านที่ให้มา API ใหม่ต้องเพิ่มที่นี่ */
+  const requests: Record<string, (target: Shop) => [url: string, payload?: object]> = {
+    'POST /v1/auth/otp': () => ['/v1/auth/otp', { phone: newPhone() }],
+    'POST /v1/auth/otp/verify': () => [
+      '/v1/auth/otp/verify',
+      { challenge_id: randomUUID(), code: '482915' },
+    ],
+    'POST /v1/auth/pin': (shop) => ['/v1/auth/pin', { staff_id: shop.ownerId, pin: ownerPin }],
+    'POST /v1/auth/logout': () => ['/v1/auth/logout'],
+    'GET /v1/me': () => ['/v1/me'],
+    'POST /v1/shops': (shop) => ['/v1/shops', { ...newShop, shop_id: shop.shopId }],
+    'GET /v1/registers': (shop) => [`/v1/registers?shop_id=${shop.shopId}`],
+    'POST /v1/registers': (shop) => ['/v1/registers', { name: 'จุด', shop_id: shop.shopId }],
+    'POST /v1/devices/enrollment-codes': (shop) => [
+      '/v1/devices/enrollment-codes',
+      { register_id: shop.registerId },
+    ],
+    'POST /v1/devices/enroll': (shop) => [
+      '/v1/devices/enroll',
+      { register_id: shop.registerId, label: 'ก' },
+    ],
+    'POST /v1/devices/:id/revoke': (shop) => [`/v1/devices/${shop.deviceId}/revoke`],
+    'GET /v1/device': (shop) => [`/v1/device?shop_id=${shop.shopId}`],
+    'GET /v1/staff': (shop) => [`/v1/staff?shop_id=${shop.shopId}`],
+    'POST /v1/staff': (shop) => ['/v1/staff', { name: 'ใหม่', pin: '4829', shop_id: shop.shopId }],
+    'PATCH /v1/staff/:id': (shop) => [`/v1/staff/${shop.cashierId}`, { name: 'ถูกแก้' }],
+  };
+  // Fastify เพิ่ม HEAD ให้ทุก GET และใช้ตัวตรวจสิทธิ์เดียวกัน
+  const routes = () => app.apiRoutes.filter((route) => route.method !== 'HEAD');
+  const call = (client: Client, key: string, target: Shop) => {
+    const [url, payload] = requests[key]?.(target) ?? [''];
+    return client.copy().send(key.split(' ')[0] ?? '', url, payload);
+  };
+
+  it('ทุก API มีคำขอทดสอบ', () => {
+    const keys = routes().map((route) => `${route.method} ${route.url}`);
+    expect(keys.sort()).toEqual(Object.keys(requests).sort());
+  });
+
+  it('ใช้ข้อมูลของอีกร้านไม่ได้ ไม่ว่าด้วยตัวตนใด', async () => {
+    const snapshot = () =>
+      Promise.all(
+        ['staff', 'registers', 'devices', 'audit_logs'].map((table) =>
+          admin(`SELECT * FROM pos.${table} WHERE shop_id = $1 ORDER BY id`, [other.shopId]),
+        ),
+      );
+    const before = await snapshot();
+    const secrets = [
+      other.shopId,
+      other.registerId,
+      other.ownerId,
+      other.cashierId,
+      other.deviceId,
+    ];
+    // logout ไม่รับข้อมูลใด และ enroll จบ session จึงทำท้ายสุด
+    const last = 'POST /v1/devices/enroll';
+    const keys = Object.keys(requests).filter(
+      (key) => key !== last && key !== 'POST /v1/auth/logout',
+    );
+    for (const client of Object.values(clients)) {
+      for (const key of [...keys, last]) {
+        const { body } = await call(client, key, other);
+        for (const secret of secrets) expect(JSON.stringify(body), key).not.toContain(secret);
+      }
+    }
+    expect(await snapshot()).toEqual(before);
+    expect((await other.owner.get('/v1/staff')).status, 'อีกร้านยังใช้ได้').toBe(200);
+  });
+
+  it('แต่ละตัวตนผ่านเฉพาะ API ที่ประกาศไว้', async () => {
+    const allowed = {
+      public: ['nobody', 'device', 'pin', 'otp'],
+      account: ['otp'],
+      device: ['device', 'pin'],
+      owner: ['pin', 'otp'],
+      'owner-otp': ['otp'],
+    };
+    const denied = ['owner_required', 'device_required', 'otp_required'];
+    // ถอดเครื่องทำท้ายสุด เพราะข้ออื่นต้องใช้เครื่องนี้
+    const isRevoke = (route: { url: string }) => Number(route.url.endsWith('/revoke'));
+    const order = routes()
+      .filter((route) => route.access !== 'public')
+      .sort((a, b) => isRevoke(a) - isRevoke(b));
+    for (const { method, url, access } of order) {
+      // การใส่ PIN จบ session เดิม จึงเปิดใหม่ก่อนทุกข้อ
+      const signedIn = await clients.pin.post('/v1/auth/pin', {
+        staff_id: own.ownerId,
+        pin: ownerPin,
+      });
+      expect(signedIn.status).toBe(200);
+      for (const [who, client] of Object.entries(clients)) {
+        const { body } = await call(client, `${method} ${url}`, own);
+        const passed = !denied.includes(body.code);
+        expect(passed, `${who} เรียก ${method} ${url} ได้ ${body.code ?? 'ผ่าน'}`).toBe(
+          allowed[access].includes(who),
+        );
+      }
+    }
+  });
+});
+
+describe('บทบาทฐานข้อมูลของบัญชี', () => {
+  it.each(['pos', 'pos_owner', 'pos_app', 'pos_billing'] as const)(
+    'รับเฉพาะ pos_auth ไม่รับ %s',
+    async (role) => {
+      const database = createAuthDatabase(databaseUrl(role), () => {});
+      await expect(database.ping()).rejects.toThrow('pos_auth');
+      await database.close();
+    },
+  );
+
+  it('ต่อฐานบัญชีไม่ได้แล้วระบบไม่พร้อมรับงาน', async () => {
+    const broken = startApp({
+      auth: createAuthDatabase(databaseUrl('pos_app'), () => {}),
+    });
+    expect((await broken.app.inject('/readyz')).statusCode).toBe(503);
+    await broken.close();
+  });
+
+  it('ลบบัญชี session หรือ token ของเครื่องไม่ได้', async () => {
+    const rows = await admin<{ name: string }>(
+      `SELECT relname AS name FROM pg_class WHERE relnamespace = 'auth'::regnamespace
+         AND relkind = 'r' AND has_table_privilege('pos_auth', oid, 'DELETE') ORDER BY 1`,
+    );
+    expect(rows.map((row) => row.name)).toEqual([
+      'device_enrollments',
+      'otp_challenges',
+      'rate_limits',
+    ]);
+  });
+});
+
+it('ฐานข้อมูลและ log ไม่มีเบอร์ รหัส หรือ token ที่อ่านได้', async () => {
+  const { owner, registerId, ownerId, phone } = await openShop();
+  const otp = lastCode();
+  const code = await newCode(owner, registerId);
+  const device = new Client(app);
+  await device.post('/v1/devices/enroll', { code, label: 'ก' });
+  await device.post('/v1/auth/pin', { staff_id: ownerId, pin: ownerPin });
+  await owner.get(`/v1/staff?phone=${phone}`);
+  const tokens = [...owner.cookies.values(), ...device.cookies.values()];
+  expect(tokens).toHaveLength(3);
+
+  const log = server.log.join('');
+  expect(log).toContain('/v1/auth/otp');
+  const international = `+66${phone.slice(1)}`;
+  for (const secret of [phone, international, `"${otp}"`, code, ownerPin, ...tokens]) {
+    expect(log).not.toContain(secret);
+  }
+  const stored = await admin<{ row: string }>(
+    `SELECT to_jsonb(t)::text AS row FROM auth.rate_limits t
+     UNION ALL SELECT to_jsonb(t)::text FROM auth.sessions t
+     UNION ALL SELECT to_jsonb(t)::text FROM auth.device_enrollments t
+     UNION ALL SELECT to_jsonb(t)::text FROM auth.device_credentials t`,
+  );
+  const text = stored.map(({ row }) => row).join('');
+  for (const secret of [phone, international, code, ...tokens]) expect(text).not.toContain(secret);
+});
+
+it('hash ของ PIN ใช้จำนวนรอบเต็มเสมอ', async () => {
+  const { shopId } = await openShop();
+  const rows = await admin<{ pin_hash: string }>(
+    'SELECT pin_hash FROM pos.staff WHERE shop_id = $1',
+    [shopId],
+  );
+  expect(rows[0]?.pin_hash).toMatch(/^pbkdf2-sha256\$600000\$/);
+  expect(await verifyPin('4829', await hashPin('4829'))).toBe(true);
+});

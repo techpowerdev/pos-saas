@@ -1,15 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { type AccountOptions, logSms, registerAccount, type SendSms } from './account/index.ts';
 import {
-  type Database,
   loggerOptions,
   registerErrorHandlers,
   registerHealthRoutes,
+  registerSecurity,
 } from './platform/index.ts';
 
-type AppOptions = {
-  database: Database;
+type AppOptions = Omit<AccountOptions, 'sendSms'> & {
+  /** ถ้าไม่ระบุจะใช้ตัวส่งจำลองที่พิมพ์ออก log */
+  sendSms?: SendSms | undefined;
+  appOrigin: string;
+  trustedProxies?: string | undefined;
   logLevel: string;
   webDir?: string | undefined;
   /** ปลายทางของ log ใช้ในชุดทดสอบ */
@@ -30,15 +34,19 @@ function closeConnectionsWhenStopping(app: FastifyInstance): void {
   });
 }
 
-export function createApp({ database, logLevel, webDir, logStream }: AppOptions): FastifyInstance {
+export function createApp(options: AppOptions): FastifyInstance {
+  const { appOrigin, logLevel, logStream, sendSms, trustedProxies, webDir, ...account } = options;
   const logger = loggerOptions(logLevel);
   const app = Fastify({
     logger: logStream ? { ...logger, stream: logStream } : logger,
     genReqId: () => randomUUID(),
+    trustProxy: trustedProxies || false,
   });
   closeConnectionsWhenStopping(app);
   registerErrorHandlers(app);
-  registerHealthRoutes(app, database);
+  registerSecurity(app, appOrigin);
+  registerHealthRoutes(app, [account.database, account.auth]);
+  registerAccount(app, { ...account, sendSms: sendSms ?? logSms(app.log) });
   if (webDir) app.register(fastifyStatic, { root: webDir });
   return app;
 }

@@ -1,7 +1,7 @@
 import { apiErrorSchema } from '@pos/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';
-import type { Database } from './platform/index.ts';
+import type { AuthDatabase, Database } from './platform/index.ts';
 
 const healthy = { ping: async () => {} } as unknown as Database;
 const broken = {
@@ -15,7 +15,15 @@ afterEach(() => app.close());
 
 function start(database: Database) {
   const lines: string[] = [];
-  app = createApp({ database, logLevel: 'info', logStream: { write: (line) => lines.push(line) } });
+  app = createApp({
+    database,
+    auth: healthy as unknown as AuthDatabase,
+    authSecret: 'x'.repeat(32),
+    appOrigin: 'http://localhost',
+    otpDailyLimit: 1,
+    logLevel: 'info',
+    logStream: { write: (line) => lines.push(line) },
+  });
   return lines;
 }
 
@@ -103,5 +111,38 @@ describe('ปิดระบบ', () => {
     await inFlight;
     await app.close();
     expect(await (await response).json()).toEqual({ done: true });
+  });
+});
+
+describe('ความปลอดภัยของคำขอ', () => {
+  it('เส้นทางที่ลืมประกาศว่าใครใช้ได้ ทำให้ระบบไม่เริ่มทำงาน', () => {
+    start(healthy);
+    expect(() => app.get('/v1/forgotten', async () => ({}))).toThrow('/v1/forgotten');
+  });
+
+  it.each([undefined, 'https://evil.example', 'null'])('ไม่รับคำสั่งจากที่อื่น: %s', async (origin) => {
+    start(healthy);
+    for (const url of ['/v1/auth/logout', '/%761/auth/logout']) {
+      const response = await app.inject({ method: 'POST', url, headers: origin ? { origin } : {} });
+      expect(apiErrorSchema.parse(response.json()).code, url).toBe('wrong_origin');
+    }
+  });
+
+  it('รับเฉพาะ JSON เพราะเว็บอื่นส่งแบบอื่นได้โดยเบราว์เซอร์ไม่ถามก่อน', async () => {
+    start(healthy);
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp',
+      headers: { origin: 'http://localhost', 'content-type': 'text/plain' },
+      payload: '{"phone":"0800000001"}',
+    });
+    expect(response.statusCode).toBe(415);
+  });
+
+  it('หน้าเว็บใช้สคริปต์จากแอปเองเท่านั้น และคำตอบของ API ไม่ถูกเก็บ', async () => {
+    start(healthy);
+    const { headers } = await app.inject('/v1/me');
+    expect(headers['content-security-policy']).toContain("default-src 'self'");
+    expect(headers['cache-control']).toBe('no-store');
   });
 });

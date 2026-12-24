@@ -86,7 +86,7 @@ afterAll(() => Promise.all(openDatabases.map((database) => database.close())));
 
 it('กู้จากสำเนาสำรองแล้วข้อมูลตรงกันทุกตาราง', async () => {
   const restored = await fingerprint('tenant_restored');
-  expect(restored).toHaveLength(32 + 6 + 1 + 1);
+  expect(restored).toHaveLength(32 + 8 + 1 + 1);
   expect(restored).toEqual(await fingerprint('pos'));
 });
 

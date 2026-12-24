@@ -2,16 +2,38 @@ import { z } from 'zod';
 
 const databaseUrl = z.string().regex(/^postgres(ql)?:\/\//);
 
-const configSchema = z.object({
-  /** ต้องเป็นบทบาท pos_app เพราะเจ้าของตารางข้ามการแยกข้อมูลร้านได้ */
-  DATABASE_URL: databaseUrl,
-  HOST: z.string().min(1).default('0.0.0.0'),
-  PORT: z.coerce.number().int().min(0).max(65535).default(3000),
-  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
-  /** โฟลเดอร์ไฟล์หน้าเว็บที่ build แล้ว ตอนพัฒนาไม่ต้องตั้ง เพราะ Vite ส่งหน้าเว็บเอง */
-  WEB_DIR: z.string().min(1).optional(),
-  SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(20_000),
-});
+const localHosts = ['localhost', '127.0.0.1'];
+
+const configSchema = z
+  .object({
+    /** ต้องเป็นบทบาท pos_app เพราะเจ้าของตารางข้ามการแยกข้อมูลร้านได้ */
+    DATABASE_URL: databaseUrl,
+    HOST: z.string().min(1).default('0.0.0.0'),
+    PORT: z.coerce.number().int().min(0).max(65535).default(3000),
+    LOG_LEVEL: z
+      .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+      .default('info'),
+    /** โฟลเดอร์ไฟล์หน้าเว็บที่ build แล้ว ตอนพัฒนาไม่ต้องตั้ง เพราะ Vite ส่งหน้าเว็บเอง */
+    WEB_DIR: z.string().min(1).optional(),
+    SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(20_000),
+    /** ต้องเป็นบทบาท pos_auth */
+    AUTH_DATABASE_URL: databaseUrl,
+    /** กุญแจของรหัส SMS และรหัสจับคู่ เปลี่ยนแล้วรหัสที่ยังไม่ได้ใช้จะใช้ไม่ได้ */
+    AUTH_SECRET: z.string().min(32),
+    /** ที่อยู่ของแอปที่ผู้ใช้เปิด เช่น https://pos.example คำขอจากที่อื่นถูกปฏิเสธ */
+    APP_ORIGIN: z.url().refine((url) => URL.parse(url)?.origin === url),
+    /** log = ตัวส่งจำลอง ใช้ได้เฉพาะเครื่องตัวเอง */
+    SMS_PROVIDER: z.enum(['log']),
+    OTP_DAILY_LIMIT: z.coerce.number().int().positive(),
+    /** IP ของตัวกลางของโฮสต์ที่อยู่หน้า API เช่น 10.0.0.0/8 ถ้าไม่ตั้ง ผู้ใช้ทุกคนจะถูกนับเป็น IP เดียวกัน */
+    TRUSTED_PROXIES: z.string().min(1).optional(),
+  })
+  .refine(
+    (config) =>
+      config.SMS_PROVIDER !== 'log' ||
+      localHosts.some((host) => URL.parse(config.APP_ORIGIN)?.hostname === host),
+    { path: ['SMS_PROVIDER'] },
+  );
 
 const migrationConfigSchema = z.object({
   /** บทบาท pos_owner ต่อตรงกับฐานข้อมูล ไม่ผ่านตัวรวมการเชื่อมต่อ */

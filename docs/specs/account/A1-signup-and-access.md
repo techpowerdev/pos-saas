@@ -119,7 +119,7 @@ migration `0002` เพิ่มอย่างเดียว ไม่แก�
 
 - `npm run check:repo` เพิ่มกฎว่ามีเฉพาะกลุ่ม `account` ที่ใช้การเชื่อมต่อ `pos_auth` ได้
 - จับคู่สำเร็จแล้ว API ตอบรหัสร้าน เครื่อง และจุดคิดเงิน ให้ A3 เปิดฐานข้อมูลของเครื่องนั้น ข้อมูลพนักงานและจำนวนครั้งที่ใส่ PIN ผิดเก็บในฐานเดียวกัน งานที่รวมทีหลังเป็นคนต่อสองส่วนเข้าด้วยกัน เกณฑ์ข้อ 5 ส่วนไม่มีเน็ตจึงต้องมี A3 ก่อนรวม
-- ตัวแปรแวดล้อมใหม่: `AUTH_DATABASE_URL`, `AUTH_SECRET`, `APP_ORIGIN`, `SMS_PROVIDER`, `OTP_DAILY_LIMIT`, `TRUST_PROXY_HOPS`
+- ตัวแปรแวดล้อมใหม่: `AUTH_DATABASE_URL`, `AUTH_SECRET`, `APP_ORIGIN`, `SMS_PROVIDER`, `OTP_DAILY_LIMIT`, `TRUSTED_PROXIES`
 - เพิ่ม Content Security Policy ให้หน้าเว็บใช้สคริปต์จากแอปเองเท่านั้น
 
 ## กรณีผิดพลาด
