@@ -32,7 +32,7 @@ export function registerErrorHandlers(app: FastifyInstance): void {
     const status = error.statusCode ?? 500;
     const isClientError = status >= 400 && status < 500;
     if (!isClientError) request.log.error({ err: error }, 'request failed');
-    // ข้อความเดิมของ error อาจบอกโครงระบบ จึงไม่ส่งกลับไป ให้ใช้ requestId ค้นใน log
+    // ข้อความเดิมของ error อาจบอกโครงระบบ จึงไม่ส่งกลับไป ให้ใช้ request_id ค้นใน log
     const body: ApiError = isClientError
       ? { code: 'bad_request', message: 'ข้อมูลที่ส่งมาไม่ถูกต้อง', requestId: request.id }
       : { code: 'internal', message: 'ระบบขัดข้อง กรุณาลองใหม่อีกครั้ง', requestId: request.id };

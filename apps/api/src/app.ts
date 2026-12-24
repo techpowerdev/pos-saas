@@ -6,6 +6,7 @@ import {
   loggerOptions,
   registerErrorHandlers,
   registerHealthRoutes,
+  registerJsonFormat,
   registerSecurity,
 } from './platform/index.ts';
 
@@ -43,6 +44,7 @@ export function createApp(options: AppOptions): FastifyInstance {
     trustProxy: trustedProxies || false,
   });
   closeConnectionsWhenStopping(app);
+  registerJsonFormat(app);
   registerErrorHandlers(app);
   registerSecurity(app, appOrigin);
   registerHealthRoutes(app, [account.database, account.auth]);

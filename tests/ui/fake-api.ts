@@ -1,4 +1,12 @@
-import { type DeviceProfile, hashPin, type Me, type Register, type Staff } from '@pos/core';
+import {
+  type DeviceProfile,
+  fromJsonNames,
+  hashPin,
+  type Me,
+  type Register,
+  type Staff,
+  toJsonNames,
+} from '@pos/core';
 import type { BrowserContext, Route } from 'playwright';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -36,8 +44,11 @@ export class FakeApi {
     this.calls.push(path);
     const { status = 200, json } =
       this.overrides.get(path) ??
-      (await this.handle({ path, body: (request.postDataJSON() ?? {}) as Call['body'] }));
-    await route.fulfill({ status, json });
+      (await this.handle({
+        path,
+        body: fromJsonNames(request.postDataJSON() ?? {}) as Call['body'],
+      }));
+    await route.fulfill({ status, json: toJsonNames(json) });
   }
 
   static refuse(status: number, code: string, message: string): Reply {

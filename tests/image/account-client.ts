@@ -1,3 +1,4 @@
+import { fromJsonNames, toJsonNames } from '@pos/core';
 import type { FastifyInstance } from 'fastify';
 import { createApp } from '../../apps/api/src/app.ts';
 import { createAuthDatabase, createDatabase } from '../../apps/api/src/platform/index.ts';
@@ -62,7 +63,7 @@ export class Client {
         'x-forwarded-for': this.ip,
         cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; '),
       },
-      ...(payload && { payload }),
+      ...(payload && { payload: toJsonNames(payload) as object }),
     });
     const setCookie = [response.headers['set-cookie'] ?? []].flat();
     for (const cookie of setCookie) {
@@ -70,7 +71,10 @@ export class Client {
       if (value) this.cookies.set(name, value);
       else this.cookies.delete(name);
     }
-    return { status: response.statusCode, body: response.json(), setCookie };
+    // ทุกคำตอบของทุก API ต้องเป็น snake_case
+    if (/"[a-z_]*[A-Z]\w*":/.test(response.body)) throw new Error(`${url} ตอบชื่อช่องผิดแบบ`);
+    const body = fromJsonNames(response.json()) as T;
+    return { status: response.statusCode, body, setCookie };
   }
 
   get = (url: string) => this.send('GET', url);

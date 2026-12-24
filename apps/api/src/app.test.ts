@@ -1,4 +1,4 @@
-import { apiErrorSchema } from '@pos/core';
+import { apiErrorSchema, fromJsonNames } from '@pos/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';
 import type { AuthDatabase, Database } from './platform/index.ts';
@@ -39,7 +39,7 @@ describe('สถานะระบบ', () => {
     expect((await app.inject('/healthz')).statusCode).toBe(200);
     const ready = await app.inject('/readyz');
     expect(ready.statusCode).toBe(503);
-    expect(apiErrorSchema.parse(ready.json()).code).toBe('database_unavailable');
+    expect(apiErrorSchema.parse(fromJsonNames(ready.json())).code).toBe('database_unavailable');
   });
 });
 
@@ -48,7 +48,7 @@ describe('ข้อผิดพลาด', () => {
     start(healthy);
     const response = await app.inject('/v1/nothing');
     expect(response.statusCode).toBe(404);
-    expect(apiErrorSchema.parse(response.json()).code).toBe('not_found');
+    expect(apiErrorSchema.parse(fromJsonNames(response.json())).code).toBe('not_found');
   });
 
   it('JSON ที่ผิดรูปแบบเป็นความผิดของผู้ส่ง ไม่ใช่ 500', async () => {
@@ -61,10 +61,10 @@ describe('ข้อผิดพลาด', () => {
       payload: '{',
     });
     expect(response.statusCode).toBe(400);
-    expect(apiErrorSchema.parse(response.json()).code).toBe('bad_request');
+    expect(apiErrorSchema.parse(fromJsonNames(response.json())).code).toBe('bad_request');
   });
 
-  it('ข้อผิดพลาดภายในไม่หลุดไปถึงผู้ใช้ และค้นใน log ได้ด้วย requestId', async () => {
+  it('ข้อผิดพลาดภายในไม่หลุดไปถึงผู้ใช้ และค้นใน log ได้ด้วย request_id', async () => {
     const lines = start(healthy);
     app.get('/boom', async () => {
       throw new Error('secret table name');
@@ -72,10 +72,28 @@ describe('ข้อผิดพลาด', () => {
     const response = await app.inject('/boom');
     expect(response.statusCode).toBe(500);
     expect(response.body).not.toContain('secret table name');
-    const { requestId } = apiErrorSchema.parse(response.json());
+    const { requestId } = apiErrorSchema.parse(fromJsonNames(response.json()));
     expect(lines.some((line) => line.includes(requestId) && line.includes('secret table'))).toBe(
       true,
     );
+  });
+});
+
+describe('ชื่อช่องใน JSON', () => {
+  it('โค้ดของเส้นทางเห็น camelCase ส่วนข้างนอกเห็น snake_case รวมข้อผิดพลาด', async () => {
+    start(healthy);
+    let seen: unknown;
+    app.post('/echo', async (request) => {
+      seen = request.body;
+      return { shopId: 's1', items: [{ priceSatang: 5000 }] };
+    });
+    const payload = { register_id: 'r1', items: [{ unit_name: 'ชิ้น' }] };
+    const response = await app.inject({ method: 'POST', url: '/echo', payload });
+    expect(seen).toEqual({ registerId: 'r1', items: [{ unitName: 'ชิ้น' }] });
+    expect(response.json()).toEqual({ shop_id: 's1', items: [{ price_satang: 5000 }] });
+
+    const missing = await app.inject('/v1/nothing');
+    expect(Object.keys(missing.json())).toEqual(['code', 'message', 'request_id']);
   });
 });
 
@@ -124,7 +142,7 @@ describe('ความปลอดภัยของคำขอ', () => {
     start(healthy);
     for (const url of ['/v1/auth/logout', '/%761/auth/logout']) {
       const response = await app.inject({ method: 'POST', url, headers: origin ? { origin } : {} });
-      expect(apiErrorSchema.parse(response.json()).code, url).toBe('wrong_origin');
+      expect(apiErrorSchema.parse(fromJsonNames(response.json())).code, url).toBe('wrong_origin');
     }
   });
 

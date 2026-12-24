@@ -3,12 +3,14 @@ import {
   deviceProfileSchema,
   enrolledSchema,
   enrollmentCodeSchema,
+  fromJsonNames,
   meSchema,
   otpChallengeSchema,
   registerListSchema,
   registerSchema,
   staffListSchema,
   staffSchema,
+  toJsonNames,
 } from '@pos/core';
 import { LocalError } from '../sync/index.ts';
 import { deviceStore } from './device-store.ts';
@@ -53,9 +55,12 @@ async function send<T>(
     response = await fetch(url, {
       method,
       signal: AbortSignal.timeout(timeoutMs),
-      ...(body && { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }),
+      ...(body && {
+        body: JSON.stringify(toJsonNames(body)),
+        headers: { 'content-type': 'application/json' },
+      }),
     });
-    result = await response.json();
+    result = fromJsonNames(await response.json());
   } catch {
     throw offline();
   }

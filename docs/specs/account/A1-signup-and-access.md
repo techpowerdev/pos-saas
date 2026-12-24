@@ -75,7 +75,7 @@
 | `GET /v1/staff`, `POST /v1/staff`, `PATCH /v1/staff/{id}` | เจ้าของ แต่แก้ PIN เจ้าของต้องเป็นเจ้าของด้วย SMS |
 
 - รหัสร้านมาจากตัวตนเสมอ ไม่มี API ใดรับรหัสร้านจากคำขอ
-- ชื่อช่องใน JSON เป็น camelCase เหมือนชนิดข้อมูลใน `packages/core`
+- ชื่อช่องใน JSON เป็น snake_case ทุกเส้นทาง เช่น `register_id` ส่วนชื่อในโค้ดเป็น camelCase แปลงที่จุดรับส่งจุดเดียว ดู [ADR ชื่อช่องใน JSON](../../adr/platform/A1-03-json-names.md)
 - รูปแบบคำขอและคำตอบอยู่ใน `packages/core` และตรวจทั้งสองฝั่ง
 - คำขอที่เปลี่ยนข้อมูลต้องเป็น JSON และมาจากโดเมนของแอปเอง
 
@@ -163,3 +163,4 @@ migration `0002` เพิ่มอย่างเดียว ไม่แก�
 
 - [ตัวตนสามแบบ และ PIN ไม่ใช่รหัสผ่านของเซิร์ฟเวอร์](../../adr/account/A1-01-three-identities.md)
 - [เจ้าของเข้าใช้ด้วยรหัส SMS](../../adr/account/A1-02-sms-otp.md)
+- [ชื่อช่องใน JSON เป็น snake_case](../../adr/platform/A1-03-json-names.md)

@@ -8,6 +8,7 @@ export {
 } from './database.ts';
 export { AppError, registerErrorHandlers } from './errors.ts';
 export { registerHealthRoutes } from './health.ts';
+export { registerJsonFormat } from './json-format.ts';
 export { loggerOptions } from './logger.ts';
 export { migrate } from './migrations.ts';
 export { registerSecurity } from './security.ts';
