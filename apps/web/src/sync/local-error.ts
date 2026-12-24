@@ -1,9 +1,11 @@
 export type LocalErrorCode =
   | 'not_enrolled'
+  | 'device_replaced'
   | 'enrollment_conflict'
   | 'operation_conflict'
   | 'invalid_data'
   | 'wrong_shop'
+  | 'wrong_device'
   | 'storage_full'
   | 'storage_failed';
 

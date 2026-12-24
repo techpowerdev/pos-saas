@@ -38,10 +38,12 @@ export type Operation = NewOperation & {
 
 type State = {
   device: EnrolledDevice;
+  /** เบราว์เซอร์นี้เปลี่ยนไปใช้เครื่องอื่นแล้ว ฐานนี้จึงรับงานใหม่ไม่ได้ */
+  replacedBy: string;
   lastSeq: number;
   /** ข้อมูลร้านที่ได้รับแล้ว `complete` เป็นจริงเมื่อเคยได้ครบทุกชุด */
   pull: { cursor: number; complete: boolean };
-  context: PullResponse['context'];
+  context: PullResponse['context'] & Pick<PullResponse, 'serverTime'>;
 };
 type StateRow = { [Key in keyof State]: { key: Key; value: State[Key] } }[keyof State];
 
@@ -97,12 +99,19 @@ export class DeviceDatabase extends Dexie {
   }
 
   /**
-   * เรียกใน transaction ก่อนเขียนทุกครั้ง เพราะถ้าผู้ใช้ล้างข้อมูลขณะแอปเปิดอยู่
-   * Dexie จะสร้างฐานเปล่าให้ใหม่เอง และงานที่บันทึกต่อจะเริ่มนับลำดับใหม่
+   * เรียกใน transaction ก่อนอ่านทุกครั้ง เพราะถ้าผู้ใช้ล้างข้อมูลขณะแอปเปิดอยู่
+   * Dexie จะสร้างฐานเปล่าให้ใหม่เอง และจะดูเหมือนไม่มีงานค้าง
    */
   async requireDevice(): Promise<EnrolledDevice> {
     const device = await this.readState('device');
     if (!device) throw new LocalError('not_enrolled');
+    return device;
+  }
+
+  /** เรียกใน transaction ก่อนเขียนทุกครั้ง อีกแท็บอาจจับคู่เครื่องใหม่ไปแล้ว */
+  async requireActiveDevice(): Promise<EnrolledDevice> {
+    const device = await this.requireDevice();
+    if (await this.readState('replacedBy')) throw new LocalError('device_replaced');
     return device;
   }
 }

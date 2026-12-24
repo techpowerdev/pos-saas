@@ -23,7 +23,7 @@ export function recordOperations(
     // คัดลอกก่อน เพื่อไม่ให้การแก้ตะกร้าระหว่างรอเปลี่ยนเนื้อหาที่บันทึก
     const operations = structuredClone(input);
     return database.transaction('rw', database.state, database.operations, async () => {
-      await database.requireDevice();
+      await database.requireActiveDevice();
       let seq = (await database.readState('lastSeq')) ?? 0;
       const saved: Operation[] = [];
       for (const { opId, type, entityId, occurredAt, payload } of operations) {
@@ -47,11 +47,21 @@ export function recordOperations(
   });
 }
 
-/** งานที่ยังไม่ส่ง เรียงจากเก่าสุด */
+/** งานที่ยังไม่ส่ง เรียงจากเก่าสุด อ่านจากฐานของเครื่องที่เลิกใช้แล้วได้ด้วย */
 export function readPending(database: DeviceDatabase, limit: number): Promise<Operation[]> {
-  return withLocalErrors(() => database.operations.orderBy('pendingSeq').limit(limit).toArray());
+  return withLocalErrors(() =>
+    database.transaction('r', database.state, database.operations, async () => {
+      await database.requireDevice();
+      return database.operations.orderBy('pendingSeq').limit(limit).toArray();
+    }),
+  );
 }
 
 export function countPending(database: DeviceDatabase): Promise<number> {
-  return withLocalErrors(() => database.operations.orderBy('pendingSeq').count());
+  return withLocalErrors(() =>
+    database.transaction('r', database.state, database.operations, async () => {
+      await database.requireDevice();
+      return database.operations.orderBy('pendingSeq').count();
+    }),
+  );
 }

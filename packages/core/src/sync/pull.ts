@@ -113,11 +113,16 @@ const context = z.object({
 
 /**
  * ข้อมูลร้านหนึ่งชุดที่ส่งลงเครื่อง ครอบคลุมทุกแถวที่ `from < rev <= to`
+ * การดึงครั้งแรก (`from = 0`) ต้องรวมแถวที่ `rev = 0` ด้วย เพราะร้านที่เพิ่งสร้างเริ่มที่ 0
  * ช่องที่ไม่อยู่ในรูปแบบนี้ เช่น ต้นทุนสินค้า จะถูกตัดทิ้งตอนตรวจ
  */
 export const pullResponseSchema = z
   .object({
     shopId: id,
+    /** เครื่องที่ขอ `docSeries` ต้องเป็นชุดเลขของเครื่องนี้เท่านั้น */
+    deviceId: id,
+    /** เวลาของฐานข้อมูลตอนอ่าน ใช้ตัดสินว่า `context` ชุดไหนใหม่กว่า */
+    serverTime: time,
     from: rev,
     to: rev,
     hasMore: z.boolean(),
@@ -136,6 +141,14 @@ export const pullResponseSchema = z
   })
   .refine(({ from, to }) => to >= from, 'to ต้องไม่น้อยกว่า from')
   .refine(({ from, to, hasMore }) => !hasMore || to > from, 'ยังมีข้อมูลต่อ แต่ to ไม่ขยับ')
-  .refine(({ shopId, shops }) => shops.every((item) => item.id === shopId), 'มีข้อมูลของร้านอื่น');
+  .refine(({ shopId, shops }) => shops.every((item) => item.id === shopId), 'มีข้อมูลของร้านอื่น')
+  .refine(
+    ({ from, to, ...page }) =>
+      Object.values(page)
+        .filter((value) => Array.isArray(value))
+        .flat()
+        .every((item) => item.rev <= to && (item.rev > from || from === 0)),
+    'มีแถวที่อยู่นอกช่วง',
+  );
 
 export type PullResponse = z.infer<typeof pullResponseSchema>;

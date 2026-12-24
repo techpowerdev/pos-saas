@@ -30,7 +30,12 @@ const initialProgress: PullProgress = { cursor: 0, complete: false };
 
 /** ความคืบหน้าของการรับข้อมูลร้านลงเครื่อง */
 export function readPullProgress(database: DeviceDatabase): Promise<PullProgress> {
-  return withLocalErrors(async () => (await database.readState('pull')) ?? initialProgress);
+  return withLocalErrors(() =>
+    database.transaction('r', database.state, async () => {
+      await database.requireDevice();
+      return (await database.readState('pull')) ?? initialProgress;
+    }),
+  );
 }
 
 /**
@@ -51,8 +56,9 @@ export function applyPull(database: DeviceDatabase, response: unknown): Promise<
       ...keyed.map((name) => database.table(name)),
     ];
     return database.transaction('rw', tables, async () => {
-      const device = await database.requireDevice();
+      const device = await database.requireActiveDevice();
       if (page.shopId !== device.shopId) throw new LocalError('wrong_shop');
+      if (page.deviceId !== device.deviceId) throw new LocalError('wrong_device');
       const current = (await database.readState('pull')) ?? initialProgress;
       if (page.from !== current.cursor) return current;
 
@@ -72,8 +78,17 @@ export function applyPull(database: DeviceDatabase, response: unknown): Promise<
           .map((row): [string, string] => [row.productId, row.groupId]),
       );
 
+      // ขายไม่ได้ถ้าไม่รู้เวลาตัดวันหรือสถานะ VAT จึงไม่ถือว่าครบแม้เซิร์ฟเวอร์บอกว่าหมดแล้ว
+      if (!page.hasMore) {
+        const counts = [await database.shops.count(), await database.taxProfiles.count()];
+        if (counts.includes(0)) throw new LocalError('invalid_data');
+      }
+
       const next = { cursor: page.to, complete: current.complete || !page.hasMore };
-      await database.writeState('context', page.context);
+      const context = await database.readState('context');
+      if (!context || Date.parse(page.serverTime) >= Date.parse(context.serverTime)) {
+        await database.writeState('context', { ...page.context, serverTime: page.serverTime });
+      }
       await database.writeState('pull', next);
       return next;
     });
@@ -84,22 +99,38 @@ export function applyPull(database: DeviceDatabase, response: unknown): Promise<
 export function readCatalog(database: DeviceDatabase) {
   const { categories, products, productBarcodes, modifierGroups, modifiers } = database;
   const links = database.productModifierGroups;
-  const tables = [categories, products, productBarcodes, modifierGroups, modifiers, links];
+  const tables = [
+    database.state,
+    categories,
+    products,
+    productBarcodes,
+    modifierGroups,
+    modifiers,
+    links,
+  ];
   return withLocalErrors(() =>
-    database.transaction('r', tables, async () => ({
-      categories: await categories.toArray(),
-      products: await products.toArray(),
-      productBarcodes: await productBarcodes.toArray(),
-      modifierGroups: await modifierGroups.toArray(),
-      modifiers: await modifiers.toArray(),
-      productModifierGroups: await links.toArray(),
-    })),
+    database.transaction('r', tables, async () => {
+      await database.requireDevice();
+      return {
+        categories: await categories.toArray(),
+        products: await products.toArray(),
+        productBarcodes: await productBarcodes.toArray(),
+        modifierGroups: await modifierGroups.toArray(),
+        modifiers: await modifiers.toArray(),
+        productModifierGroups: await links.toArray(),
+      };
+    }),
   );
 }
 
 /** พนักงานที่ยังทำงานอยู่ */
 export function readStaff(database: DeviceDatabase) {
-  return withLocalErrors(() => database.staff.toArray());
+  return withLocalErrors(() =>
+    database.transaction('r', database.state, database.staff, async () => {
+      await database.requireDevice();
+      return database.staff.toArray();
+    }),
+  );
 }
 
 /** ร้าน สถานะ VAT จุดคิดเงิน อัตราภาษี ชุดเลขเอกสาร และสิทธิ์ใช้งาน */

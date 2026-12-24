@@ -4,6 +4,11 @@ const updateCheckMs = 60 * 60 * 1000;
 export type ApplyUpdate = () => void;
 
 function applyWaiting(worker: ServiceWorker): void {
+  // อีกแท็บสั่งเปลี่ยนรุ่นไปก่อนแล้ว หรือมีรุ่นที่ใหม่กว่ามาแทน
+  if (worker.state === 'activated' || worker.state === 'redundant') {
+    location.reload();
+    return;
+  }
   worker.addEventListener('statechange', () => {
     if (worker.state === 'activated') location.reload();
   });

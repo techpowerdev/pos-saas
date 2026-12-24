@@ -16,6 +16,8 @@ export const testDevice = (n = 1, shop = 1): EnrolledDevice => ({
 
 export const emptyPull = (from: number, to: number, hasMore = false): PullResponse => ({
   shopId: testId(2, 1),
+  deviceId: testId(1, 1),
+  serverTime: '2026-12-24T00:00:00Z',
   from,
   to,
   hasMore,
@@ -55,6 +57,34 @@ export const testProduct = (n: number, rev = n): PullResponse['products'][number
   sortOrder: n,
 });
 
+/** แถวที่ร้านใหม่ทุกร้านมี ฐานข้อมูลบนเซิร์ฟเวอร์ให้ร้านที่เพิ่งสร้างมี `rev` เป็น 0 */
+const newShop: Pick<PullResponse, 'shops' | 'taxProfiles'> = {
+  shops: [
+    {
+      id: testId(2, 1),
+      rev: 0,
+      name: 'ร้านสมมติ',
+      businessType: 'retail',
+      modules: {},
+      settings: {},
+      timezone: 'Asia/Bangkok',
+      dayCutover: '00:00:00',
+    },
+  ],
+  taxProfiles: [
+    {
+      id: testId(8, 1),
+      rev: 1,
+      effectiveFrom: '2026-01-01',
+      vatRegistered: false,
+      legalName: null,
+      taxId: null,
+      address: null,
+      createdAt: '2026-01-01T00:00:00Z',
+    },
+  ],
+};
+
 /** สินค้า `total` รายการ แบ่งเป็นชุดเหมือนที่เซิร์ฟเวอร์จะส่ง ต่อจากเลข `from` */
 export function catalogPages(total: number, pageSize: number, from = 0): PullResponse[] {
   const pages: PullResponse[] = [];
@@ -63,6 +93,7 @@ export function catalogPages(total: number, pageSize: number, from = 0): PullRes
     const first = from + start;
     pages.push({
       ...emptyPull(first, first + count, start + count < total),
+      ...(first === 0 && newShop),
       products: Array.from({ length: count }, (_, index) =>
         testProduct(start + index + 1, first + index + 1),
       ),

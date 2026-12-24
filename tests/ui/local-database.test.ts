@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +21,10 @@ let page: Page;
 
 const releaseDir = (name: string) => join(workDir, name);
 
-/** build หน้าทดสอบสองรุ่นที่เนื้อหาต่างกัน เพื่อลองอัปเดตและย้อนรุ่นแอป */
+/** แทรกก่อนส่งแต่ละไฟล์ เพื่อหน่วงหรือส่งไฟล์ของรุ่นอื่น คืนเนื้อหาเมื่อไม่ต้องการไฟล์ปกติ */
+type Intercept = (path: string) => Promise<Buffer | undefined>;
+
+/** build หน้าทดสอบหลายรุ่นที่เนื้อหาต่างกัน เพื่อลองอัปเดตและย้อนรุ่นแอป */
 async function buildRelease(name: string): Promise<void> {
   await build({
     root,
@@ -37,13 +40,25 @@ async function buildRelease(name: string): Promise<void> {
   });
 }
 
-async function startServer(release = 'one'): Promise<void> {
+async function startServer(release = 'one', intercept?: Intercept): Promise<void> {
   server = await preview({
     root,
     mode: 'storage-test',
     logLevel: 'error',
     build: { outDir: releaseDir(release) },
     preview: { port, strictPort: port !== 0 },
+    plugins: [
+      {
+        name: 'intercept',
+        configurePreviewServer: ({ middlewares }) => {
+          middlewares.use(async (request, response, next) => {
+            const body = await intercept?.(request.url ?? '');
+            if (body) response.setHeader('content-type', 'text/html').end(body);
+            else next();
+          });
+        },
+      },
+    ],
   });
   // ข้อมูลในเครื่องผูกกับที่อยู่เว็บ จึงต้องใช้พอร์ตเดิมทุกครั้ง
   port = Number(new URL(server.resolvedUrls?.local[0] ?? '').port);
@@ -78,6 +93,19 @@ async function browserProcess(): Promise<number> {
 const waitForOfflineReady = () =>
   page.evaluate(async () => void (await navigator.serviceWorker.ready));
 
+const release = (target = page) => target.locator('body').getAttribute('data-release');
+const updateButton = (target = page) => target.getByRole('button', { name: 'เปลี่ยนรุ่น' });
+
+/** เปลี่ยนรุ่นบนเซิร์ฟเวอร์ แล้วให้เบราว์เซอร์ตรวจพบ โดยไม่รอให้ติดตั้งเสร็จ */
+async function deploy(name: string, intercept?: Intercept): Promise<void> {
+  await stopServer();
+  await startServer(name, intercept);
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    registration.update().catch(() => {});
+  });
+}
+
 const summary = (target = page) => target.getByRole('list', { name: 'ผลที่อ่านจากเครื่อง' });
 
 /** ลำดับของงานทั้งหมดที่ยังไม่ส่งของเครื่องปัจจุบัน */
@@ -96,6 +124,7 @@ beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), 'pos-storage-'));
   await buildRelease('one');
   await buildRelease('two');
+  await buildRelease('three');
 });
 
 afterAll(async () => {
@@ -138,9 +167,6 @@ describe('ใช้ตอนไม่มีเน็ต', () => {
   }, 60_000);
 
   it('รุ่นใหม่รอจนกดเปลี่ยน และย้อนกลับรุ่นเดิมได้โดยงานอยู่ครบ', async () => {
-    const release = () => page.locator('body').getAttribute('data-release');
-    const checkForUpdate = () =>
-      page.evaluate(async () => void (await (await navigator.serviceWorker.ready).update()));
     await waitForOfflineReady();
     // หน้าที่เปิดครั้งแรกสุดยังมาจากเซิร์ฟเวอร์ ตั้งแต่ครั้งที่สองจึงมาจากในเครื่อง
     await page.reload();
@@ -151,19 +177,105 @@ describe('ใช้ตอนไม่มีเน็ต', () => {
       ['one', 'two'],
       ['two', 'one'],
     ] as const) {
-      await stopServer();
-      await startServer(to);
-      await checkForUpdate();
-      const apply = page.getByRole('button', { name: 'เปลี่ยนรุ่น' });
-      await apply.waitFor();
+      await deploy(to);
+      await updateButton().waitFor();
       await page.reload();
       expect(await release()).toBe(from);
 
-      await apply.click();
+      await updateButton().click();
       await page.locator(`body[data-release="${to}"]`).waitFor();
       await summary().getByText('งานรอส่ง 1 งาน').waitFor();
       expect(await page.evaluate(async () => (await caches.keys()).length)).toBe(1);
     }
+  });
+
+  it.each(['three', 'one'])(
+    'กดเปลี่ยนรุ่นขณะรุ่น %s กำลังดาวน์โหลด แล้วรุ่นนั้นยังเปิดตอนไม่มีเน็ตได้',
+    async (next) => {
+      await waitForOfflineReady();
+      await page.reload();
+      await deploy('two');
+      await updateButton().waitFor();
+
+      let requested = 0;
+      const { promise: gate, resolve: finishDownload } = Promise.withResolvers<undefined>();
+      await deploy(next, async (path) => {
+        if (path === '/sw.js') return undefined;
+        requested += 1;
+        return gate;
+      });
+      await expect.poll(() => requested).toBeGreaterThan(0);
+      await updateButton().click();
+      await page.locator('body[data-release="two"]').waitFor();
+      finishDownload(undefined);
+      await updateButton().click();
+      await page.locator(`body[data-release="${next}"]`).waitFor();
+
+      await stopServer();
+      await page.reload();
+      expect(await release()).toBe(next);
+      expect(await page.evaluate(async () => (await caches.keys()).length)).toBe(1);
+    },
+  );
+
+  it('แท็บที่สองกดเปลี่ยนรุ่นหลังแท็บแรกแล้วได้รุ่นใหม่เหมือนกัน', async () => {
+    await waitForOfflineReady();
+    await page.reload();
+    const other = await openPage();
+    await deploy('two');
+    await updateButton(other).waitFor();
+    for (const tab of [page, other]) {
+      await updateButton(tab).click();
+      await tab.locator('body[data-release="two"]').waitFor();
+    }
+  });
+
+  it('เซิร์ฟเวอร์ส่งไฟล์คนละรุ่นปนกัน แอปไม่เก็บไว้ และติดตั้งได้เมื่อรุ่นตรงกัน', async () => {
+    await context.close();
+    await stopServer();
+    const html = await readFile(join(releaseDir('two'), 'storage-test.html'));
+    await startServer('one', async (path) => (path.endsWith('.html') ? html : undefined));
+    profile = await mkdtemp(join(workDir, 'profile-'));
+    context = await chromium.launchPersistentContext(profile);
+    page = await context.newPage();
+    await page.goto(`http://localhost:${port}/storage-test.html`);
+    const states = await page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.register('/sw.js');
+      const worker = registration.installing;
+      if (!worker) return 'ไม่ได้ติดตั้งใหม่';
+      return new Promise((resolve) => {
+        worker.addEventListener('statechange', () => resolve(worker.state));
+      });
+    });
+    expect(states).toBe('redundant');
+
+    await stopServer();
+    await startServer('one');
+    await page.reload();
+    await waitForOfflineReady();
+    await stopServer();
+    await page.reload();
+    expect(await release()).toBe('one');
+  });
+
+  it('ไฟล์หายจากแคชแล้วเก็บกลับเองเมื่อมีเน็ต', async () => {
+    await waitForOfflineReady();
+    const cached = () =>
+      page.evaluate(async () => {
+        const [name = ''] = await caches.keys();
+        return (await (await caches.open(name)).keys()).length;
+      });
+    const total = await cached();
+    await page.evaluate(async () => {
+      const [name = ''] = await caches.keys();
+      const cache = await caches.open(name);
+      for (const request of await cache.keys()) await cache.delete(request);
+    });
+    await page.reload();
+    await expect.poll(cached).toBe(total);
+    await stopServer();
+    await page.reload();
+    await page.getByText('พร้อมทดสอบ').waitFor();
   });
 });
 
@@ -180,15 +292,17 @@ describe('บันทึกงาน', () => {
         return transaction;
       };
       const database = await storageTest.enrollDevice(storageTest.testDevice(2));
-      await storageTest.applyPull(database, storageTest.emptyPull(0, 1));
+      const [first] = storageTest.catalogPages(1, 1);
+      await storageTest.applyPull(database, { ...first, deviceId: storageTest.testId(1, 2) });
       await storageTest.recordOperations(database, [storageTest.testSale(crypto.randomUUID())]);
       return seen;
     });
     expect(durability).toEqual([
-      'pos-019 strict',
+      'pos-019 strict', // เครื่องใหม่
+      'pos-019 strict', // ปิดเครื่องเดิม
       'pos-app strict',
-      'pos-019 strict',
-      'pos-019 strict',
+      'pos-019 strict', // ข้อมูลร้าน
+      'pos-019 strict', // งาน
     ]);
   });
 
@@ -385,15 +499,54 @@ describe('รับข้อมูลร้าน', () => {
     });
   });
 
-  it('ไม่รับข้อมูลของร้านอื่น', async () => {
-    const code = await page.evaluate(async () => {
+  it('ไม่รับข้อมูลของร้านอื่นหรือเครื่องอื่น', async () => {
+    const codes = await page.evaluate(async () => {
       const { applyPull, emptyPull, openCurrentDevice, testDevice } = storageTest;
       const database = await openCurrentDevice();
       if (!database) return null;
-      const response = { ...emptyPull(0, 1), shopId: testDevice(1, 2).shopId };
-      return applyPull(database, response).catch((error) => error.code);
+      const code = (overrides: object) =>
+        applyPull(database, { ...emptyPull(0, 1), ...overrides }).catch((error) => error.code);
+      return [
+        await code({ shopId: testDevice(1, 2).shopId }),
+        await code({ deviceId: testDevice(2).deviceId }),
+      ];
     });
-    expect(code).toBe('wrong_shop');
+    expect(codes).toEqual(['wrong_shop', 'wrong_device']);
+  });
+
+  it('ร้านใหม่ได้แถวร้านที่ rev เป็น 0 และไม่ถือว่าครบถ้าไม่มีข้อมูลร้าน', async () => {
+    const result = await page.evaluate(async () => {
+      const { applyPull, catalogPages, emptyPull, openCurrentDevice, readShop } = storageTest;
+      const database = await openCurrentDevice();
+      if (!database) return null;
+      const code = await applyPull(database, emptyPull(0, 1)).catch((error) => error.code);
+      const [first] = catalogPages(1, 1);
+      const progress = await applyPull(database, first);
+      return { code, progress, name: (await readShop(database)).shop?.name };
+    });
+    expect(result).toEqual({
+      code: 'invalid_data',
+      progress: { cursor: 1, complete: true },
+      name: 'ร้านสมมติ',
+    });
+  });
+
+  it('คำตอบที่มาช้าไม่ทับสิทธิ์ใช้งานที่ใหม่กว่า', async () => {
+    const plan = await page.evaluate(async () => {
+      const { applyPull, catalogPages, emptyPull, openCurrentDevice, readShop } = storageTest;
+      const database = await openCurrentDevice();
+      if (!database) return null;
+      for (const response of catalogPages(1, 1)) await applyPull(database, response);
+      const respond = (name: string, serverTime: string) => {
+        const response = emptyPull(1, 1);
+        const entitlement = { plan: name, paidUntil: '2027-01-01', graceDays: 7 };
+        return { ...response, serverTime, context: { ...response.context, entitlement } };
+      };
+      await applyPull(database, respond('ใหม่', '2026-12-24T12:00:02Z'));
+      await applyPull(database, respond('เก่า', '2026-12-24T19:00:01+07:00'));
+      return (await readShop(database)).context?.entitlement?.plan;
+    });
+    expect(plan).toBe('ใหม่');
   });
 });
 
@@ -416,36 +569,86 @@ describe('จับคู่และรุ่นของแอป', () => {
       const conflict = await enrollDevice(storageTest.testDevice(1, 2)).catch(
         (error) => error.code,
       );
+      const { registerId } = storageTest.testDevice(9, 9);
+      const moved = await enrollDevice({ ...storageTest.testDevice(1, 1), registerId }).catch(
+        (error) => error.code,
+      );
       const again = await enrollDevice(storageTest.testDevice(1, 1));
+      await storageTest.recordOperations(again, [storageTest.testSale(crypto.randomUUID())]);
       const kept = [(await readCatalog(again)).products.length, await countPending(again)];
-      return { fresh, isNewShop: shopId === storageTest.testDevice(2, 2).shopId, conflict, kept };
+      return {
+        fresh,
+        isNewShop: shopId === storageTest.testDevice(2, 2).shopId,
+        conflict,
+        moved,
+        kept,
+      };
     });
     expect(result).toEqual({
       fresh: [0, 0],
       isNewShop: true,
       conflict: 'enrollment_conflict',
-      kept: [5, 1],
+      moved: 'enrollment_conflict',
+      kept: [5, 2],
     });
+  });
+
+  it('แท็บหนึ่งจับคู่เครื่องใหม่ อีกแท็บบันทึกลงเครื่องเดิมไม่ได้', async () => {
+    await page.getByRole('button', { name: 'บันทึก 1 งาน' }).click();
+    await summary().getByText('งานรอส่ง 1 งาน').waitFor();
+    const other = await openPage();
+    await other.evaluate(async () => {
+      await storageTest.enrollDevice(storageTest.testDevice(2, 2));
+    });
+
+    await page.getByRole('button', { name: 'บันทึก 1 งาน' }).click();
+    await page.getByText('ผิดพลาด: device_replaced').waitFor();
+    expect(await pendingSeqs()).toEqual([]);
+    const kept = await other.evaluate(async () => {
+      const old = await storageTest.enrollDevice(storageTest.testDevice(1, 1));
+      return storageTest.countPending(old);
+    });
+    expect(kept).toBe(1);
+  });
+
+  it('แอปปิดกลางการเปลี่ยนเครื่อง เปิดใหม่แล้วเปลี่ยนต่อให้จบ', async () => {
+    const result = await page.evaluate(async () => {
+      const { enrollDevice, openCurrentDevice, readShop, testDevice } = storageTest;
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === 'current') throw new DOMException('', 'UnknownError');
+        return put.apply(this, args);
+      };
+      const code = await enrollDevice(testDevice(2, 2)).catch((error) => error.code);
+      IDBObjectStore.prototype.put = put;
+      const database = await openCurrentDevice();
+      const device = database && (await readShop(database)).device;
+      return { code, isNew: device?.deviceId === testDevice(2, 2).deviceId };
+    });
+    expect(result).toEqual({ code: 'storage_failed', isNew: true });
   });
 
   it('ข้อมูลถูกล้างแล้วบอกว่าต้องจับคู่ใหม่ ไม่ให้บันทึกลงฐานเปล่า', async () => {
     const result = await page.evaluate(async () => {
-      const { openCurrentDevice, recordOperations, testDevice, testSale } = storageTest;
+      const { openCurrentDevice, recordOperations, testSale } = storageTest;
       const database = await openCurrentDevice();
       if (!database) return null;
       await database.delete({ disableAutoOpen: false });
-      const code = await recordOperations(database, [testSale(crypto.randomUUID())]).catch(
-        (error) => error.code,
+      const attempts = [
+        recordOperations(database, [testSale(crypto.randomUUID())]),
+        storageTest.countPending(database),
+        storageTest.readPending(database, 1),
+        storageTest.readPullProgress(database),
+        storageTest.readCatalog(database),
+        storageTest.readStaff(database),
+      ];
+      const codes = await Promise.all(
+        attempts.map((attempt: Promise<unknown>) => attempt.catch((error) => error.code)),
       );
       database.close();
-      const names = (await indexedDB.databases()).map(({ name }) => name);
-      return {
-        code,
-        current: await openCurrentDevice(),
-        recreated: names.includes(`pos-${testDevice().deviceId}`),
-      };
+      return { codes: [...new Set(codes)], current: await openCurrentDevice() };
     });
-    expect(result).toMatchObject({ code: 'not_enrolled', current: null });
+    expect(result).toEqual({ codes: ['not_enrolled'], current: null });
   });
 
   it('แอปรุ่นถัดไปเพิ่มที่เก็บได้ แท็บเก่าหยุดใช้ และย้อนกลับแล้วบันทึกต่อได้', async () => {

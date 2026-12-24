@@ -28,26 +28,57 @@ async function open(deviceId: string, { onOutdated }: OpenOptions): Promise<Devi
   return database;
 }
 
+const isSameDevice = (a: EnrolledDevice, b: EnrolledDevice) =>
+  a.deviceId === b.deviceId &&
+  a.shopId === b.shopId &&
+  a.branchId === b.branchId &&
+  a.registerId === b.registerId;
+
+/** ทำทีละแท็บ เพราะการเปลี่ยนเครื่องแตะหลายฐานข้อมูลและรวมเป็น transaction เดียวไม่ได้ */
+const withDeviceLock = <T>(work: () => Promise<T>): Promise<T> =>
+  withLocalErrors(() => navigator.locks.request('pos-device', work));
+
+const readCurrentId = async () =>
+  (await withAppDatabase((app) => app.current.get('device')))?.deviceId;
+
+const writeCurrentId = (deviceId: string) =>
+  withAppDatabase((app) => app.current.put({ key: 'device', deviceId }));
+
+/** ปิดรับงานใหม่ในฐานเดิม แท็บที่ยังเปิดฐานนั้นอยู่จะบันทึกต่อไม่ได้ */
+async function retire(deviceId: string, replacedBy: string): Promise<void> {
+  if (!(await Dexie.exists(databaseName(deviceId)))) return;
+  const old = new DeviceDatabase(deviceId);
+  try {
+    await old.writeState('replacedBy', replacedBy);
+  } finally {
+    old.close();
+  }
+}
+
 /**
  * เปิดฐานของเครื่องที่เพิ่งจับคู่ แล้วเปลี่ยนมาใช้เครื่องนั้น
- * ฐานของเครื่องเดิมยังอยู่ครบ รวมถึงงานที่ยังไม่ส่ง
+ * ฐานของเครื่องเดิมหยุดรับงาน แต่ยังอยู่ครบ รวมถึงงานที่ยังไม่ส่ง
+ * ถ้าหยุดกลางทางหลังปิดฐานเดิม `openCurrentDevice` จะเปลี่ยนเครื่องต่อให้จบ
  */
 export function enrollDevice(
-  device: EnrolledDevice,
+  { deviceId, shopId, branchId, registerId }: EnrolledDevice,
   options: OpenOptions = {},
 ): Promise<DeviceDatabase> {
-  return withLocalErrors(async () => {
-    const database = await open(device.deviceId, options);
+  const device = { deviceId, shopId, branchId, registerId };
+  return withDeviceLock(async () => {
+    const database = await open(deviceId, options);
     try {
       await database.transaction('rw', database.state, async () => {
         const existing = await database.readState('device');
-        if (existing && existing.shopId !== device.shopId) {
+        if (existing && !isSameDevice(existing, device)) {
           throw new LocalError('enrollment_conflict');
         }
-        const { deviceId, shopId, branchId, registerId } = device;
-        await database.writeState('device', { deviceId, shopId, branchId, registerId });
+        await database.writeState('device', device);
+        await database.state.delete('replacedBy');
       });
-      await withAppDatabase((app) => app.current.put({ key: 'device', deviceId: device.deviceId }));
+      const previous = await readCurrentId();
+      if (previous && previous !== deviceId) await retire(previous, deviceId);
+      await writeCurrentId(deviceId);
     } catch (error) {
       database.close();
       throw error;
@@ -60,13 +91,17 @@ export function enrollDevice(
 
 /** คืน `null` เมื่อยังไม่ได้จับคู่ หรือข้อมูลในเครื่องถูกล้าง จึงต้องจับคู่ใหม่ */
 export function openCurrentDevice(options: OpenOptions = {}): Promise<DeviceDatabase | null> {
-  return withLocalErrors(async () => {
-    const current = await withAppDatabase((app) => app.current.get('device'));
-    if (!current) return null;
-    if (!(await Dexie.exists(databaseName(current.deviceId)))) return null;
-    const database = await open(current.deviceId, options);
-    if (await database.readState('device')) return database;
-    database.close();
+  return withDeviceLock(async () => {
+    let deviceId = await readCurrentId();
+    while (deviceId && (await Dexie.exists(databaseName(deviceId)))) {
+      const database = await open(deviceId, options);
+      const enrolled = await database.readState('device');
+      const replacedBy: string | undefined = await database.readState('replacedBy');
+      if (enrolled && !replacedBy) return database;
+      database.close();
+      if (replacedBy) await writeCurrentId(replacedBy);
+      deviceId = replacedBy;
+    }
     return null;
   });
 }
