@@ -323,6 +323,44 @@ describe('กักและแยกร้าน', () => {
   });
 });
 
+describe('เจ้าของกดรับงานที่ถูกกัก', () => {
+  const accept = async ({ owner }: StockShop, id: string, errorCode: string) => {
+    const decision = { action: 'accept', errorCode };
+    const { status, body } = await owner.post(`/v1/sync/quarantine/${id}/resolve`, decision);
+    expect([status, body.status]).toEqual([200, 'applied']);
+  };
+
+  it.each([
+    ['ช้าไปหนึ่งปี', 365 * 24 * 60],
+    ['เร็วไปหนึ่งปี', -365 * 24 * 60],
+  ])('นับด้วยเครื่องที่นาฬิกา%s ได้ยอดตามเวลาที่เซิร์ฟเวอร์ได้รับ', async (_name, minutes) => {
+    const shop = await openStockShop();
+    const { first, second, productId, ownerId } = shop;
+    await send(first, move(shop, first, { qtyMilli: 10_000 }));
+    const count = move(shop, second, { kind: 'count', qtyMilli: 8000 }, minutesAgo(minutes));
+    expect(await send(second, count)).toEqual(['wrong_time']);
+    // ขายหลังนับแต่ก่อนเจ้าของกดรับ
+    await sell(shop, 1000, new Date().toISOString());
+    await accept(shop, count.opId, 'wrong_time');
+    expect(await onHand(productId)).toBe(7000);
+    // นับอีกครั้งหลังจากนั้นต้องมีผล
+    await send(first, move(shop, first, { kind: 'count', qtyMilli: 5000, staffId: ownerId }));
+    expect(await onHand(productId)).toBe(5000);
+  });
+
+  it('นับจากเครื่องที่ถูกถอดด้วยนาฬิกาเดินนำ ไม่ทับรายการหลังจากที่เซิร์ฟเวอร์ได้รับ', async () => {
+    const shop = await openStockShop();
+    const { owner, first, second, productId } = shop;
+    await send(first, move(shop, first, { qtyMilli: 10_000 }));
+    await owner.post(`/v1/devices/${second.deviceId}/revoke`);
+    const count = move(shop, second, { kind: 'count', qtyMilli: 8000 }, minutesAgo(-60));
+    expect(await send(second, count)).toEqual(['device_revoked']);
+    await send(first, move(shop, first, { qtyMilli: 3000 }));
+    await accept(shop, count.opId, 'device_revoked');
+    expect(await onHand(productId)).toBe(11_000);
+  });
+});
+
 describe('ยอดที่ส่งลงเครื่อง', () => {
   const pull = async ({ client }: Till, since?: string): Promise<StockPull> => {
     const query = since ? `?since=${encodeURIComponent(since)}` : '';
