@@ -28,8 +28,9 @@ npm run dev:web   # หน้าต่างที่สอง
 | คำสั่ง | ใช้ทำอะไร |
 |---|---|
 | `npm run check` | ตรวจทุกอย่างที่ไม่ต้องใช้ Docker หรือเบราว์เซอร์ |
-| `npm run test:ui` | ทดสอบชิ้นส่วนหน้าจอใน Chromium (ครั้งแรกรัน `npx playwright install chromium` ก่อน) |
+| `npm run test:ui` | ทดสอบหน้าจอ ข้อมูลในเครื่อง และการเปิดตอนไม่มีเน็ตใน Chromium (ครั้งแรกรัน `npx playwright install chromium` ก่อน) |
 | `docker compose build && npm run test:image` | ทดสอบ image จริงกับ PostgreSQL รวมการกู้ข้อมูล |
+| `npm run storage-test` | เปิดหน้าทดสอบข้อมูลในเครื่อง ใช้ข้อมูลสมมติ |
 | `npm run format` | จัดรูปแบบโค้ด |
 | `npm run docs` | สร้างสารบัญเอกสารใหม่ |
 

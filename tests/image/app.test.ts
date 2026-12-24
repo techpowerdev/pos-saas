@@ -38,3 +38,12 @@ it('ปิดตัวเรียบร้อยเมื่อโฮสต์�
   expect(state.ExitCode).toBe(0);
   await compose('up', '-d', '--no-build', '--wait', 'app');
 });
+
+it('ส่ง service worker ที่ไม่ค้างในแคช และไม่มีหน้าทดสอบติดไปด้วย', async () => {
+  const worker = await fetch(`${baseUrl}/sw.js`);
+  expect(worker.status).toBe(200);
+  expect(worker.headers.get('content-type')).toContain('javascript');
+  expect(worker.headers.get('cache-control')).toContain('max-age=0');
+  expect(await status('/storage-test.html')).toBe(404);
+  expect(await status('/storage-test/storage-test.html')).toBe(404);
+});

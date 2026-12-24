@@ -42,6 +42,12 @@ describe('ขอบเขตของกลุ่ม', () => {
     expect(checkBoundaries('apps/api/src/platform/database.ts', source)).toEqual([]);
   });
 
+  it('มีแค่ sync ที่ใช้ dexie โดยตรงได้', () => {
+    const source = "import { Dexie } from 'dexie';";
+    expect(checkBoundaries('apps/web/src/selling/cart.ts', source).join()).toContain('กลุ่ม sync');
+    expect(checkBoundaries('apps/web/src/sync/database.ts', source)).toEqual([]);
+  });
+
   it('ไม่รับกลุ่มที่ไม่ได้ตกลงไว้', () => {
     expect(checkBoundaries('apps/api/src/helpers/x.ts', '')).toHaveLength(1);
   });
