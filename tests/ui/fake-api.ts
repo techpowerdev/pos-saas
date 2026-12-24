@@ -16,6 +16,8 @@ import {
   type PushedOperation,
   type PushResponse,
   pushRequestSchema,
+  type QuarantineDetail,
+  type QuarantineResult,
   type Register,
   type Staff,
   toJsonNames,
@@ -44,6 +46,14 @@ export class FakeApi {
   readonly received = new Map<string, PushedOperation>();
   /** จำนวนงานในแต่ละคำขอที่มาถึง */
   readonly pushSizes: number[] = [];
+  /** งานที่ยังไม่จบ ใหม่สุดก่อน เซิร์ฟเวอร์ตัวจริงทดสอบใน tests/image/quarantine.test.ts */
+  quarantine: (QuarantineDetail & { deviceId: string })[] = [];
+  /** คำสั่งที่เจ้าของกด */
+  readonly decisions: Record<string, unknown>[] = [];
+  /** ผลของคำสั่งถัดไป ถ้าไม่ตั้งไว้ถือว่าสำเร็จ */
+  nextDecision: Reply | null = null;
+  /** จำนวนที่บอกเครื่อง `undefined` คือเซิร์ฟเวอร์รุ่นเก่า */
+  quarantined: number | undefined;
   /** ข้อมูลร้านที่เครื่องดึงได้ `null` คือดึงไม่สำเร็จ */
   shopData: PullResponse | null = null;
   /** คืนคำตอบแทนเมื่อไม่รับคำขอนี้ */
@@ -106,6 +116,10 @@ export class FakeApi {
   private async answerSync(route: Route, path: string, query: URLSearchParams): Promise<void> {
     const reply = ({ status = 200, json }: Reply) =>
       route.fulfill({ status, json: toJsonNames(json) });
+    if (path.includes(' /v1/sync/quarantine')) {
+      const body = fromJsonNames(route.request().postDataJSON() ?? {}) as Call['body'];
+      return reply(this.handleQuarantine({ path, query, body }));
+    }
     const { device } = this.me;
     if (!device) return reply(FakeApi.refuse(401, 'device_required', 'ต้องจับคู่ก่อน'));
     if (path === 'POST /v1/sync/push') {
@@ -126,7 +140,10 @@ export class FakeApi {
       });
       if (!(await this.beforePushReply())) return route.abort('internetdisconnected');
       const lastRev = this.shopData?.to ?? 0;
-      return reply({ json: { results, serverTime: new Date().toISOString(), lastRev } });
+      const { quarantined } = this;
+      return reply({
+        json: { results, serverTime: new Date().toISOString(), lastRev, quarantined },
+      });
     }
     if (device.status === 'revoked') {
       return reply(FakeApi.refuse(401, 'device_revoked', 'เครื่องนี้ถูกถอดออกจากร้านแล้ว'));
@@ -143,6 +160,7 @@ export class FakeApi {
       deviceId,
       from,
       serverTime: new Date().toISOString(),
+      quarantined: this.quarantined,
       shops: changed(shops).map((shop) => ({ ...shop, id: shopId })),
       taxProfiles: changed(taxProfiles),
       categories: changed(categories),
@@ -150,6 +168,58 @@ export class FakeApi {
       productBarcodes: changed(productBarcodes),
     };
     return reply({ json: page });
+  }
+
+  private handleQuarantine({ path, query, body }: Call): Reply {
+    if (!this.me.owner) return FakeApi.refuse(401, 'owner_required', 'กรุณาเข้าใช้ใหม่');
+    const isRevoked = ({ item }: QuarantineDetail) => item.errorCode === 'device_revoked';
+    const totals = (rows: QuarantineDetail[]) => {
+      const bills = rows.filter(({ item }) => item.type === 'order.create');
+      return {
+        billCount: bills.length,
+        otherCount: rows.length - bills.length,
+        totalSatang: bills.reduce((total, { item }) => total + (item.totalSatang ?? 0), 0),
+      };
+    };
+    if (path === 'GET /v1/sync/quarantine') {
+      const deviceId = query.get('device_id');
+      const revoked = Map.groupBy(this.quarantine.filter(isRevoked), (row) => row.deviceId);
+      const shown = deviceId
+        ? (revoked.get(deviceId) ?? [])
+        : this.quarantine.filter((row) => !isRevoked(row));
+      const start = shown.findIndex(({ item }) => item.id === query.get('cursor')) + 1;
+      const items = shown.slice(start, start + 50).map(({ item }) => item);
+      return {
+        json: {
+          ...totals(this.quarantine),
+          revokedDevices: [...revoked].map(([id, rows]) => ({
+            deviceId: id,
+            label: rows[0]?.item.deviceLabel,
+            ...totals(rows),
+            lastId: rows[0]?.item.id,
+          })),
+          items,
+          nextCursor: shown.length > start + 50 ? items.at(-1)?.id : null,
+        },
+      };
+    }
+    if (path.startsWith('POST')) {
+      this.decisions.push(body);
+      const reply = this.nextDecision;
+      this.nextDecision = null;
+      if (reply) return reply;
+    }
+    if (path.endsWith('/accept-revoked')) {
+      const accepted = this.quarantine.filter((row) => row.deviceId === body.deviceId);
+      this.quarantine = this.quarantine.filter((row) => !accepted.includes(row));
+      return { json: { accepted: accepted.length, failed: 0, remaining: 0, released: 0 } };
+    }
+    const row = this.quarantine.find(({ item }) => path.includes(item.id));
+    if (!row) return FakeApi.refuse(404, 'quarantine_not_found', 'ไม่พบรายการนี้');
+    if (path.startsWith('GET')) return { json: row };
+    this.quarantine = this.quarantine.filter((other) => other !== row);
+    const status = body.action === 'dismiss' ? 'dismissed' : 'applied';
+    return { json: { status, item: null, released: 0 } satisfies QuarantineResult };
   }
 
   static refuse(status: number, code: string, message: string): Reply {

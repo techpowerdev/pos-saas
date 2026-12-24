@@ -10,12 +10,14 @@ export const createOrder = defineHandler(orderCreateSchema, async (tx, sender, o
   const { entityId: orderId, payload: order } = operation;
   const { shopId } = sender;
   requireAmounts(order);
-  await requireRecentTimes(tx, [
-    order.soldAt,
-    order.document.issuedAt,
-    ...order.payments.map((payment) => payment.paidAt),
-  ]);
-  const branchId = await requireContext(tx, sender, order);
+  await requireRecentTimes(tx, operation, {
+    soldAt: order.soldAt,
+    'document.issuedAt': order.document.issuedAt,
+    ...Object.fromEntries(
+      order.payments.map((payment, index) => [`payments.${index}.paidAt`, payment.paidAt]),
+    ),
+  });
+  const branchId = await requireContext(tx, sender, operation);
 
   await insertOrder(tx, sender, branchId, operation);
   await insertItems(tx, shopId, orderId, order);

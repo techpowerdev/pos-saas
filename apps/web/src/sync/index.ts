@@ -23,6 +23,8 @@ export {
 } from './device-access.ts';
 export { LocalError, type LocalErrorCode } from './local-error.ts';
 export { countPending, readPending, recordOperations } from './operations.ts';
+export type { OwnerConnection } from './quarantine-client.ts';
+export { QuarantinePage } from './quarantine-page.tsx';
 export { takeQueueNo } from './queue-no.ts';
 export {
   applyPull,

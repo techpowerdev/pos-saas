@@ -8,7 +8,7 @@ import {
   verifyBill,
 } from '@pos/core';
 import type { ShopTransaction } from '../platform/index.ts';
-import { Rejected, type Sender } from './handler.ts';
+import { type ReceivedOperation, Rejected, type Sender } from './handler.ts';
 
 const MAX_LISTED_FIELDS = 10;
 
@@ -45,7 +45,7 @@ type Context = {
 export async function requireContext(
   tx: ShopTransaction,
   sender: Sender,
-  order: OrderCreate,
+  { payload: order, waived }: ReceivedOperation<OrderCreate>,
 ): Promise<string> {
   const { rows } = await tx.query<Context>(
     `SELECT r.branch_id, s.timezone,
@@ -83,14 +83,16 @@ export async function requireContext(
   );
   const context = rows[0];
   if (!context) throw new Error('ไม่พบจุดคิดเงินของเครื่อง');
-  if (!context.date_ok) throw new Rejected('wrong_time', 'businessDate');
+  if (!context.date_ok && !waived.includes('wrong_time')) {
+    throw new Rejected('wrong_time', 'businessDate');
+  }
   if (!context.shift_ok) throw new Rejected('missing_reference', 'shiftId');
   if (!context.series_ok) throw new Rejected('missing_reference', 'document.seriesId');
   if (!context.approver_ok) throw new Rejected('missing_reference', 'discountApprovedBy');
   if (context.document_vat_registered === null) {
     throw new Rejected('missing_reference', 'document.taxProfileId');
   }
-  requireVatRate(context, order);
+  if (!waived.includes('vat_rate_mismatch')) requireVatRate(context, order);
   return context.branch_id;
 }
 

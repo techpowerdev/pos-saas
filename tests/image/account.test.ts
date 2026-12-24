@@ -699,6 +699,7 @@ describe('ใครเรียก API ไหนได้', () => {
     productId: string;
     categoryId: string;
     modifierGroupId: string;
+    quarantineId: string;
   };
   let own: Shop;
   let other: Shop;
@@ -715,15 +716,18 @@ describe('ใครเรียก API ไหนได้', () => {
       await shop.owner.post('/v1/products', { ...product, categoryId, barcodes: ['88500001'] });
       const modifierGroupId = randomUUID();
       await shop.owner.post('/v1/modifier-groups', modifierGroup(modifierGroupId, 'กลุ่มลับ'));
-      return {
-        ...shop,
-        cashierId: body.id as string,
-        deviceId,
-        device,
-        categoryId,
-        productId,
-        modifierGroupId,
-      };
+      const quarantineId = randomUUID();
+      await admin(
+        `WITH op AS (
+           INSERT INTO pos.sync_ops
+             (shop_id, op_id, device_id, device_seq, op_type, payload_hash, status)
+           VALUES ($1, $2, $3, 1, 'order.create', 'x', 'quarantined'))
+         INSERT INTO pos.sync_quarantine (shop_id, op_id, payload, error_code)
+         VALUES ($1, $2, '{}', 'device_revoked')`,
+        [shop.shopId, quarantineId, deviceId],
+      );
+      const ids = { deviceId, categoryId, productId, modifierGroupId, quarantineId };
+      return { ...shop, ...ids, device, cashierId: body.id as string };
     };
     const mine = await prepare();
     own = mine;
@@ -772,6 +776,18 @@ describe('ใครเรียก API ไหนได้', () => {
     ],
     'GET /v1/sync/pull': (shop) => [
       `/v1/sync/pull?from=0&shop_id=${shop.shopId}&device_id=${shop.deviceId}`,
+    ],
+    'GET /v1/sync/quarantine': (shop) => [
+      `/v1/sync/quarantine?device_id=${shop.deviceId}&shop_id=${shop.shopId}`,
+    ],
+    'GET /v1/sync/quarantine/:id': (shop) => [`/v1/sync/quarantine/${shop.quarantineId}`],
+    'POST /v1/sync/quarantine/:id/resolve': (shop) => [
+      `/v1/sync/quarantine/${shop.quarantineId}/resolve`,
+      { action: 'dismiss', reason: 'not_sold' },
+    ],
+    'POST /v1/sync/quarantine/accept-revoked': (shop) => [
+      '/v1/sync/quarantine/accept-revoked',
+      { deviceId: shop.deviceId, lastId: shop.quarantineId },
     ],
     'PATCH /v1/staff/:id': (shop) => [`/v1/staff/${shop.cashierId}`, { name: 'ถูกแก้' }],
     'GET /v1/catalog': (shop) => [`/v1/catalog?shopId=${shop.shopId}`],
@@ -823,7 +839,8 @@ describe('ใครเรียก API ไหนได้', () => {
             'product_barcodes',
           ].map((table) => `${table} WHERE shop_id`),
           'shops WHERE id',
-        ].map((rows) => admin(`SELECT * FROM pos.${rows} = $1 ORDER BY id`, [other.shopId])),
+          'sync_quarantine WHERE shop_id',
+        ].map((rows) => admin(`SELECT * FROM pos.${rows} = $1 ORDER BY 1, 2`, [other.shopId])),
       );
     const before = await snapshot();
     const secrets = [
@@ -835,6 +852,7 @@ describe('ใครเรียก API ไหนได้', () => {
       other.productId,
       other.categoryId,
       other.modifierGroupId,
+      other.quarantineId,
     ];
     // logout ไม่รับข้อมูลใด และ enroll จบ session จึงทำท้ายสุด
     const last = 'POST /v1/devices/enroll';

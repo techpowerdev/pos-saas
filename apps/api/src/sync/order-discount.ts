@@ -2,6 +2,7 @@ import { exceedsDiscountCap, type OrderCreate } from '@pos/core';
 import { audit, readShopSettings } from '../account/index.ts';
 import type { ShopTransaction } from '../platform/index.ts';
 import type { Sender } from './handler.ts';
+import { receiptNo } from './receipt-no.ts';
 
 type Context = {
   settings: unknown;
@@ -48,7 +49,7 @@ export async function auditDiscount(
     entity: 'order',
     entityId: orderId,
     after: {
-      receipt_no: `${context.prefix}-${String(order.document.docNo).padStart(6, '0')}`,
+      receipt_no: receiptNo(context.prefix, order.document.docNo),
       discount_satang: discountSatang,
       // เพดานตอนรับบิล เจ้าของอาจเปลี่ยนทีหลัง
       cap_bp: discountCapBp,

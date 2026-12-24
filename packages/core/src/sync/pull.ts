@@ -128,6 +128,8 @@ export const pullResponseSchema = z
     from: rev,
     to: rev,
     hasMore: z.boolean(),
+    /** งานของเครื่องนี้ที่ถูกกักและเจ้าของยังไม่ได้จัดการ เซิร์ฟเวอร์รุ่นเก่าไม่ส่ง */
+    quarantined: z.int().nonnegative().optional(),
     context,
     shops: z.array(shop),
     taxProfiles: z.array(taxProfile),
