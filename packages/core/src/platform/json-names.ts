@@ -1,5 +1,5 @@
 /** ช่องที่เนื้อหาข้างในเป็นข้อมูล ไม่ใช่ชื่อช่องที่เรากำหนด จึงส่งต่อตามเดิม */
-const dataFields = new Set(['modules', 'settings']);
+const DATA_FIELDS = new Set(['modules', 'settings']);
 
 /** ข้อมูลจริงซ้อนกันไม่กี่ชั้น เกินนี้คือคำขอที่ผิดปกติ */
 const MAX_DEPTH = 64;
@@ -22,7 +22,7 @@ function rename(value: unknown, convert: (name: string) => string, depth = 0): u
   return Object.fromEntries(
     Object.entries(value).map(([name, item]) => [
       convert(name),
-      rename(item, dataFields.has(name) ? sameName : convert, depth + 1),
+      rename(item, DATA_FIELDS.has(name) ? sameName : convert, depth + 1),
     ]),
   );
 }

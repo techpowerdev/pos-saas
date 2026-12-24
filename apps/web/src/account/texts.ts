@@ -1,4 +1,4 @@
-export const roleNames = { owner: 'เจ้าของ', cashier: 'คนขาย' };
+export const ROLE_NAMES = { owner: 'เจ้าของ', cashier: 'คนขาย' };
 export const WRONG_PIN_TEXT = 'PIN ไม่ถูกต้อง ลองใหม่อีกครั้ง';
 
 export const OUTDATED_BROWSER_TEXT =

@@ -9,16 +9,16 @@ import { clear, count, deleteExpired, hit, isFull, type Limit } from './rate-lim
 import { createToken, hashToken, type Keyed, randomDigits, sameBytes } from './secrets.ts';
 import { parse } from './validate.ts';
 
-const minute = 60;
-const hour = 60 * minute;
-const day = 24 * hour;
+const MINUTE = 60;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 /** เจ้าของบนเครื่องตัวเอง */
-const personalSessionSeconds = 30 * day;
+const PERSONAL_SESSION_SECONDS = 30 * DAY;
 /** เจ้าของบนเครื่องขายที่คนอื่นใช้ร่วม */
-const deviceSessionSeconds = 30 * minute;
+const DEVICE_SESSION_SECONDS = 30 * MINUTE;
 
 /** จำเบราว์เซอร์ที่เคยยืนยันเบอร์แล้วนานเท่าที่ Chrome ยอม */
-const knownBrowserSeconds = 400 * day;
+const KNOWN_BROWSER_SECONDS = 400 * DAY;
 const knownBrowser = (keyed: Keyed, phone: string) =>
   keyed('known-browser', phone).toString('base64url');
 
@@ -50,7 +50,7 @@ async function quotaOf(
 const wrongCodesPerPhone = (keyed: Keyed, quota: string, phone: string): Limit => ({
   bucket: keyed('otp-wrong', quota, phone),
   max: 20,
-  seconds: day,
+  seconds: DAY,
 });
 const pinBuckets = (keyed: Keyed, shopId: string, staffId: string) => ({
   wrong: keyed('pin-wrong', shopId, staffId),
@@ -73,7 +73,7 @@ type NewSession = {
 
 async function startSession(tx: ShopTransaction, { accountId, method, device }: NewSession) {
   const { token, hash } = createToken();
-  const seconds = device ? deviceSessionSeconds : personalSessionSeconds;
+  const seconds = device ? DEVICE_SESSION_SECONDS : PERSONAL_SESSION_SECONDS;
   await tx.query(
     `INSERT INTO auth.sessions (token_hash, account_id, method, shop_id, device_id, expires_at)
      VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))`,
@@ -117,18 +117,18 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
       const quota = await quotaOf(tx, keyed, request, phone);
       const cooldown = keyed('otp-cooldown', quota, phone);
       const network = keyed('otp-ip', clientNetwork(request.ip));
-      if (!(await hit(tx, { bucket: network, max: 30, seconds: hour })))
+      if (!(await hit(tx, { bucket: network, max: 30, seconds: HOUR })))
         return { blocked: 'limit' } as const;
-      if (!(await hit(tx, { bucket: cooldown, max: 1, seconds: minute })))
+      if (!(await hit(tx, { bucket: cooldown, max: 1, seconds: MINUTE })))
         return { blocked: 'cooldown' } as const;
       const perPhone: Limit[] = [
-        { bucket: keyed('otp-hour', quota, phone), max: 5, seconds: hour },
-        { bucket: keyed('otp-day', quota, phone), max: 10, seconds: day },
+        { bucket: keyed('otp-hour', quota, phone), max: 5, seconds: HOUR },
+        { bucket: keyed('otp-day', quota, phone), max: 10, seconds: DAY },
       ];
       for (const limit of perPhone) {
         if (!(await hit(tx, limit))) return { blocked: 'limit' } as const;
       }
-      const total = { bucket: keyed('otp-total'), max: otpDailyLimit, seconds: day };
+      const total = { bucket: keyed('otp-total'), max: otpDailyLimit, seconds: DAY };
       if (!(await hit(tx, total))) return { blocked: 'total' } as const;
 
       const { rows } = await tx.query<{ id: string }>('SELECT uuidv7() AS id');
@@ -215,7 +215,7 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
       outcome.setSession(reply);
       // เครื่องขายใช้ร่วมกันหลายคน จึงจำเฉพาะเครื่องส่วนตัว
       if (!boundDevice) {
-        setCookie(reply, 'known', knownBrowser(keyed, outcome.phone), knownBrowserSeconds);
+        setCookie(reply, 'known', knownBrowser(keyed, outcome.phone), KNOWN_BROWSER_SECONDS);
       }
       return { status: 'ok' };
     }
@@ -247,9 +247,9 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
     // นับว่าผิดไว้ก่อนตรวจ แล้วค่อยคืนเมื่อถูก การยิงพร้อมกันหลายคำขอจึงไม่ได้ลองเกินเพดาน
     const { wrong, pause } = pinBuckets(keyed, device.shopId, staffId);
     const attempt = await auth.withAuth(async (tx) => {
-      if (await isFull(tx, { bucket: wrong, max: 20, seconds: day })) return 'limit';
-      if (await isFull(tx, { bucket: pause, max: 1, seconds: minute })) return 'pause';
-      if ((await count(tx, wrong, day)) % 5 === 0) await count(tx, pause, minute);
+      if (await isFull(tx, { bucket: wrong, max: 20, seconds: DAY })) return 'limit';
+      if (await isFull(tx, { bucket: pause, max: 1, seconds: MINUTE })) return 'pause';
+      if ((await count(tx, wrong, DAY)) % 5 === 0) await count(tx, pause, MINUTE);
       return 'allowed';
     });
     if (attempt === 'limit') {

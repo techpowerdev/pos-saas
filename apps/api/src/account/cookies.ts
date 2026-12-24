@@ -1,18 +1,18 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 /** __Host- ทำให้เบราว์เซอร์ยอมรับเฉพาะคุกกี้ที่มาจากโดเมนนี้ผ่าน HTTPS */
-const names = {
+const COOKIE_NAMES = {
   device: '__Host-pos_device',
   session: '__Host-pos_session',
   /** เบราว์เซอร์ที่เคยยืนยันเบอร์นี้แล้ว ไม่ให้สิทธิ์ใด แค่มีโควตารหัส SMS แยกจากคนอื่น */
   known: '__Host-pos_known',
 };
-type CookieName = keyof typeof names;
+type CookieName = keyof typeof COOKIE_NAMES;
 
 export function readCookie(request: FastifyRequest, name: CookieName): string | undefined {
   for (const part of request.headers.cookie?.split(';') ?? []) {
     const [key, value] = part.trim().split('=', 2);
-    if (key === names[name] && value) return value;
+    if (key === COOKIE_NAMES[name] && value) return value;
   }
   return undefined;
 }
@@ -26,7 +26,7 @@ export function setCookie(
   // Fastify รวม set-cookie หลายครั้งให้เอง ไม่ทับกัน
   reply.header(
     'set-cookie',
-    `${names[name]}=${value}; Path=/; Max-Age=${maxAgeSeconds}; Secure; HttpOnly; SameSite=Strict`,
+    `${COOKIE_NAMES[name]}=${value}; Path=/; Max-Age=${maxAgeSeconds}; Secure; HttpOnly; SameSite=Strict`,
   );
 }
 

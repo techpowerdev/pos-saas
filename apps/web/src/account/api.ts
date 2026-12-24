@@ -46,7 +46,7 @@ type Schema<T> = { parse(value: unknown): T };
 const done: Schema<void> = { parse: () => undefined };
 
 /** 5xx ที่ API ตั้งใจตอบ นอกนั้นคือเซิร์ฟเวอร์หรือฐานข้อมูลใช้งานไม่ได้ เครื่องต้องทำงานเองต่อได้ */
-const expected5xx = ['sms_failed', 'try_again'];
+const EXPECTED_5XX = ['sms_failed', 'try_again'];
 
 async function send<T>(
   schema: Schema<T>,
@@ -72,7 +72,7 @@ async function send<T>(
   }
   if (response.ok) return schema.parse(result);
   const { code, message } = result as { code?: string; message?: string };
-  if (response.status >= 500 && !expected5xx.includes(code ?? '')) throw offline();
+  if (response.status >= 500 && !EXPECTED_5XX.includes(code ?? '')) throw offline();
   // บันทึกไม่ได้ก็ยังต้องบอกว่าเครื่องถูกถอด
   if (code === 'device_revoked') await deviceStore.markRevoked().catch(() => {});
   throw new ApiError(code ?? 'unknown', message ?? messageOf(null));

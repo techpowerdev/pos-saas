@@ -1,19 +1,19 @@
 /**
  * ในช่องพิมพ์ต้องแยกเครื่องสแกนจากคนด้วยความถี่ นอกช่องพิมพ์ไม่มีใครพิมพ์ จึงรอเครื่องที่ส่งช้าได้นานกว่า
  */
-const fieldGapMs = 50;
-const pageGapMs = 300;
+const FIELD_GAP_MS = 50;
+const PAGE_GAP_MS = 300;
 /** ตัวอักษรที่มาช้ากว่าเพดานข้างบนแต่ยังไม่เกินเท่านี้ ถือว่าเป็นรหัสเดียวกันที่ขาดช่วง */
-const settleMs = 1000;
+const SETTLE_MS = 1000;
 /** เครื่องสแกนบางรุ่นส่ง Enter สองครั้ง ครั้งหลังต้องไม่กดปุ่มที่โฟกัสอยู่ */
-const extraEndMs = 300;
-const minLength = 4;
+const EXTRA_END_MS = 300;
+const MIN_LENGTH = 4;
 /** กล้องอาจอ่านพลาดบางภาพ จึงถือว่าเอาสินค้าออกแล้วเมื่อไม่เห็นนานเท่านี้ */
-const releaseMs = 1500;
+const RELEASE_MS = 1500;
 
 export type KeyPress = Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey'>;
 
-const punctuation: Record<string, string> = { Minus: '-', Period: '.', Slash: '/', Space: ' ' };
+const PUNCTUATION: Record<string, string> = { Minus: '-', Period: '.', Slash: '/', Space: ' ' };
 
 /**
  * ตัวอักษรที่เครื่องสแกนตั้งใจส่ง คืน `null` เมื่อไม่ใช่ตัวอักษร
@@ -28,7 +28,7 @@ export function scanCharacter({ key, code, shiftKey }: KeyPress): string | null 
     return shiftKey ? position : position.toLowerCase();
   }
   if (kind) return shiftKey && ascii ? key : position;
-  return ascii ? key : (punctuation[code] ?? key);
+  return ascii ? key : (PUNCTUATION[code] ?? key);
 }
 
 /** `incomplete` คือรหัสที่ขาดช่วงหรือสั้นเกินไป ห้ามเดาจากส่วนที่เหลือ และ `ignore` คือ Enter ที่เกินมา */
@@ -41,20 +41,20 @@ export function createKeyReader() {
   let lastTime = Number.NEGATIVE_INFINITY;
   let endedAt = Number.NEGATIVE_INFINITY;
   const isLate = (time: number, inField: boolean) =>
-    time - lastTime > (inField ? fieldGapMs : pageGapMs);
+    time - lastTime > (inField ? FIELD_GAP_MS : PAGE_GAP_MS);
   // ในช่องพิมพ์ ตัวเดียวที่ห่างจากตัวถัดไปคือคนพิมพ์ ไม่ใช่รหัสที่ขาดช่วง
   const isNew = (time: number, inField: boolean) =>
     text === '' ||
-    time - lastTime > settleMs ||
+    time - lastTime > SETTLE_MS ||
     (inField && text.length === 1 && isLate(time, inField));
 
   const finish = (time: number, inField: boolean): KeyResult => {
-    if (text === '' && time - endedAt <= extraEndMs) return 'ignore';
+    if (text === '' && time - endedAt <= EXTRA_END_MS) return 'ignore';
     if (isNew(time, inField)) return null;
     const isLateEnd = isLate(time, inField);
-    if (inField && (isLateEnd || text.length < minLength)) return null;
+    if (inField && (isLateEnd || text.length < MIN_LENGTH)) return null;
     endedAt = time;
-    return isLateEnd || isBroken || text.length < minLength ? 'incomplete' : { code: text };
+    return isLateEnd || isBroken || text.length < MIN_LENGTH ? 'incomplete' : { code: text };
   };
 
   return {
@@ -94,7 +94,7 @@ export type CameraMode = 'normal' | 'after-current' | 'paused';
 export function createHoldGuard() {
   const lastSeen = new Map<string, number>();
   return (codes: readonly string[], time: number, mode: CameraMode): string | null => {
-    for (const [code, seen] of lastSeen) if (time - seen > releaseMs) lastSeen.delete(code);
+    for (const [code, seen] of lastSeen) if (time - seen > RELEASE_MS) lastSeen.delete(code);
     for (const code of codes) if (lastSeen.has(code)) lastSeen.set(code, time);
     const next = codes.find((code) => !lastSeen.has(code));
     if (next === undefined || mode === 'paused') return null;

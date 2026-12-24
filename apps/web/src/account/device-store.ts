@@ -13,21 +13,21 @@ import {
   saveDeviceProfile,
   storageStatus,
 } from '../sync/index.ts';
-import { noAttempts } from './pin-attempts.ts';
+import { NO_ATTEMPTS } from './pin-attempts.ts';
 
 /**
  * สิ่งที่เครื่องจำไว้ให้เข้าใช้ตอนไม่มีเน็ต อยู่ในฐานข้อมูลของเครื่องที่จับคู่ (กลุ่ม sync)
  * ยกเว้น `ownerMustEnd` ซึ่งอยู่ใน localStorage เพราะเป็นเรื่องของเบราว์เซอร์
  * มือถือเจ้าของที่ไม่ได้จับคู่ก็ต้องใช้
  */
-const ownerMustEndKey = 'pos.owner-must-end';
+const OWNER_MUST_END_KEY = 'pos.owner-must-end';
 
 /** พอสำหรับสร้างฐานข้อมูลและเก็บข้อมูลร้านชุดแรก */
-const minimumFreeBytes = 20 * 1024 * 1024;
+const MINIMUM_FREE_BYTES = 20 * 1024 * 1024;
 
 const reload = () => location.reload();
 /** อีกแท็บเปลี่ยนเครื่องหรือข้อมูลถูกล้างไปแล้ว หน้านี้จึงใช้ต่อไม่ได้ */
-const outdated = ['device_replaced', 'wrong_device', 'not_enrolled'];
+const OUTDATED_CODES = ['device_replaced', 'wrong_device', 'not_enrolled'];
 
 let opening: Promise<DeviceDatabase | null> | null = null;
 
@@ -54,7 +54,7 @@ async function withDevice<T>(
   try {
     return await work(database);
   } catch (error) {
-    if (!(error instanceof LocalError && outdated.includes(error.code))) throw error;
+    if (!(error instanceof LocalError && OUTDATED_CODES.includes(error.code))) throw error;
     reload();
     // หน้านี้กำลังถูกแทนที่ จึงไม่ให้งานเดิมทำต่อ
     return new Promise<never>(() => {});
@@ -85,7 +85,7 @@ export const deviceStore = {
     if (!isBrowserSafe()) throw new LocalError('browser_outdated');
     await open();
     const { usageBytes, quotaBytes } = await storageStatus();
-    if (quotaBytes !== undefined && quotaBytes - (usageBytes ?? 0) < minimumFreeBytes) {
+    if (quotaBytes !== undefined && quotaBytes - (usageBytes ?? 0) < MINIMUM_FREE_BYTES) {
       throw new LocalError('storage_full');
     }
   },
@@ -112,13 +112,13 @@ export const deviceStore = {
 
   attempts: (staffId: string) =>
     withDevice(
-      noAttempts,
-      async (database) => (await readDeviceAccess(database)).pinAttempts[staffId] ?? noAttempts,
+      NO_ATTEMPTS,
+      async (database) => (await readDeviceAccess(database)).pinAttempts[staffId] ?? NO_ATTEMPTS,
     ),
   /** คืนค่าก่อนแก้ */
   changeAttempts: (staffId: string, next: (attempts: PinAttempts) => PinAttempts) =>
-    withDevice(noAttempts, (database) => changePinAttempts(database, staffId, next)),
+    withDevice(NO_ATTEMPTS, (database) => changePinAttempts(database, staffId, next)),
 
-  ownerMustEnd: () => localStorage.getItem(ownerMustEndKey) === 'true',
-  setOwnerMustEnd: (value: boolean) => localStorage.setItem(ownerMustEndKey, String(value)),
+  ownerMustEnd: () => localStorage.getItem(OWNER_MUST_END_KEY) === 'true',
+  setOwnerMustEnd: (value: boolean) => localStorage.setItem(OWNER_MUST_END_KEY, String(value)),
 };

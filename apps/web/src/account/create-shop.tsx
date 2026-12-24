@@ -1,4 +1,4 @@
-import { businessTypes, type CreateShop, createShopSchema } from '@pos/core';
+import { BUSINESS_TYPES, type CreateShop, createShopSchema } from '@pos/core';
 import { useRef, useState } from 'react';
 import { ChoiceButton, Notice, TextField } from '../platform/index.ts';
 import styles from './account.module.css';
@@ -6,7 +6,7 @@ import { ApiError, api } from './api.ts';
 import { useNewPin } from './new-pin.tsx';
 import { Form, fieldErrors, Screen, useTask } from './screen.tsx';
 
-const typeTexts: Record<(typeof businessTypes)[number], [title: string, detail: string]> = {
+const TYPE_TEXTS: Record<(typeof BUSINESS_TYPES)[number], [title: string, detail: string]> = {
   cafe: ['กาแฟ / สั่งหน้าเคาน์เตอร์', 'ตัวเลือกเมนู เลขคิว'],
   retail: ['ค้าปลีก', 'บาร์โค้ด สต๊อก ขายตามน้ำหนัก'],
   service: ['บริการ', 'รายการที่ไม่ตัดสต๊อก'],
@@ -34,7 +34,7 @@ type Draft = Pick<CreateShop, 'name' | 'businessType' | 'ownerName'> & {
   taxId: string;
   address: string;
 };
-const emptyDraft: Draft = {
+const EMPTY_DRAFT: Draft = {
   name: '',
   businessType: 'cafe',
   ownerName: '',
@@ -53,7 +53,7 @@ type CreateShopStepsProps = {
 /** ขั้นที่ 2 ถึง 4 ของการสมัคร ข้อมูลส่งครั้งเดียวตอนจบ */
 export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
   const [step, setStep] = useState(2);
-  const [draft, setDraft] = useState(emptyDraft);
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { busy, error, run } = useTask();
   const newPin = useNewPin('owner');
@@ -90,11 +90,11 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
           <TextField label="ชื่อร้าน" autoComplete="organization" {...text('name')} />
           <fieldset className={styles.choices}>
             <legend>ประเภทร้าน</legend>
-            {businessTypes.map((type) => (
+            {BUSINESS_TYPES.map((type) => (
               <Choice
                 key={type}
-                title={typeTexts[type][0]}
-                detail={typeTexts[type][1]}
+                title={TYPE_TEXTS[type][0]}
+                detail={TYPE_TEXTS[type][1]}
                 selected={draft.businessType === type}
                 onClick={() => change({ businessType: type })}
               />

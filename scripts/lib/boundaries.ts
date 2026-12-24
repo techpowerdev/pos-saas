@@ -1,13 +1,13 @@
 import { posix } from 'node:path';
-import { groups } from './groups.ts';
+import { GROUPS } from './groups.ts';
 
-const importPattern = /(?:\bfrom\s*|\bimport\s*\(?\s*)(['"])([^'"\n]+)\1/g;
-const sourcePattern = /^((?:apps|packages)\/[^/]+)\/src\/(.+)$/;
+const IMPORT_PATTERN = /(?:\bfrom\s*|\bimport\s*\(?\s*)(['"])([^'"\n]+)\1/g;
+const SOURCE_PATTERN = /^((?:apps|packages)\/[^/]+)\/src\/(.+)$/;
 
 type Location = { part: string; group: string | undefined; rest: string };
 
 function locate(path: string): Location | undefined {
-  const match = sourcePattern.exec(path);
+  const match = SOURCE_PATTERN.exec(path);
   if (!match?.[1] || !match[2]) return undefined;
   const [first = '', ...rest] = match[2].split('/');
   return rest.length > 0
@@ -21,7 +21,7 @@ export function checkBoundaries(path: string, source: string): string[] {
   if (!from) return [];
   const problems: string[] = [];
 
-  if (from.group !== undefined && !Object.hasOwn(groups, from.group)) {
+  if (from.group !== undefined && !Object.hasOwn(GROUPS, from.group)) {
     problems.push(`${path}: ไม่มีกลุ่ม "${from.group}" ใน scripts/lib/groups.ts`);
   }
 
@@ -30,7 +30,7 @@ export function checkBoundaries(path: string, source: string): string[] {
     problems.push(`${path}: มีเฉพาะกลุ่ม account ที่เข้าถึงบัญชีและ token ได้`);
   }
 
-  for (const [, , specifier = ''] of source.matchAll(importPattern)) {
+  for (const [, , specifier = ''] of source.matchAll(IMPORT_PATTERN)) {
     if (!specifier.startsWith('.')) {
       if (specifier.startsWith('@pos/') && specifier !== '@pos/core') {
         problems.push(`${path}: เรียกข้ามส่วนได้เฉพาะ @pos/core ไม่ใช่ ${specifier}`);

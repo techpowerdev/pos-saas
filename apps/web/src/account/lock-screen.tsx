@@ -6,10 +6,10 @@ import { api } from './api.ts';
 import { deviceStore } from './device-store.ts';
 import { useNewPin } from './new-pin.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
-import { noAttempts } from './pin-attempts.ts';
+import { NO_ATTEMPTS } from './pin-attempts.ts';
 import { PinEntry, usePinEntry } from './pin-entry.tsx';
 import { Form, useTask } from './screen.tsx';
-import { roleNames, WRONG_PIN_TEXT } from './texts.ts';
+import { ROLE_NAMES, WRONG_PIN_TEXT } from './texts.ts';
 import { unlock } from './unlock.ts';
 
 type StaffWithPin = DeviceProfile['staff'][number];
@@ -77,7 +77,7 @@ export function LockScreen({ profile, onOpen, onRevoked, onProfileChange }: Lock
             >
               <span className={styles.person}>
                 <span>{item.name}</span>
-                <span>{roleNames[item.role]}</span>
+                <span>{ROLE_NAMES[item.role]}</span>
               </span>
             </ChoiceButton>
           ))}
@@ -95,7 +95,7 @@ export function LockScreen({ profile, onOpen, onRevoked, onProfileChange }: Lock
             api.endOwner();
           }}
           onChanged={() => {
-            deviceStore.changeAttempts(person.id, () => noAttempts).then(entry.refreshPause);
+            deviceStore.changeAttempts(person.id, () => NO_ATTEMPTS).then(entry.refreshPause);
             entry.clear();
             onProfileChange();
           }}

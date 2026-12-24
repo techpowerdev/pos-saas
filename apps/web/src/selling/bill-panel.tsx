@@ -15,7 +15,7 @@ import styles from './sale.module.css';
 
 export type Snack = { message: string; onUndo?: () => void };
 
-const failedTexts = {
+const FAILED_TEXTS = {
   'no-vat-rate': 'คิดเงินไม่ได้ เพราะเครื่องไม่มีอัตรา VAT ของวันนี้ รายการในบิลยังอยู่ครบ ต่อเน็ตเพื่อรับข้อมูลร้านล่าสุด',
   'bad-line': 'คิดเงินไม่ได้ เพราะมีรายการที่แอปรุ่นนี้อ่านไม่ได้ ลบรายการนั้นแล้วใส่ใหม่ หรือเปิดด้วยแอปรุ่นล่าสุด',
 };
@@ -23,7 +23,7 @@ const failedTexts = {
 /** ผลการคิดเงิน `failed` คือข้อมูลไม่พอหรือผิด จึงห้ามเดายอด */
 export type Totals =
   | { status: 'empty' }
-  | { status: 'failed'; reason: keyof typeof failedTexts }
+  | { status: 'failed'; reason: keyof typeof FAILED_TEXTS }
   | { status: 'ok'; bill: Bill };
 
 type BillPanelProps = {
@@ -107,7 +107,7 @@ export function BillPanel(props: BillPanelProps) {
       <footer className={styles.billFoot}>
         <Snackbar message={snack?.message ?? null} onUndo={snack?.onUndo} />
         {warning}
-        {totals.status === 'failed' && <Notice tone="error">{failedTexts[totals.reason]}</Notice>}
+        {totals.status === 'failed' && <Notice tone="error">{FAILED_TEXTS[totals.reason]}</Notice>}
         {bill && vatRateBp !== null && (
           <div className={styles.vat}>
             <span>VAT {vatRateBp / 100}% รวมในราคาแล้ว</span>

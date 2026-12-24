@@ -1,5 +1,5 @@
 import { hasPlanningLink } from './files.ts';
-import { groups } from './groups.ts';
+import { GROUPS } from './groups.ts';
 
 export type PullRequest = {
   title: string;
@@ -11,11 +11,11 @@ export type PullRequest = {
   repoFiles: string[];
 };
 
-const types = 'feat|fix|refactor|perf|test|docs|build|ci|chore';
+const PR_TYPES = 'feat|fix|refactor|perf|test|docs|build|ci|chore';
 const titlePattern = new RegExp(
-  `^(?:${types})\\((${Object.keys(groups).join('|')})\\): \\S.* \\[([A-Z]\\d+)\\]$`,
+  `^(?:${PR_TYPES})\\((${Object.keys(GROUPS).join('|')})\\): \\S.* \\[([A-Z]\\d+)\\]$`,
 );
-const requiredSections = ['ผลตามเกณฑ์', 'วิธีลอง', 'ยังไม่ได้ทดสอบ', 'จุดที่ต่างจาก spec'];
+const REQUIRED_SECTIONS = ['ผลตามเกณฑ์', 'วิธีลอง', 'ยังไม่ได้ทดสอบ', 'จุดที่ต่างจาก spec'];
 
 function sectionsOf(body: string): Map<string, string> {
   const text = body.replaceAll('\r\n', '\n').replace(/<!--[\s\S]*?-->/g, '');
@@ -61,7 +61,7 @@ export function checkPullRequest(pr: PullRequest): string[] {
   if (pr.labels.includes('risk:green')) return problems;
 
   const sections = sectionsOf(pr.body);
-  for (const heading of requiredSections) {
+  for (const heading of REQUIRED_SECTIONS) {
     if (!sections.get(heading)) problems.push(`หัวข้อ "${heading}" ว่างหรือหายไป`);
   }
   problems.push(...checkEvidence(sections.get('ผลตามเกณฑ์') ?? ''));

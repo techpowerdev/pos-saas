@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { countAttempt, noAttempts, pauseSeconds, uncountAttempt } from './pin-attempts.ts';
+import { countAttempt, NO_ATTEMPTS, pauseSeconds, uncountAttempt } from './pin-attempts.ts';
 
 const now = 1_800_000_000_000;
 const wrongTimes = (times: number) =>
   Array.from({ length: times }).reduce(
-    (attempts: typeof noAttempts) => countAttempt(attempts, now),
-    noAttempts,
+    (attempts: typeof NO_ATTEMPTS) => countAttempt(attempts, now),
+    NO_ATTEMPTS,
   );
 
 describe('ใส่ PIN ผิดในเครื่อง', () => {
@@ -32,8 +32,8 @@ describe('ใส่ PIN ผิดในเครื่อง', () => {
 
     // อีกแท็บใส่ผิดต่อจนครบและกำลังพัก
     const paused = wrongTimes(5);
-    expect(pauseSeconds(uncountAttempt(paused, noAttempts, now), now)).toBe(60);
+    expect(pauseSeconds(uncountAttempt(paused, NO_ATTEMPTS, now), now)).toBe(60);
     // อีกแท็บใส่ถูกและเริ่มนับใหม่แล้ว
-    expect(uncountAttempt(noAttempts, before, now)).toEqual(noAttempts);
+    expect(uncountAttempt(NO_ATTEMPTS, before, now)).toEqual(NO_ATTEMPTS);
   });
 });

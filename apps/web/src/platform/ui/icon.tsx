@@ -1,4 +1,4 @@
-const paths = {
+const ICON_PATHS = {
   back: 'M11 5l-7 7 7 7M4 12h16',
   bill: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',
   bin: 'M5 7h14M10 4h4M7 7l1 13h8l1-13M10 11v5M14 11v5',
@@ -20,7 +20,7 @@ const paths = {
   warning: 'M12 4l9 16H3zM12 10v4M12 17v.5',
 };
 
-export type IconName = keyof typeof paths;
+export type IconName = keyof typeof ICON_PATHS;
 
 /** ไอคอนเป็นภาพประกอบเสมอ ความหมายต้องอยู่ในข้อความหรือ label ข้าง ๆ */
 export function Icon({ name, size = 24 }: { name: IconName; size?: number }) {
@@ -37,7 +37,7 @@ export function Icon({ name, size = 24 }: { name: IconName; size?: number }) {
       aria-hidden="true"
       style={{ flex: 'none' }}
     >
-      <path d={paths[name]} />
+      <path d={ICON_PATHS[name]} />
     </svg>
   );
 }

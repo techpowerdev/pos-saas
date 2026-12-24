@@ -2,15 +2,15 @@ import type { DeviceProfile } from '@pos/core';
 import type { DeviceAccess, DeviceDatabase, EnrolledDevice, PinAttempts } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 
-const initialAccess: DeviceAccess = { profile: null, revoked: false, pinAttempts: {} };
-const noAttempts: PinAttempts = { wrong: 0, pausedUntil: 0 };
+const INITIAL_ACCESS: DeviceAccess = { profile: null, revoked: false, pinAttempts: {} };
+const NO_ATTEMPTS: PinAttempts = { wrong: 0, pausedUntil: 0 };
 
 /** ข้อมูลที่เครื่องใช้ให้คนเข้าใช้ตอนไม่มีเน็ต */
 export function readDeviceAccess(database: DeviceDatabase): Promise<DeviceAccess> {
   return withLocalErrors(() =>
     database.transaction('r', database.state, async () => {
       await database.requireDevice();
-      return { ...initialAccess, ...(await database.readState('access')) };
+      return { ...INITIAL_ACCESS, ...(await database.readState('access')) };
     }),
   );
 }
@@ -23,7 +23,7 @@ function change(
   return withLocalErrors(() =>
     database.transaction('rw', database.state, async () => {
       const device = await database.requireActiveDevice();
-      const before = { ...initialAccess, ...(await database.readState('access')) };
+      const before = { ...INITIAL_ACCESS, ...(await database.readState('access')) };
       await database.writeState('access', { ...before, ...next(before, device) });
       return before;
     }),
@@ -49,7 +49,7 @@ export async function markDeviceRevoked(database: DeviceDatabase): Promise<void>
 
 /** ลบเฉพาะข้อมูลเข้าใช้ งานที่ยังไม่ส่งอยู่ครบ */
 export async function forgetDeviceAccess(database: DeviceDatabase): Promise<void> {
-  await change(database, () => initialAccess);
+  await change(database, () => INITIAL_ACCESS);
 }
 
 /** แก้จำนวนครั้งที่ใส่ PIN ผิดของคนหนึ่ง คืนค่าก่อนแก้ */
@@ -59,7 +59,7 @@ export async function changePinAttempts(
   next: (attempts: PinAttempts) => PinAttempts,
 ): Promise<PinAttempts> {
   const before = await change(database, ({ pinAttempts }) => ({
-    pinAttempts: { ...pinAttempts, [staffId]: next(pinAttempts[staffId] ?? noAttempts) },
+    pinAttempts: { ...pinAttempts, [staffId]: next(pinAttempts[staffId] ?? NO_ATTEMPTS) },
   }));
-  return before.pinAttempts[staffId] ?? noAttempts;
+  return before.pinAttempts[staffId] ?? NO_ATTEMPTS;
 }

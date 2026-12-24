@@ -45,14 +45,14 @@ export function createAuthDatabase(
   };
 }
 
-const roles = {
+const ROLES = {
   pos_app: { schema: 'pos', variable: 'DATABASE_URL' },
   pos_auth: { schema: 'auth', variable: 'AUTH_DATABASE_URL' },
 };
 
 function createPool(
   connectionString: string,
-  role: keyof typeof roles,
+  role: keyof typeof ROLES,
   onIdleError: (error: Error) => void,
 ): Pool {
   const pool = new Pool({
@@ -73,9 +73,9 @@ async function ping(pool: Pool): Promise<void> {
 /** กฎการแยกร้านและสิทธิ์เขียนให้แต่ละบทบาทโดยเฉพาะ จึงต้องตรงบทบาท และไม่ได้สิทธิ์เพิ่มจากบทบาทอื่น */
 async function requireRole(
   client: Pick<PoolClient, 'query'>,
-  role: keyof typeof roles,
+  role: keyof typeof ROLES,
 ): Promise<void> {
-  const { schema, variable } = roles[role];
+  const { schema, variable } = ROLES[role];
   const { rows } = await client.query<{ safe: boolean }>(
     `SELECT rolname = $1 AND NOT rolsuper AND NOT rolbypassrls
       AND NOT EXISTS (SELECT 1 FROM pg_roles r
@@ -91,7 +91,7 @@ async function requireRole(
 }
 
 /** ตัวเรียกเป็นคนเปิดและปิด transaction เอง ส่วน SAVEPOINT และ ROLLBACK TO ใช้ได้ */
-const transactionControl = /^\s*(begin|start|commit|end|abort|rollback(?!\s+to))\b/i;
+const TRANSACTION_CONTROL = /^\s*(begin|start|commit|end|abort|rollback(?!\s+to))\b/i;
 
 export async function withShop<T>(
   pool: Pick<Pool, 'connect'>,
@@ -124,7 +124,7 @@ async function inTransaction<T>(
     // โค้ดที่ลืม await อาจเรียกหลังจบงาน ซึ่งตอนนั้นการเชื่อมต่อนี้อาจเป็นของร้านอื่นแล้ว
     if (!open) return Promise.reject(new Error('transaction นี้จบไปแล้ว'));
     const text = typeof args[0] === 'string' ? args[0] : args[0].text;
-    if (transactionControl.test(text)) {
+    if (TRANSACTION_CONTROL.test(text)) {
       return Promise.reject(new Error('ห้ามคุม transaction เอง'));
     }
     return Reflect.apply(client.query, client, args);
