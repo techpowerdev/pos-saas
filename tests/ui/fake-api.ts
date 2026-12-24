@@ -12,6 +12,10 @@ import {
   hashPin,
   type Me,
   type ModifierGroupValues,
+  type PullResponse,
+  type PushedOperation,
+  type PushResponse,
+  pushRequestSchema,
   type Register,
   type Staff,
   toJsonNames,
@@ -33,7 +37,19 @@ type Reply = { status?: number; json: unknown };
  * กฎของเซิร์ฟเวอร์ตัวจริงทดสอบใน tests/image/account.test.ts
  */
 export class FakeApi {
+  /** ไม่รวมการส่งและดึงที่แอปทำเอง ซึ่งอยู่ใน `syncCalls` */
   readonly calls: string[] = [];
+  readonly syncCalls: string[] = [];
+  /** งานที่บันทึกแล้ว รหัสละหนึ่งงานเหมือนเซิร์ฟเวอร์จริง */
+  readonly received = new Map<string, PushedOperation>();
+  /** จำนวนงานในแต่ละคำขอที่มาถึง */
+  readonly pushSizes: number[] = [];
+  /** ข้อมูลร้านที่เครื่องดึงได้ `null` คือดึงไม่สำเร็จ */
+  shopData: PullResponse | null = null;
+  /** คืนคำตอบแทนเมื่อไม่รับคำขอนี้ */
+  refusePush: (operations: PushedOperation[]) => Reply | null = () => null;
+  /** ทำก่อนส่งคำตอบของการส่งงาน คืน false คือเน็ตหลุดหลังบันทึกแล้ว */
+  beforePushReply: () => Promise<boolean> = async () => true;
   /** ตอบแทนตามปกติ ใช้จำลองข้อผิดพลาด */
   readonly overrides = new Map<string, Reply>();
   me: Me = { device: null, owner: null };
@@ -66,7 +82,10 @@ export class FakeApi {
     const request = route.request();
     const url = new URL(request.url());
     const path = `${request.method()} ${url.pathname}`;
-    this.calls.push(path);
+    if (url.pathname.startsWith('/v1/sync/')) {
+      this.syncCalls.push(path);
+      if (!this.overrides.has(path)) return this.answerSync(route, path, url.searchParams);
+    } else this.calls.push(path);
     const { status = 200, json } =
       this.overrides.get(path) ??
       (await this.handle({
@@ -82,6 +101,55 @@ export class FakeApi {
       return route.abort('connectionreset');
     }
     await route.fulfill({ status, json: body });
+  }
+
+  private async answerSync(route: Route, path: string, query: URLSearchParams): Promise<void> {
+    const reply = ({ status = 200, json }: Reply) =>
+      route.fulfill({ status, json: toJsonNames(json) });
+    const { device } = this.me;
+    if (!device) return reply(FakeApi.refuse(401, 'device_required', 'ต้องจับคู่ก่อน'));
+    if (path === 'POST /v1/sync/push') {
+      const body = pushRequestSchema.parse(fromJsonNames(route.request().postDataJSON()));
+      if (body.deviceId !== device.deviceId) {
+        return reply(FakeApi.refuse(409, 'wrong_device', 'เครื่องนี้ถูกเปลี่ยนการจับคู่แล้ว'));
+      }
+      this.pushSizes.push(body.operations.length);
+      const refused = this.refusePush(body.operations);
+      if (refused) return reply(refused);
+      const results = body.operations.map((operation): PushResponse['results'][number] => {
+        const isDuplicate = this.received.has(operation.opId);
+        if (!isDuplicate) this.received.set(operation.opId, operation);
+        if (isDuplicate) return { opId: operation.opId, status: 'duplicate', errorCode: null };
+        return device.status === 'revoked'
+          ? { opId: operation.opId, status: 'quarantined', errorCode: 'device_revoked' }
+          : { opId: operation.opId, status: 'applied', errorCode: null };
+      });
+      if (!(await this.beforePushReply())) return route.abort('internetdisconnected');
+      const lastRev = this.shopData?.to ?? 0;
+      return reply({ json: { results, serverTime: new Date().toISOString(), lastRev } });
+    }
+    if (device.status === 'revoked') {
+      return reply(FakeApi.refuse(401, 'device_revoked', 'เครื่องนี้ถูกถอดออกจากร้านแล้ว'));
+    }
+    if (!this.shopData) return reply(FakeApi.refuse(500, 'internal', 'ระบบขัดข้อง'));
+    const from = Number(query.get('from'));
+    const { shopId, deviceId } = device;
+    const changed = <Row extends { rev: number }>(rows: Row[]) =>
+      rows.filter(({ rev }) => from === 0 || rev > from);
+    const { shops, taxProfiles, categories, products, productBarcodes } = this.shopData;
+    const page: PullResponse = {
+      ...this.shopData,
+      shopId,
+      deviceId,
+      from,
+      serverTime: new Date().toISOString(),
+      shops: changed(shops).map((shop) => ({ ...shop, id: shopId })),
+      taxProfiles: changed(taxProfiles),
+      categories: changed(categories),
+      products: changed(products),
+      productBarcodes: changed(productBarcodes),
+    };
+    return reply({ json: page });
   }
 
   static refuse(status: number, code: string, message: string): Reply {

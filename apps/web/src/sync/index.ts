@@ -1,5 +1,6 @@
 export { isBrowserSafe } from './browser.ts';
 export { readCart, saveCart } from './cart.ts';
+export { type OfflineState, readSyncStatus, type SyncStatus } from './contact.ts';
 export type {
   CartLine,
   DeviceAccess,
@@ -26,4 +27,7 @@ export {
   readPullProgress,
   readShop,
   readStaff,
+  watchShopData,
 } from './shop-data.ts';
+export { startSync, syncNow } from './sync-loop.ts';
+export { useSyncStatus } from './use-sync-status.ts';

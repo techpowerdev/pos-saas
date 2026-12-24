@@ -4,6 +4,7 @@ import { isBrowserSafe } from '../sync/index.ts';
 import { api } from './api.ts';
 import { Form, onlyDigits, Screen, useTask } from './screen.tsx';
 import { OUTDATED_BROWSER_TEXT } from './texts.ts';
+import { UnsentBeforePairing, UnsentNotice } from './unsent-notice.tsx';
 
 const grouped = (digits: string) =>
   digits.length > 4 ? `${digits.slice(0, 4)}-${digits.slice(4)}` : digits;
@@ -39,6 +40,7 @@ export function PairDevice({ dataLost, onDone, onOwner }: PairDeviceProps) {
       title="จับคู่เครื่องนี้กับร้าน"
       lead="เจ้าของเปิดแอปในมือถือ ไปที่เมนูเครื่องขาย แล้วกดสร้างรหัสจับคู่ รหัสใช้ได้ครั้งเดียว"
     >
+      <UnsentBeforePairing />
       <Form
         submit="จับคู่เครื่อง"
         busy={busy}
@@ -104,7 +106,9 @@ type RevokedDeviceProps = { onPair: () => void };
 export function RevokedDevice({ onPair }: RevokedDeviceProps) {
   return (
     <Screen title="เครื่องนี้ถูกถอดออกจากร้านแล้ว" lead="กรุณาติดต่อเจ้าของร้านถ้ายังต้องใช้เครื่องนี้ขาย">
-      <Notice>บิลที่ยังไม่ได้ส่งยังอยู่ในเครื่องนี้ อย่าล้างข้อมูลเบราว์เซอร์จนกว่าเจ้าของจะตรวจแล้ว</Notice>
+      <UnsentNotice>
+        ต่อเน็ตไว้ แอปจะส่งให้เจ้าของตรวจเอง อย่าลบแอปหรือล้างข้อมูลเบราว์เซอร์จนกว่าจะส่งครบ
+      </UnsentNotice>
       <Button onClick={onPair}>ใส่รหัสจับคู่ใหม่</Button>
     </Screen>
   );

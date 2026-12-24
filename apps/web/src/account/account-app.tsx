@@ -2,7 +2,7 @@ import type { DeviceProfile } from '@pos/core';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Notice, useLeaveGuard } from '../platform/index.ts';
 import { SaleScreen } from '../selling/index.ts';
-import type { DeviceDatabase } from '../sync/index.ts';
+import { startSync } from '../sync/index.ts';
 import styles from './account.module.css';
 import { ApiError, api, messageOf } from './api.ts';
 import { CatalogTab, type OwnerSignIn } from './catalog-tab.tsx';
@@ -15,6 +15,7 @@ import { PhoneSignIn } from './phone-sign-in.tsx';
 import { Screen } from './screen.tsx';
 import { StaffPage } from './staff-page.tsx';
 import { ROLE_NAMES } from './texts.ts';
+import { useDeviceDatabase } from './use-device-database.ts';
 
 type View =
   | { name: 'loading' | 'sign-in' | 'create-shop' | 'revoked' }
@@ -74,6 +75,26 @@ export function AccountApp() {
   useEffect(() => {
     start();
   }, [start]);
+
+  // เริ่มใหม่เมื่อเปลี่ยนหน้า เพราะการจับคู่ใหม่เปลี่ยนฐานข้อมูล
+  const syncKey = view.name === 'device' ? view.profile.device.id : view.name;
+  useEffect(() => {
+    if (syncKey === 'loading') return;
+    let stop = () => {};
+    let isCurrent = true;
+    const onRevoked = () => setView((now) => (now.name === 'device' ? { name: 'revoked' } : now));
+    deviceStore
+      .database()
+      .then((database) => {
+        if (database && isCurrent) stop = startSync(database, { onRevoked });
+      })
+      // หน้าที่ต้องใช้ฐานข้อมูลบอกปัญหานี้เอง
+      .catch(() => {});
+    return () => {
+      isCurrent = false;
+      stop();
+    };
+  }, [syncKey]);
 
   switch (view.name) {
     case 'loading':
@@ -241,24 +262,13 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
 
 /** หน้าขายบนฐานข้อมูลที่แอปเปิดไว้แล้ว */
 function DeviceSale() {
-  const [database, setDatabase] = useState<DeviceDatabase | null>(null);
-  const [failed, setFailed] = useState(false);
-  const start = useCallback(async () => {
-    setFailed(false);
-    const opened = await deviceStore.database().catch(() => null);
-    setDatabase(opened);
-    setFailed(!opened);
-  }, []);
-  useEffect(() => {
-    start();
-  }, [start]);
-
+  const { database, failed, retry } = useDeviceDatabase();
   if (database) return <SaleScreen database={database} />;
   if (!failed) return <p role="status">กำลังเปิดหน้าขาย</p>;
   return (
     <>
       <Notice tone="error">เปิดข้อมูลในเครื่องไม่ได้ ลองใหม่อีกครั้ง อย่าลบแอปหรือล้างข้อมูล</Notice>
-      <Button onClick={start}>ลองใหม่</Button>
+      <Button onClick={retry}>ลองใหม่</Button>
     </>
   );
 }
