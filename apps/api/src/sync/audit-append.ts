@@ -7,7 +7,7 @@ import { requireRecentTimes } from './time.ts';
 export const appendAudit = defineHandler(auditAppendSchema, async (tx, sender, operation) => {
   const { entityId, occurredAt, payload } = operation;
   const { shopId, deviceId } = sender;
-  await requireRecentTimes(tx, [occurredAt]);
+  await requireRecentTimes(tx, operation, [occurredAt]);
   // ตารางประวัติไม่ผูกกับพนักงาน จึงต้องตรวจเอง
   const { rowCount } = await tx.query('SELECT 1 FROM pos.staff WHERE shop_id = $1 AND id = $2', [
     shopId,

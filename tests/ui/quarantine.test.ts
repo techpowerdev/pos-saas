@@ -1,0 +1,323 @@
+import type { OrderCreate, QuarantineDetail, QuarantinedItem } from '@pos/core';
+import type { BrowserContext, Page } from 'playwright';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { FakeApi, pairingCode } from './fake-api.ts';
+import { expectAccessible, startWeb } from './web.ts';
+
+let web: Awaited<ReturnType<typeof startWeb>>;
+let context: BrowserContext;
+let page: Page;
+let api: FakeApi;
+const pageErrors: Error[] = [];
+
+beforeAll(async () => {
+  web = await startWeb();
+});
+afterAll(() => web?.close());
+
+beforeEach(async () => {
+  pageErrors.length = 0;
+  api = new FakeApi();
+  context = await web.browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    permissions: ['clipboard-read', 'clipboard-write'],
+  });
+  context.setDefaultTimeout(10_000);
+  await api.attach(context);
+  page = await context.newPage();
+  page.on('pageerror', (error) => pageErrors.push(error));
+});
+afterEach(async () => {
+  await context.close();
+  expect(pageErrors).toEqual([]);
+});
+
+const id = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, '0')}`;
+const button = (name: string | RegExp) =>
+  page.getByRole('button', { name, exact: typeof name === 'string' });
+const heading = (name: string) => page.getByRole('heading', { name, exact: true });
+const shot = (name: string) =>
+  page.screenshot({ path: `test-results/ui/quarantine-${name}.png`, fullPage: true });
+
+function bill(totalSatang: number): OrderCreate {
+  const at = '2026-12-24T07:20:00.000Z';
+  return {
+    shiftId: id(900),
+    staffId: id(901),
+    channel: 'counter',
+    queueNo: null,
+    soldAt: at,
+    businessDate: '2026-12-24',
+    note: null,
+    discountApprovedBy: null,
+    calcVersion: 1,
+    vatRateBp: null,
+    serviceChargeBp: 0,
+    itemsSatang: totalSatang,
+    billDiscountSatang: 0,
+    serviceChargeSatang: 0,
+    totalSatang,
+    vatableGrossSatang: 0,
+    exemptSatang: 0,
+    vatSatang: 0,
+    lines: [
+      {
+        productId: id(902),
+        name: 'ลาเต้เย็น',
+        sellBy: 'piece',
+        unitName: 'แก้ว',
+        modifiers: [],
+        trackStock: false,
+        unitPriceSatang: totalSatang,
+        modifiersSatang: 0,
+        qtyMilli: 1000,
+        taxCategory: 'vat',
+        grossSatang: totalSatang,
+        lineDiscountSatang: 0,
+        billDiscountSatang: 0,
+        serviceChargeSatang: 0,
+        netSatang: totalSatang,
+      },
+    ],
+    payments: [
+      {
+        method: 'promptpay',
+        amountSatang: totalSatang,
+        tenderedSatang: null,
+        confirmedBy: 'staff',
+        externalRef: null,
+        paidAt: at,
+      },
+    ],
+    document: {
+      id: id(903),
+      seriesId: id(904),
+      docNo: 612,
+      docType: 'receipt',
+      taxProfileId: id(905),
+      rdMachineCode: null,
+      issuedAt: at,
+    },
+  };
+}
+
+function add(n: number, errorCode: string, change: Partial<QuarantinedItem> = {}) {
+  const totalSatang = 12_000;
+  const item: QuarantinedItem = {
+    id: id(n),
+    type: 'order.create',
+    errorCode,
+    errorDetail: null,
+    deviceLabel: 'แท็บเล็ตเดิม',
+    registerName: 'เคาน์เตอร์',
+    occurredAt: '2026-12-27T07:20:00.000Z',
+    receivedAt: '2026-12-24T07:20:00.000Z',
+    staffName: 'ฝน',
+    receiptNo: `R01A-${String(n).padStart(6, '0')}`,
+    totalSatang,
+    ...change,
+  };
+  const row: QuarantineDetail & { deviceId: string } = {
+    item,
+    payload: item.type === 'order.create' ? bill(totalSatang) : { openedBy: id(901) },
+    existingSoldAt: null,
+    deviceId: id(500),
+  };
+  api.quarantine.push(row);
+  return row;
+}
+
+async function openAsOwner() {
+  api.signInAs('otp');
+  await page.goto(web.origin);
+  await button(/^บิลที่ต้องตรวจ/).click();
+  await heading('บิลที่ต้องตรวจ').waitFor();
+}
+
+describe('บิลที่ต้องตรวจ', () => {
+  it('เมนูบอกจำนวน รายการบอกยอดที่ยังไม่นับ และรับบิลแล้วหายจากรายการ', async () => {
+    add(612, 'wrong_time');
+    const used = add(598, 'already_exists', { occurredAt: '2026-12-23T11:05:00.000Z' });
+    used.existingSoldAt = '2026-12-23T11:02:00.000Z';
+    add(3, 'device_revoked');
+    add(2, 'device_revoked');
+    await openAsOwner();
+    await button('บิลที่ต้องตรวจ (4)').waitFor();
+    await page.getByText('4 บิล รวม 480.00 บาท ยังไม่นับในยอดขาย').waitFor();
+    await expectAccessible(page);
+    await shot('list');
+
+    await button(/^R01A-000612/).click();
+    await heading('R01A-000612').waitFor();
+    await page.getByText('วันที่ในเครื่องผิด').waitFor();
+    await page.getByText('ลาเต้เย็น x 1').waitFor();
+    await expectAccessible(page);
+    await shot('accept');
+    await button('รับบิลนี้').click();
+    await page.getByText('บันทึก R01A-000612 แล้ว').waitFor();
+    await button('บิลที่ต้องตรวจ (3)').waitFor();
+    expect(await button(/^R01A-000612/).count()).toBe(0);
+    expect(api.decisions).toEqual([{ action: 'accept', errorCode: 'wrong_time' }]);
+  });
+
+  it('บิลที่รับเองไม่ได้ ตรวจอีกครั้งแล้วเห็นสาเหตุล่าสุด และคัดลอกรหัสได้', async () => {
+    const row = add(598, 'missing_reference');
+    await openAsOwner();
+    await button(/^R01A-000598/).click();
+    await page.getByText('ข้อมูลที่บิลใช้ยังไม่มีในระบบ').waitFor();
+    expect(await button('รับบิลนี้').count()).toBe(0);
+    await button(/^คัดลอกรหัส/).click();
+    await page.getByText('คัดลอกแล้ว').waitFor();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      `missing_reference ${row.item.id}`,
+    );
+    await shot('retry');
+
+    row.item = { ...row.item, errorCode: 'already_exists' };
+    row.existingSoldAt = '2026-12-23T11:02:00.000Z';
+    api.nextDecision = { json: { status: 'quarantined', item: row.item, released: 0 } };
+    await button('ตรวจอีกครั้ง').click();
+    await page.getByText('ยังไม่ผ่าน ดูสาเหตุล่าสุดด้านล่าง').waitFor();
+    await page.getByText(/^เลขนี้มีบิลอื่นใช้แล้วเมื่อ 23/).waitFor();
+    // กลับไปแล้วรายการต้องบอกสาเหตุใหม่ด้วย
+    await button('กลับ').click();
+    await button(/เลขใบเสร็จซ้ำ/).click();
+    api.nextDecision = { json: { status: 'applied', item: null, released: 2 } };
+    await button('ตรวจอีกครั้ง').click();
+    await page.getByText('และอีก 2 รายการที่รอเรื่องนี้ผ่านตาม').waitFor();
+  });
+
+  it('รหัสของรายการเปลี่ยนหลังตรวจ ทำต่อกับรหัสใหม่ได้ และข้อความไม่หาย', async () => {
+    const row = add(1, 'operation_conflict');
+    await openAsOwner();
+    await button(/^R01A-000001/).click();
+    await button('ตรวจอีกครั้ง').waitFor();
+    row.item = { ...row.item, id: id(77), errorCode: 'device_revoked' };
+    api.nextDecision = { json: { status: 'quarantined', item: row.item, released: 0 } };
+    await button('ตรวจอีกครั้ง').click();
+    await button('รับบิลนี้').waitFor();
+    await page.getByText('ยังไม่ผ่าน ดูสาเหตุล่าสุดด้านล่าง').waitFor();
+    await button('รับบิลนี้').click();
+    await page.getByText('บันทึก R01A-000001 แล้ว').waitFor();
+    expect(api.quarantine).toEqual([]);
+  });
+
+  it('ปิดเรื่องต้องเลือกเหตุผล และเหตุผลอื่นต้องพิมพ์', async () => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    add(598, 'already_exists');
+    await openAsOwner();
+    await expectAccessible(page);
+    await button(/^R01A-000598/).click();
+    await button('ปิดเรื่อง ไม่นับเป็นยอดขาย').click();
+    await heading('ปิดเรื่องโดยไม่นับ').waitFor();
+    const submit = button('ปิดเรื่อง');
+    expect(await submit.getAttribute('aria-disabled')).toBe('true');
+    await button('เหตุผลอื่น').click();
+    expect(await submit.getAttribute('aria-disabled')).toBe('true');
+    await page.getByLabel('บอกเหตุผล').fill('ลองระบบ');
+    await expectAccessible(page);
+    await shot('dismiss');
+    await submit.click();
+    await page.getByText('ปิดเรื่อง R01A-000598 แล้ว ไม่นับเป็นยอดขาย').waitFor();
+    await page.getByText('ไม่มีบิลที่ต้องตรวจ').waitFor();
+    expect(api.decisions).toEqual([{ action: 'dismiss', reason: 'other', note: 'ลองระบบ' }]);
+  });
+
+  it('รับบิลค้างของเครื่องที่ถูกถอดทั้งหมด ทำต่อเองจนครบ', async () => {
+    add(3, 'device_revoked');
+    add(2, 'device_revoked');
+    add(1, 'device_revoked', { type: 'shift.open', receiptNo: null, totalSatang: null });
+    await openAsOwner();
+    await button('ดูทีละรายการ').click();
+    await heading('ค้างจาก แท็บเล็ตเดิม').waitFor();
+    await button(/^เปิดกะ/).click();
+    await button('รับรายการนี้').waitFor();
+    await button('ปิดเรื่อง ไม่บันทึกรายการนี้').click();
+    await page.getByText('บิลที่ขายในกะนี้จะรับเข้าระบบไม่ได้').waitFor();
+    await button('กลับไปดูรายการ').click();
+    await button('กลับ').click();
+    await heading('ค้างจาก แท็บเล็ตเดิม').waitFor();
+    await button('กลับ').click();
+
+    api.nextDecision = { json: { accepted: 1, failed: 0, remaining: 2, released: 0 } };
+    await button('รับทั้งหมด 2 บิล และอีก 1 รายการ').click();
+    await page.getByText('รับแล้ว 4 รายการ').waitFor();
+    const target = { deviceId: id(500), lastId: id(3) };
+    expect(api.decisions).toEqual([target, target]);
+  });
+
+  it('สาเหตุและชนิดงานที่แอปรุ่นนี้ไม่รู้จักยังเปิดดูได้', async () => {
+    add(1, 'added_later', { type: 'added.later', receiptNo: null, totalSatang: null });
+    add(2, 'invalid_payload', { receiptNo: null, totalSatang: null, staffName: null });
+    (api.quarantine[1] as QuarantineDetail).payload = 'ข้อความ';
+    await openAsOwner();
+    await button(/^รายการอื่น/).click();
+    await page.getByText('ระบบตรวจไม่ผ่าน').waitFor();
+    await button('กลับ').click();
+    await button(/^บิลที่อ่านเลขไม่ได้/).click();
+    await page.getByText('ระบบอ่านข้อมูลไม่ได้').waitFor();
+    await button('ตรวจอีกครั้ง').waitFor();
+  });
+
+  it('มีคนจัดการไปก่อน หรือเน็ตหลุด บอกตามจริงและไม่ค้าง', async () => {
+    add(1, 'wrong_time');
+    await openAsOwner();
+    await button(/^R01A-000001/).click();
+    await button('รับบิลนี้').waitFor();
+    api.online = false;
+    await button('รับบิลนี้').click();
+    await page.getByText('ต่อเซิร์ฟเวอร์ไม่ได้').waitFor();
+    api.online = true;
+    api.nextDecision = FakeApi.refuse(409, 'quarantine_resolved', 'รายการนี้มีคนจัดการไปแล้ว');
+    api.quarantine = [];
+    await button('รับบิลนี้').click();
+    await page.getByText('รายการนี้มีคนจัดการไปแล้ว').waitFor();
+    await page.getByText('ไม่มีบิลที่ต้องตรวจ').waitFor();
+  });
+
+  it('รายการยาวดูเพิ่มได้ และจอกว้างไม่ล้น', async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    for (let n = 60; n > 0; n--) add(n, 'wrong_time');
+    await openAsOwner();
+    await button('ดูเพิ่ม').click();
+    await button(/^R01A-000001/).waitFor();
+    expect(await button(/^R01A-/).count()).toBe(60);
+    expect(await button('ดูเพิ่ม').count()).toBe(0);
+    await expectAccessible(page);
+  });
+});
+
+it('คนขายเห็นจำนวนที่ตรวจไม่ผ่านตามเซิร์ฟเวอร์ รับทราบแล้วซ่อน และแจ้งใหม่เมื่อมีเพิ่ม', async () => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  api.staff.push({ id: id(12), name: 'ฝน', role: 'cashier', pin: '7316' });
+  await page.goto(web.origin);
+  await button('จับคู่เครื่องนี้กับร้าน').click();
+  await page.getByLabel('รหัสจับคู่ 8 หลัก').fill(pairingCode);
+  await button('จับคู่เครื่อง').click();
+  await heading('ใครกำลังขาย').waitFor();
+  const sync = () => page.evaluate(`import('/src/sync/index.ts').then((sync) => sync.syncNow())`);
+  api.shopData = await page.evaluate(`(async () => {
+    const data = await import('/src/storage-test-data.ts');
+    const { shopData } = await import('/src/sale-test-data.ts');
+    return shopData('vat', data.testId(1, 1), 0);
+  })()`);
+  api.quarantined = 2;
+  expect(await sync()).toBe(true);
+  await button(/^ฝน/).click();
+  for (const digit of '7316') await button(digit).click();
+  await page.getByText('มี 2 รายการที่ระบบตรวจไม่ผ่าน').waitFor();
+  await expectAccessible(page);
+  await shot('cashier');
+  await button('รับทราบ').click();
+  await page.getByText('รายการที่ระบบตรวจไม่ผ่าน').waitFor({ state: 'detached' });
+
+  api.quarantined = 1;
+  await sync();
+  api.quarantined = 2;
+  await sync();
+  await page.getByText('มี 2 รายการที่ระบบตรวจไม่ผ่าน').waitFor();
+  api.quarantined = 0;
+  await sync();
+  await page.getByText('รายการที่ระบบตรวจไม่ผ่าน').waitFor({ state: 'detached' });
+});

@@ -12,6 +12,7 @@ import { DevicesPage } from './devices-page.tsx';
 import { ChooseDevice, PairDevice, RevokedDevice } from './enroll.tsx';
 import { LockScreen, type Seller } from './lock-screen.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
+import { QuarantineTab, useQuarantineCount } from './quarantine-tab.tsx';
 import { Screen } from './screen.tsx';
 import { StaffPage } from './staff-page.tsx';
 import { ROLE_NAMES } from './texts.ts';
@@ -286,12 +287,13 @@ type OwnerPagesProps = {
   onExit: () => void;
 };
 
-type Tab = 'sale' | 'catalog' | 'devices' | 'staff';
+type Tab = 'sale' | 'catalog' | 'devices' | 'staff' | 'quarantine';
 
 function OwnerPages(props: OwnerPagesProps) {
   const { title, detail, currentDeviceId, onEnded, onStaffChanged, online } = props;
   const [tab, setTab] = useState<Tab>(online ? 'devices' : 'sale');
   const { leave, onLeaveStateChange, leaveDialog } = useLeaveGuard();
+  const { count, setCount } = useQuarantineCount(online);
   const tabs: [Tab, string][] = [
     // เครื่องของเจ้าของที่ไม่ได้จับคู่ไม่มีฐานข้อมูลให้ขาย
     ...(currentDeviceId ? [['sale', 'ขาย'] satisfies [Tab, string]] : []),
@@ -300,6 +302,7 @@ function OwnerPages(props: OwnerPagesProps) {
       ? ([
           ['devices', 'เครื่องขาย'],
           ['staff', 'พนักงาน'],
+          ['quarantine', count > 0 ? `บิลที่ต้องตรวจ (${count})` : 'บิลที่ต้องตรวจ'],
         ] satisfies [Tab, string][])
       : []),
   ];
@@ -344,6 +347,7 @@ function OwnerPages(props: OwnerPagesProps) {
         <DevicesPage currentDeviceId={currentDeviceId} onEnded={onEnded} onEnrolled={onEnded} />
       )}
       {tab === 'staff' && <StaffPage onEnded={onEnded} onChanged={onStaffChanged} />}
+      {tab === 'quarantine' && <QuarantineTab onEnded={onEnded} onCount={setCount} />}
       {leaveDialog}
     </Page>
   );
