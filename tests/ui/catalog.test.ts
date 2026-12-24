@@ -597,7 +597,7 @@ describe('ไม่มีเน็ตและสิทธิ์หมดอา�
       },
     });
     await button('ไปต่อ').click();
-    await page.getByText('อีกร้าน').waitFor();
+    await page.getByText('อีกร้าน', { exact: true }).waitFor();
     expect(api.calls.filter((call) => call === 'POST /v1/products')).toHaveLength(1);
     expect(saved('ของร้านแรก')).toBeUndefined();
   });
@@ -626,7 +626,7 @@ describe('ไม่มีเน็ตและสิทธิ์หมดอา�
         owner: { method: 'otp', expiresAt: new Date().toISOString(), shop: otherShop },
       },
     });
-    await page.getByText('อีกร้าน').waitFor({ timeout: 15_000 });
+    await page.getByText('อีกร้าน', { exact: true }).waitFor({ timeout: 15_000 });
     expect(patches()).toBe(before);
   });
 
