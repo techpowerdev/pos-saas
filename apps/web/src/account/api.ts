@@ -1,4 +1,6 @@
 import {
+  type AuditQuery,
+  auditPageSchema,
   type CreateShop,
   deviceProfileSchema,
   enrolledSchema,
@@ -8,9 +10,11 @@ import {
   otpChallengeSchema,
   registerListSchema,
   registerSchema,
+  shopSettingsSchema,
   staffListSchema,
   staffSchema,
   toJsonNames,
+  type UpdateShopSettings,
 } from '@pos/core';
 import { LocalError } from '../sync/index.ts';
 import { deviceStore } from './device-store.ts';
@@ -119,6 +123,14 @@ export const api = {
     call(staffSchema, 'POST', '/v1/staff', person),
   updateStaff: (id: string, change: { pin: string } | { archived: true }) =>
     call(staffSchema, 'PATCH', `/v1/staff/${id}`, change),
+  shopSettings: () => call(shopSettingsSchema, 'GET', '/v1/shop/settings'),
+  updateShopSettings: (change: UpdateShopSettings) =>
+    call(shopSettingsSchema, 'PATCH', '/v1/shop/settings', change),
+  auditLogs: (query: AuditQuery) => {
+    const filled = Object.entries(query).filter(([, value]) => value !== undefined);
+    const names = toJsonNames(Object.fromEntries(filled)) as Record<string, string>;
+    return call(auditPageSchema, 'GET', `/v1/audit-logs?${new URLSearchParams(names)}`);
+  },
 };
 
 /** ให้เจ้าของจำได้ว่าเป็นเครื่องไหน เช่น "Android Chrome" */

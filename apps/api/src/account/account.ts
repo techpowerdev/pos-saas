@@ -1,8 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import type { AuthDatabase, Database } from '../platform/index.ts';
+import { registerAuditLogs } from './audit-logs.ts';
 import { registerDevices } from './devices.ts';
 import { registerAccess } from './identity.ts';
 import { createKeyed, type Keyed } from './secrets.ts';
+import { registerShopSettings } from './shop-settings.ts';
 import { registerShops } from './shops.ts';
 import { registerSignIn } from './sign-in.ts';
 import type { SendSms } from './sms.ts';
@@ -29,4 +31,6 @@ export function registerAccount(app: FastifyInstance, options: AccountOptions): 
   registerShops(app, deps);
   registerDevices(app, deps);
   registerStaff(app, deps);
+  registerShopSettings(app, deps);
+  registerAuditLogs(app, deps);
 }

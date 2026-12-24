@@ -1,4 +1,5 @@
 import {
+  type AuditLog,
   type DeviceProfile,
   fromJsonNames,
   hashPin,
@@ -13,7 +14,7 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 export const smsCode = '482915';
 export const pairingCode = '47296135';
 
-type Call = { path: string; body: Record<string, unknown> };
+type Call = { path: string; query: URLSearchParams; body: Record<string, unknown> };
 type Reply = { status?: number; json: unknown };
 
 /**
@@ -31,6 +32,10 @@ export class FakeApi {
   staff: (Staff & { pin: string })[] = [
     { id: id(11), name: 'เจ้าของสมมติ', role: 'owner', pin: '482915' },
   ];
+  discountCapBp = 1000;
+  auditLogs: AuditLog[] = [];
+  /** ตัวกรองของคำขอประวัติล่าสุด */
+  auditQuery: Record<string, string> = {};
   private last = 100;
 
   async attach(context: BrowserContext): Promise<void> {
@@ -40,12 +45,14 @@ export class FakeApi {
   private async answer(route: Route): Promise<void> {
     if (!this.online) return route.abort('internetdisconnected');
     const request = route.request();
-    const path = `${request.method()} ${new URL(request.url()).pathname}`;
+    const url = new URL(request.url());
+    const path = `${request.method()} ${url.pathname}`;
     this.calls.push(path);
     const { status = 200, json } =
       this.overrides.get(path) ??
       (await this.handle({
         path,
+        query: url.searchParams,
         body: fromJsonNames(request.postDataJSON() ?? {}) as Call['body'],
       }));
     await route.fulfill({ status, json: toJsonNames(json) });
@@ -87,7 +94,12 @@ export class FakeApi {
     const register = this.registers.find((item) => item.device) ?? this.registers[0];
     if (!register) throw new Error('ไม่มีจุดคิดเงิน');
     return {
-      shop: { id: id(90), name: this.shopName, businessType: 'cafe' },
+      shop: {
+        id: id(90),
+        name: this.shopName,
+        businessType: 'cafe',
+        discountCapBp: this.discountCapBp,
+      },
       register: { id: register.id, branchId: id(80), code: register.code, name: register.name },
       device: { id: this.me.device?.deviceId ?? id(0), label: 'Android Chrome' },
       // จำนวนรอบน้อยเพื่อให้ชุดทดสอบเร็ว จำนวนรอบจริงอยู่ในข้อความ hash
@@ -100,7 +112,7 @@ export class FakeApi {
     };
   }
 
-  private async handle({ path, body }: Call): Promise<Reply> {
+  private async handle({ path, query, body }: Call): Promise<Reply> {
     const ok: Reply = { json: { status: 'ok' } };
     const find = () => this.staff.find((person) => path.endsWith(person.id));
     switch (path) {
@@ -143,6 +155,18 @@ export class FakeApi {
     if (!this.me.owner) return FakeApi.refuse(401, 'owner_required', 'กรุณาเข้าใช้ใหม่');
     if (path === 'GET /v1/registers') return { json: { registers: this.registers } };
     if (path === 'GET /v1/staff') return { json: { staff: this.staff } };
+    if (path === 'GET /v1/shop/settings') return { json: { discountCapBp: this.discountCapBp } };
+    if (path === 'PATCH /v1/shop/settings') {
+      this.discountCapBp = Number(body.discountCapBp);
+      return { json: { discountCapBp: this.discountCapBp } };
+    }
+    if (path === 'GET /v1/audit-logs') {
+      this.auditQuery = Object.fromEntries(query);
+      const start = this.auditLogs.findIndex((entry) => entry.id === query.get('cursor')) + 1;
+      const entries = this.auditLogs.slice(start, start + 50);
+      const more = this.auditLogs.length > start + 50;
+      return { json: { entries, nextCursor: more ? entries.at(-1)?.id : null } };
+    }
     if (path === 'POST /v1/staff') {
       const added = { id: id(++this.last), name: String(body.name), role: 'cashier' } as const;
       this.staff.push({ ...added, pin: String(body.pin) });

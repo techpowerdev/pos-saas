@@ -17,6 +17,8 @@ const withoutRandomDigits = (text: string) =>
   text
     .replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '')
     .replace(/"(?:time|responseTime|occurred_at|received_at)":[^,}]+/g, '');
+/** วันนี้ตามเวลาไทย */
+const today = () => new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
 const wrongCode = (code: string) => (code === '000000' ? '111111' : '000000');
 
 describe('สมัครและสร้างร้าน', () => {
@@ -727,6 +729,14 @@ describe('ใครเรียก API ไหนได้', () => {
     'GET /v1/device': (shop) => [`/v1/device?shopId=${shop.shopId}`],
     'GET /v1/staff': (shop) => [`/v1/staff?shopId=${shop.shopId}`],
     'POST /v1/staff': (shop) => ['/v1/staff', { name: 'ใหม่', pin: '4829', shopId: shop.shopId }],
+    'GET /v1/shop/settings': (shop) => [`/v1/shop/settings?shop_id=${shop.shopId}`],
+    'PATCH /v1/shop/settings': (shop) => [
+      `/v1/shop/settings?shop_id=${shop.shopId}`,
+      { discountCapBp: 0 },
+    ],
+    'GET /v1/audit-logs': (shop) => [
+      `/v1/audit-logs?from=${today()}&shop_id=${shop.shopId}&staff_id=${shop.ownerId}`,
+    ],
     'PATCH /v1/staff/:id': (shop) => [`/v1/staff/${shop.cashierId}`, { name: 'ถูกแก้' }],
   };
   // Fastify เพิ่ม HEAD ให้ทุก GET และใช้ตัวตรวจสิทธิ์เดียวกัน
@@ -744,9 +754,12 @@ describe('ใครเรียก API ไหนได้', () => {
   it('ใช้ข้อมูลของอีกร้านไม่ได้ ไม่ว่าด้วยตัวตนใด', async () => {
     const snapshot = () =>
       Promise.all(
-        ['staff', 'registers', 'devices', 'audit_logs'].map((table) =>
-          admin(`SELECT * FROM pos.${table} WHERE shop_id = $1 ORDER BY id`, [other.shopId]),
-        ),
+        [
+          ...['staff', 'registers', 'devices', 'audit_logs'].map(
+            (table) => `${table} WHERE shop_id`,
+          ),
+          'shops WHERE id',
+        ].map((rows) => admin(`SELECT * FROM pos.${rows} = $1 ORDER BY id`, [other.shopId])),
       );
     const before = await snapshot();
     const secrets = [
