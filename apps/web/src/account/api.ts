@@ -94,6 +94,8 @@ const call: typeof send = async (schema, method, url, body, timeoutMs) => {
 };
 
 export const api = {
+  /** ให้กลุ่มอื่นเรียก API ของตัวเอง */
+  request: call,
   me: () => call(meSchema, 'GET', '/v1/me'),
   requestOtp: (phone: string) => call(otpChallengeSchema, 'POST', '/v1/auth/otp', { phone }),
   verifyOtp: (challengeId: string, code: string) =>

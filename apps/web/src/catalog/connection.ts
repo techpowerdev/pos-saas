@@ -1,0 +1,51 @@
+import {
+  type CatalogProduct,
+  catalogSchema,
+  categoryListSchema,
+  categorySchema,
+  productSchema,
+} from '@pos/core';
+import type { FormValues } from './draft.ts';
+
+type Schema<T> = { parse(value: unknown): T };
+
+/** ทางไปเซิร์ฟเวอร์ กลุ่ม account เป็นคนส่งมาให้ เพราะรู้เรื่องสิทธิ์และ PIN ที่หมดอายุ */
+export type Connection = {
+  request: <T>(schema: Schema<T>, method: string, url: string, body?: object) => Promise<T>;
+  /** ข้อความภาษาไทยของข้อผิดพลาดใด ๆ */
+  messageOf: (error: unknown) => string;
+};
+
+/** รหัสข้อผิดพลาดจากเซิร์ฟเวอร์ `offline` คือไปไม่ถึงเซิร์ฟเวอร์ */
+export function codeOf(error: unknown): string | null {
+  const code = error instanceof Error && 'code' in error ? error.code : null;
+  return typeof code === 'string' ? code : null;
+}
+
+export type ProductChange = Partial<FormValues & Pick<CatalogProduct, 'isAvailable'>>;
+type Revised = { id: string; rev: number };
+
+export function createClient({ request }: Pick<Connection, 'request'>) {
+  const product = (id: string) => `/v1/products/${id}`;
+  const category = (id: string) => `/v1/categories/${id}`;
+  return {
+    catalog: () => request(catalogSchema, 'GET', '/v1/catalog'),
+    product: (id: string) => request(productSchema, 'GET', product(id)),
+    addProduct: (values: FormValues & { id: string }) =>
+      request(productSchema, 'POST', '/v1/products', values),
+    editProduct: ({ id, rev }: Revised, change: ProductChange) =>
+      request(productSchema, 'PATCH', product(id), { rev, ...change }),
+    archiveProduct: ({ id, rev }: Revised) =>
+      request(productSchema, 'PATCH', product(id), { rev, archived: true }),
+    addCategory: (id: string, name: string) =>
+      request(categorySchema, 'POST', '/v1/categories', { id, name }),
+    renameCategory: ({ id, rev }: Revised, name: string) =>
+      request(categorySchema, 'PATCH', category(id), { rev, name }),
+    archiveCategory: ({ id, rev }: Revised) =>
+      request(categorySchema, 'PATCH', category(id), { rev, archived: true }),
+    orderCategories: (ids: string[]) =>
+      request(categoryListSchema, 'PUT', '/v1/categories/order', { ids }),
+  };
+}
+
+export type CatalogClient = ReturnType<typeof createClient>;

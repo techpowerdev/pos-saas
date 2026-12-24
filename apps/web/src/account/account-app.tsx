@@ -5,10 +5,12 @@ import { SaleScreen } from '../selling/index.ts';
 import type { DeviceDatabase } from '../sync/index.ts';
 import styles from './account.module.css';
 import { ApiError, api, messageOf } from './api.ts';
+import { CatalogTab, type OwnerSignIn } from './catalog-tab.tsx';
 import { CreateShopSteps } from './create-shop.tsx';
 import { deviceStore } from './device-store.ts';
 import { DevicesPage } from './devices-page.tsx';
 import { ChooseDevice, PairDevice, RevokedDevice } from './enroll.tsx';
+import { useLeaveGuard } from './leave-guard.tsx';
 import { LockScreen, type Seller } from './lock-screen.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
 import { Screen } from './screen.tsx';
@@ -20,7 +22,7 @@ type View =
   | { name: 'pair'; dataLost: boolean }
   | { name: 'choose-device'; usesFirstPin: boolean }
   | { name: 'failed'; message: string }
-  | { name: 'owner'; shopName: string }
+  | { name: 'owner'; shopId: string; shopName: string }
   | { name: 'device'; profile: DeviceProfile };
 
 /** ตัดสินว่าเปิดแอปแล้วต้องเจอหน้าไหน จากตัวตนที่เซิร์ฟเวอร์เห็น หรือจากที่เครื่องจำไว้ตอนไม่มีเน็ต */
@@ -42,7 +44,7 @@ async function findView(justSignedIn: boolean): Promise<View> {
       if (owner) await api.endOwner();
       return { name: 'pair', dataLost };
     }
-    if (owner?.shop) return { name: 'owner', shopName: owner.shop.name };
+    if (owner?.shop) return { name: 'owner', shopId: owner.shop.id, shopName: owner.shop.name };
     if (owner) return { name: 'create-shop' };
     return { name: device ? 'revoked' : 'sign-in' };
   } catch (error) {
@@ -126,16 +128,13 @@ export function AccountApp() {
           currentDeviceId={null}
           onEnded={start}
           onStaffChanged={async () => {}}
-          exit={
-            <Button
-              onClick={async () => {
-                await api.endOwner();
-                start();
-              }}
-            >
-              ออกจากระบบ
-            </Button>
-          }
+          online
+          signIn={{ method: 'otp', shopId: view.shopId }}
+          exitLabel="ออกจากระบบ"
+          onExit={async () => {
+            await api.endOwner();
+            start();
+          }}
         />
       );
     case 'device':
@@ -208,9 +207,9 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
     );
   }
 
-  const exit = <Button onClick={lock}>เปลี่ยนคนขาย</Button>;
   const detail = `${profile.register.name}: ${seller.name} (${roleNames[seller.role]})`;
-  if (seller.role === 'owner' && seller.online) {
+  const person = profile.staff.find(({ id }) => id === seller.id);
+  if (seller.role === 'owner' && person) {
     return (
       <OwnerPages
         title={profile.shop.name}
@@ -218,7 +217,14 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
         currentDeviceId={profile.device.id}
         onEnded={lock}
         onStaffChanged={refresh}
-        exit={exit}
+        online={seller.online}
+        signIn={{
+          method: 'pin',
+          person,
+          onSignedIn: () => setSeller((now) => now && { ...now, online: true }),
+        }}
+        exitLabel="เปลี่ยนคนขาย"
+        onExit={lock}
       />
     );
   }
@@ -226,13 +232,8 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
     <Page
       title={profile.shop.name}
       detail={detail}
-      exit={exit}
+      exit={<Button onClick={lock}>เปลี่ยนคนขาย</Button>}
       fullScreen
-      nav={
-        seller.role === 'owner' && (
-          <Notice icon="cloud">ตอนนี้ไม่มีเน็ต จัดการเครื่องและพนักงานได้เมื่อต่อเน็ตแล้วใส่ PIN อีกครั้ง</Notice>
-        )
-      }
     >
       <DeviceSale />
     </Page>
@@ -269,44 +270,72 @@ type OwnerPagesProps = {
   currentDeviceId: string | null;
   onEnded: () => void;
   onStaffChanged: () => Promise<void>;
-  exit: ReactNode;
+  /** ได้สิทธิ์เจ้าของจากเซิร์ฟเวอร์แล้ว ถ้ายังจะใช้ได้เฉพาะงานที่ทำในเครื่องได้ */
+  online: boolean;
+  signIn: OwnerSignIn;
+  exitLabel: string;
+  onExit: () => void;
 };
 
+type Tab = 'sale' | 'catalog' | 'devices' | 'staff';
+
 function OwnerPages(props: OwnerPagesProps) {
-  const { title, detail, currentDeviceId, onEnded, onStaffChanged, exit } = props;
-  const [tab, setTab] = useState<'sale' | 'devices' | 'staff'>('devices');
-  const tabs = [
+  const { title, detail, currentDeviceId, onEnded, onStaffChanged, online } = props;
+  const [tab, setTab] = useState<Tab>(online ? 'devices' : 'sale');
+  const { leave, onUnsavedChange, leaveDialog } = useLeaveGuard();
+  const tabs: [Tab, string][] = [
     // เครื่องของเจ้าของที่ไม่ได้จับคู่ไม่มีฐานข้อมูลให้ขาย
-    ...(currentDeviceId ? [['sale', 'ขาย'] as const] : []),
-    ['devices', 'เครื่องขาย'],
-    ['staff', 'พนักงาน'],
-  ] as const;
+    ...(currentDeviceId ? [['sale', 'ขาย'] satisfies [Tab, string]] : []),
+    ['catalog', 'สินค้า'],
+    ...(online
+      ? ([
+          ['devices', 'เครื่องขาย'],
+          ['staff', 'พนักงาน'],
+        ] satisfies [Tab, string][])
+      : []),
+  ];
   return (
     <Page
       title={title}
       detail={detail}
-      exit={exit}
+      exit={<Button onClick={() => leave(props.onExit)}>{props.exitLabel}</Button>}
       fullScreen={tab === 'sale'}
       nav={
-        <nav className={styles.tabs} aria-label="เมนูเจ้าของ">
-          {tabs.map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              aria-current={tab === id ? 'page' : undefined}
-              onClick={() => setTab(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
+        <>
+          {!online && tab === 'sale' && (
+            <Notice icon="cloud">ตอนนี้ไม่มีเน็ต จัดการเครื่องและพนักงานได้เมื่อต่อเน็ตแล้วใส่ PIN อีกครั้ง</Notice>
+          )}
+          <nav className={styles.tabs} aria-label="เมนูเจ้าของ">
+            {tabs.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-current={tab === id ? 'page' : undefined}
+                onClick={() => {
+                  if (id !== tab) leave(() => setTab(id));
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+        </>
       }
     >
       {tab === 'sale' && <DeviceSale />}
+      {tab === 'catalog' && (
+        <CatalogTab
+          signIn={props.signIn}
+          onEnded={onEnded}
+          onUnsavedChange={onUnsavedChange}
+          leave={leave}
+        />
+      )}
       {tab === 'devices' && (
         <DevicesPage currentDeviceId={currentDeviceId} onEnded={onEnded} onEnrolled={onEnded} />
       )}
       {tab === 'staff' && <StaffPage onEnded={onEnded} onChanged={onStaffChanged} />}
+      {leaveDialog}
     </Page>
   );
 }

@@ -58,25 +58,28 @@ export async function startWeb() {
 /** ไม่ล้นจอ จุดกดไม่เล็กกว่า 48 px และผ่านกฎ WCAG AA ของ axe */
 export async function expectAccessible(page: Page): Promise<void> {
   const { overflowing, small } = await page.evaluate(() => {
+    // แถบหมวดเลื่อนซ้ายขวาได้โดยตั้งใจ
+    const scrolls = (element: Element) => element.closest('[class*="categories"]') !== null;
     const describe = (element: Element) =>
       element.getAttribute('aria-label') ?? element.textContent ?? '';
-    const visible = [...document.querySelectorAll('button, input')].filter(
+    const visible = [...document.querySelectorAll('button, input, select')].filter(
       (element) => element.getClientRects().length > 0,
     );
     return {
       overflowing: [...document.querySelectorAll('body *')]
         .filter(
           (element) =>
-            element.getBoundingClientRect().right > innerWidth + 0.5 ||
-            (element instanceof HTMLElement &&
-              element.tagName !== 'INPUT' &&
-              element.scrollWidth > element.clientWidth + 1 &&
-              element.clientWidth > 0),
+            !scrolls(element) &&
+            (element.getBoundingClientRect().right > innerWidth + 0.5 ||
+              (element instanceof HTMLElement &&
+                element.tagName !== 'INPUT' &&
+                element.scrollWidth > element.clientWidth + 1 &&
+                element.clientWidth > 0)),
         )
         .map(describe),
       small: visible
         .filter((element) => {
-          const box = element.tagName === 'INPUT' ? element.parentElement : element;
+          const box = /INPUT|SELECT/.test(element.tagName) ? element.parentElement : element;
           const { width, height } = (box ?? element).getBoundingClientRect();
           return width < 48 || height < 48;
         })
