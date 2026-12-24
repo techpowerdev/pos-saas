@@ -100,7 +100,7 @@ function auditLogs(): AuditLog[] {
   const base = { actor: seller, approver: null, before: null, after: null };
   const occurredAt = new Date(Date.now() - 3_600_000).toISOString();
   const receivedAt = new Date().toISOString();
-  const discount = { receiptNo: 'R01A-000571', discountSatang: 2400, overCap: true };
+  const discount = { receiptNo: 'R01A-000571', discountSatang: 2400, needsApproval: true };
   const special = [
     { action: 'order.discount', after: discount, receivedAt },
     { action: 'loan.create' },

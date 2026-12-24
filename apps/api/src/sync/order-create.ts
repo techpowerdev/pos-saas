@@ -2,6 +2,7 @@ import { type OrderCreate, orderCreateSchema, toJsonNames } from '@pos/core';
 import type { ShopTransaction } from '../platform/index.ts';
 import { defineHandler, type ReceivedOperation, type Sender } from './handler.ts';
 import { requireAmounts, requireContext } from './order-check.ts';
+import { auditDiscount } from './order-discount.ts';
 import { requireRecentTimes } from './time.ts';
 
 /** ปิดบิล: บันทึกบิล รายการ การรับเงิน เอกสาร และตัดสต๊อก */
@@ -21,6 +22,7 @@ export const createOrder = defineHandler(orderCreateSchema, async (tx, sender, o
   await insertPayments(tx, shopId, orderId, order);
   await insertDocument(tx, shopId, orderId, order);
   await cutStock(tx, shopId, orderId, branchId);
+  await auditDiscount(tx, sender, orderId, order);
 });
 
 async function insertOrder(

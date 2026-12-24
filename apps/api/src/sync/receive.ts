@@ -1,5 +1,6 @@
 import type { PushedOperation, PushResponse } from '@pos/core';
 import type { Database, ShopTransaction } from '../platform/index.ts';
+import { appendAudit } from './audit-append.ts';
 import { hashContent, toStoredPayload } from './content.ts';
 import { isTransient, toRejected } from './database-error.ts';
 import { type OperationHandler, type ReceivedOperation, Rejected, type Sender } from './handler.ts';
@@ -10,6 +11,7 @@ import { openShift } from './shift-open.ts';
 const HANDLERS: ReadonlyMap<string, OperationHandler> = new Map([
   ['shift.open', openShift],
   ['order.create', createOrder],
+  ['audit.append', appendAudit],
 ]);
 
 export type OperationResult = PushResponse['results'][number];

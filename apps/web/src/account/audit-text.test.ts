@@ -44,7 +44,7 @@ it.each<[Partial<AuditLog>, string]>([
 });
 
 it('ส่วนลดแสดงยอดเงินและผู้อนุมัติ เกินเพดานแล้วไม่มีคนอนุมัติต้องเห็น', () => {
-  const after = { receiptNo: 'R01A-000571', discountSatang: 2400, overCap: true };
+  const after = { receiptNo: 'R01A-000571', discountSatang: 2400, needsApproval: true };
   const discount = { action: 'order.discount', after };
   expect(describeEntry(entry({ ...discount, approver: owner }))).toMatchObject({
     what: 'ลดราคาบิล R01A-000571',
@@ -53,7 +53,7 @@ it('ส่วนลดแสดงยอดเงินและผู้อน�
     approvalMissing: false,
   });
   expect(describeEntry(entry(discount)).approvalMissing).toBe(true);
-  const within = { ...discount, after: { ...after, overCap: false } };
+  const within = { ...discount, after: { ...after, needsApproval: false } };
   expect(describeEntry(entry(within)).approvalMissing).toBe(false);
 });
 

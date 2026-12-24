@@ -47,7 +47,7 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   'order.discount': (_, after) => ({
     what: `ลดราคาบิล ${text(after, 'receiptNo')}`,
     amountSatang: number(after, 'discountSatang'),
-    needsApproval: after.overCap === true,
+    needsApproval: after.needsApproval === true,
   }),
   'held_bill.discard': (_, after) => ({
     what: `ลบบิลที่พักไว้ ${number(after, 'itemCount') ?? 0} รายการ`,
