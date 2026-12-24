@@ -1,6 +1,8 @@
 import { Pool, type PoolClient } from 'pg';
 import { z } from 'zod';
 
+export { DatabaseError } from 'pg';
+
 /** ใช้ได้เฉพาะภายใน work ของ withShop ที่สร้างมันขึ้นมา */
 export type ShopTransaction = Pick<PoolClient, 'query'>;
 

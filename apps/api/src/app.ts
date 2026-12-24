@@ -9,6 +9,7 @@ import {
   registerJsonFormat,
   registerSecurity,
 } from './platform/index.ts';
+import { registerSync } from './sync/index.ts';
 
 type AppOptions = Omit<AccountOptions, 'sendSms'> & {
   /** ถ้าไม่ระบุจะใช้ตัวส่งจำลองที่พิมพ์ออก log */
@@ -49,6 +50,7 @@ export function createApp(options: AppOptions): FastifyInstance {
   registerSecurity(app, appOrigin);
   registerHealthRoutes(app, [account.database, account.auth]);
   registerAccount(app, { ...account, sendSms: sendSms ?? logSms(app.log) });
+  registerSync(app, account.database);
   if (webDir) app.register(fastifyStatic, { root: webDir });
   return app;
 }

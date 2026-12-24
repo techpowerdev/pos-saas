@@ -737,6 +737,13 @@ describe('ใครเรียก API ไหนได้', () => {
     'GET /v1/audit-logs': (shop) => [
       `/v1/audit-logs?from=${today()}&shop_id=${shop.shopId}&staff_id=${shop.ownerId}`,
     ],
+    'POST /v1/sync/push': (shop) => [
+      '/v1/sync/push',
+      { shopId: shop.shopId, deviceId: shop.deviceId, pendingCount: 0, operations: [] },
+    ],
+    'GET /v1/sync/pull': (shop) => [
+      `/v1/sync/pull?from=0&shop_id=${shop.shopId}&device_id=${shop.deviceId}`,
+    ],
     'PATCH /v1/staff/:id': (shop) => [`/v1/staff/${shop.cashierId}`, { name: 'ถูกแก้' }],
   };
   // Fastify เพิ่ม HEAD ให้ทุก GET และใช้ตัวตรวจสิทธิ์เดียวกัน
@@ -789,6 +796,7 @@ describe('ใครเรียก API ไหนได้', () => {
       public: ['nobody', 'device', 'pin', 'otp'],
       account: ['otp'],
       device: ['device', 'pin'],
+      'device-any': ['device', 'pin'],
       owner: ['pin', 'otp'],
       'owner-otp': ['otp'],
     };

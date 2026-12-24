@@ -8,10 +8,11 @@ import { hashToken } from './secrets.ts';
  * - public: ทุกคน
  * - account: เจ้าของที่ยืนยันด้วย SMS บนเครื่องตัวเอง แม้ยังไม่มีร้าน
  * - device: เครื่องที่จับคู่แล้ว
+ * - device-any: เครื่องที่จับคู่แล้ว รวมเครื่องที่ถูกถอด ใช้กับการส่งบิลค้างเท่านั้น
  * - owner: เจ้าของ ทั้งแบบ PIN และ SMS
  * - owner-otp: เจ้าของที่ยืนยันด้วย SMS เท่านั้น
  */
-export type Access = 'public' | 'account' | 'device' | 'owner' | 'owner-otp';
+export type Access = 'public' | 'account' | 'device' | 'device-any' | 'owner' | 'owner-otp';
 
 export type DeviceIdentity = {
   status: 'active' | 'revoked';
@@ -72,8 +73,8 @@ export function registerAccess(app: FastifyInstance, databases: Databases): void
 
 function requireAccess({ device, owner }: Identity, access: Access): void {
   if (access === 'public') return;
-  if (access === 'device') {
-    if (device?.status === 'active') return;
+  if (access === 'device' || access === 'device-any') {
+    if (device && (device.status === 'active' || access === 'device-any')) return;
     throw device
       ? new AppError(401, 'device_revoked', 'เครื่องนี้ถูกถอดออกจากร้านแล้ว กรุณาติดต่อเจ้าของร้าน')
       : new AppError(401, 'device_required', 'เครื่องนี้ยังไม่ได้จับคู่กับร้าน');
@@ -196,5 +197,12 @@ export function ownerOf(request: FastifyRequest): {
 export function deviceOf(request: FastifyRequest): Omit<DeviceIdentity, 'status'> {
   const { device } = request.identity;
   if (device?.status !== 'active') throw new Error('เส้นทางนี้ไม่ได้ประกาศว่าเป็นของเครื่อง');
+  return device;
+}
+
+/** ร้านและเครื่องที่ส่งคำขอ รวมเครื่องที่ถูกถอดแล้ว ใช้ในเส้นทางที่ประกาศ device-any */
+export function anyDeviceOf(request: FastifyRequest): DeviceIdentity {
+  const { device } = request.identity;
+  if (!device) throw new Error('เส้นทางนี้ไม่ได้ประกาศว่าเป็นของเครื่อง');
   return device;
 }

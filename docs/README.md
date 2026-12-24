@@ -34,7 +34,7 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | ชนิด | เรื่อง | สถานะ |
 |---|---|---|
 | spec | [A3 ฐานข้อมูลในเครื่อง](specs/sync/A3-local-database.md) | รอตรวจ |
-| spec | [A4 ส่งบิลและกันบิลซ้ำ](specs/sync/A4-send-bills.md) | รออนุมัติแผน |
+| spec | [A4 ส่งบิลและกันบิลซ้ำ](specs/sync/A4-send-bills.md) | อนุมัติแผนแล้ว PR 1 รอตรวจ |
 | ADR | [แยกฐานข้อมูลตามเครื่องและเก็บงานเป็นลำดับ](adr/sync/A3-01-local-data-layout.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [service worker ที่เขียนเอง](adr/sync/A3-02-offline-app-shell.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [รับทีละงาน และกักแทนการปฏิเสธ](adr/sync/A4-01-receive-operations.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |

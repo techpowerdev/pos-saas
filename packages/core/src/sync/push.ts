@@ -1,0 +1,160 @@
+import { z } from 'zod';
+
+/** จำนวนงานสูงสุดในคำขอเดียว */
+export const MAX_PUSH_OPERATIONS = 50;
+
+const MAX_BILL_LINES = 500;
+const MAX_BILL_PAYMENTS = 50;
+
+const id = z.uuid();
+const satang = z.int().nonnegative();
+const name = z.string().min(1).max(200);
+const note = z.string().max(1000).nullable();
+/** นาฬิกาเครื่องที่เพี้ยนไปหลายปียังต้องส่งงานได้ จึงกันเฉพาะปีที่ฐานข้อมูลเก็บไม่ได้ */
+const time = z.iso
+  .datetime({ offset: true })
+  .refine((value) => Date.parse(value) >= Date.UTC(1900, 0), 'เวลาเก่าเกินไป');
+
+const operation = z.object({
+  opId: id,
+  /** ลำดับงานของเครื่อง เริ่มที่ 1 */
+  seq: z.int().positive(),
+  type: z.string().regex(/^[a-z][a-z0-9_.]{0,99}$/),
+  /** รหัสของสิ่งที่งานนี้สร้าง เช่น รหัสบิล */
+  entityId: id,
+  occurredAt: time,
+  /** ตรวจแยกทีละงาน งานที่เนื้อหาผิดจึงไม่ทำให้งานอื่นในชุดส่งไม่ได้ */
+  payload: z
+    .unknown()
+    .optional()
+    .transform((value) => value ?? null),
+});
+
+export const pushRequestSchema = z.object({
+  /** จำนวนงานที่ยังไม่ได้ส่งทั้งหมดในเครื่อง รวมงานในคำขอนี้ */
+  pendingCount: z.int().nonnegative().max(2_147_483_647),
+  operations: z.array(operation).max(MAX_PUSH_OPERATIONS),
+});
+export type PushRequest = z.infer<typeof pushRequestSchema>;
+export type PushedOperation = PushRequest['operations'][number];
+
+export const syncErrorCodeSchema = z.enum([
+  'invalid_payload',
+  'unknown_type',
+  'amount_mismatch',
+  'vat_rate_mismatch',
+  'missing_reference',
+  'already_exists',
+  'wrong_time',
+  'device_revoked',
+  'operation_conflict',
+  'internal_error',
+]);
+export type SyncErrorCode = z.infer<typeof syncErrorCodeSchema>;
+
+export const pushResponseSchema = z.object({
+  /** งานที่ไม่มีผลในนี้ยังไม่ได้บันทึก เครื่องต้องส่งใหม่ */
+  results: z.array(
+    z.object({
+      opId: id,
+      status: z.enum(['applied', 'duplicate', 'quarantined']),
+      /** มีค่าเฉพาะ `quarantined` */
+      errorCode: syncErrorCodeSchema.nullable(),
+    }),
+  ),
+  serverTime: z.iso.datetime({ offset: true }),
+  /** เลขล่าสุดของข้อมูลร้าน ถ้ามากกว่าที่เครื่องมีให้ดึงต่อ */
+  lastRev: z.int().nonnegative(),
+});
+export type PushResponse = z.infer<typeof pushResponseSchema>;
+
+// เนื้อหางานใช้ strictObject ช่องที่ไม่รู้จักจึงทำให้งานถูกกัก ไม่หายไปเงียบ ๆ
+
+/** เนื้อหาของงาน `shift.open` รหัสกะอยู่ใน `entityId` */
+export const shiftOpenSchema = z.strictObject({
+  openedBy: id,
+  openedAt: time,
+  openingFloatSatang: satang,
+});
+export type ShiftOpen = z.infer<typeof shiftOpenSchema>;
+
+const orderLine = z.strictObject({
+  productId: id,
+  name,
+  sellBy: z.enum(['piece', 'weight']),
+  unitName: name,
+  /** ตัวเลือกที่ลูกค้าเลือก ราคารวมกันต้องเท่ากับ `modifiersSatang` */
+  modifiers: z.array(z.strictObject({ name, priceSatang: satang })).max(100),
+  trackStock: z.boolean(),
+  unitPriceSatang: satang,
+  modifiersSatang: satang,
+  qtyMilli: z.int().positive(),
+  taxCategory: z.enum(['vat', 'exempt']),
+  grossSatang: satang,
+  lineDiscountSatang: satang,
+  billDiscountSatang: satang,
+  serviceChargeSatang: satang,
+  netSatang: satang,
+});
+
+const payment = z
+  .strictObject({
+    method: z.enum(['cash', 'promptpay', 'transfer', 'card']),
+    amountSatang: z.int().positive(),
+    /** เงินที่ลูกค้ายื่น มีค่าเฉพาะเงินสด */
+    tenderedSatang: satang.nullable(),
+    confirmedBy: z.enum(['staff', 'bank']),
+    externalRef: z.string().max(200).nullable(),
+    paidAt: time,
+  })
+  .refine(
+    ({ method, amountSatang, tenderedSatang }) =>
+      method === 'cash'
+        ? tenderedSatang !== null && tenderedSatang >= amountSatang
+        : tenderedSatang === null,
+    'เงินที่ยื่นไม่ตรงกับวิธีรับเงิน',
+  );
+
+/** ใบเสร็จหรือใบอย่างย่อที่ออกพร้อมบิล */
+const document = z
+  .strictObject({
+    id,
+    seriesId: id,
+    docNo: z.int().positive(),
+    docType: z.enum(['receipt', 'tax_abbreviated']),
+    taxProfileId: id,
+    rdMachineCode: z.string().min(1).max(200).nullable(),
+    issuedAt: time,
+  })
+  .refine(
+    ({ docType, rdMachineCode }) => docType !== 'tax_abbreviated' || rdMachineCode !== null,
+    'ใบอย่างย่อต้องมีรหัสเครื่องที่สรรพากรอนุมัติ',
+  );
+
+/** เนื้อหาของงาน `order.create` รหัสบิลอยู่ใน `entityId` ยอดทุกช่องตรงกับ `Bill` */
+export const orderCreateSchema = z.strictObject({
+  shiftId: id,
+  staffId: id,
+  channel: z.enum(['counter', 'dine_in', 'takeaway', 'delivery']),
+  queueNo: z.string().min(1).max(50).nullable(),
+  soldAt: time,
+  businessDate: z.iso.date(),
+  note,
+  discountApprovedBy: id.nullable(),
+  calcVersion: z.int().positive(),
+  /** null คือขายขณะร้านยังไม่จด VAT */
+  vatRateBp: z.int().min(0).max(3000).nullable(),
+  serviceChargeBp: z.int().min(0).max(3000),
+  itemsSatang: satang,
+  billDiscountSatang: satang,
+  serviceChargeSatang: satang,
+  totalSatang: satang,
+  vatableGrossSatang: satang,
+  exemptSatang: satang,
+  vatSatang: satang,
+  lines: z.array(orderLine).min(1).max(MAX_BILL_LINES),
+  /** บิลที่ยอดเป็น 0 ไม่มีการรับเงิน */
+  payments: z.array(payment).max(MAX_BILL_PAYMENTS),
+  document,
+});
+export type OrderCreate = z.infer<typeof orderCreateSchema>;

@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest';
+import { calculateBill } from '../receipt-tax/index.ts';
+import {
+  type OrderCreate,
+  orderCreateSchema,
+  type PushedOperation,
+  pushRequestSchema,
+} from './push.ts';
+
+const id = (n: number) => `01900000-0000-7000-8000-${n.toString().padStart(12, '0')}`;
+const at = '2026-12-24T10:00:00+07:00';
+
+const operation: PushedOperation = {
+  opId: id(1),
+  seq: 1,
+  type: 'order.create',
+  entityId: id(2),
+  occurredAt: at,
+  payload: {},
+};
+const request = (operations: object[]) => ({ pendingCount: operations.length, operations });
+
+const { lines, ...totals } = calculateBill({
+  vatRateBp: 700,
+  lines: [{ unitPriceSatang: 5000, modifiersSatang: 1000, qtyMilli: 1000, taxCategory: 'vat' }],
+});
+const order: OrderCreate = {
+  ...totals,
+  shiftId: id(3),
+  staffId: id(4),
+  channel: 'counter',
+  queueNo: null,
+  soldAt: at,
+  businessDate: '2026-12-24',
+  note: null,
+  discountApprovedBy: null,
+  lines: lines.map((line) => ({
+    ...line,
+    productId: id(5),
+    name: 'สินค้าสมมติ',
+    sellBy: 'piece',
+    unitName: 'ชิ้น',
+    modifiers: [{ name: 'ไข่มุก', priceSatang: 1000 }],
+    trackStock: true,
+  })),
+  payments: [
+    {
+      method: 'cash',
+      amountSatang: 6000,
+      tenderedSatang: 10_000,
+      confirmedBy: 'staff',
+      externalRef: null,
+      paidAt: at,
+    },
+  ],
+  document: {
+    id: id(6),
+    seriesId: id(7),
+    docNo: 1,
+    docType: 'tax_abbreviated',
+    taxProfileId: id(8),
+    rdMachineCode: 'TEST-0000',
+    issuedAt: at,
+  },
+};
+const payment = order.payments[0];
+
+describe('คำขอส่งงาน', () => {
+  it('เนื้อหาที่ผิดไม่ทำให้ทั้งชุดถูกปฏิเสธ', () => {
+    const { payload: _, ...withoutPayload } = operation;
+    const parsed = pushRequestSchema.parse(
+      request([{ ...operation, payload: 'ไม่ใช่บิล' }, withoutPayload]),
+    );
+    expect(parsed.operations.map((item) => item.payload)).toEqual(['ไม่ใช่บิล', null]);
+  });
+
+  it('รับงานจากเครื่องที่นาฬิกาย้อนไปปี 1970', () => {
+    const early = { ...operation, occurredAt: '1970-01-01T00:00:00Z' };
+    expect(pushRequestSchema.safeParse(request([early])).success).toBe(true);
+  });
+
+  it.each([
+    ['ไม่มีลำดับ', [{ ...operation, seq: undefined }]],
+    ['ลำดับเป็น 0', [{ ...operation, seq: 0 }]],
+    ['ชนิดงานมีอักขระแปลก', [{ ...operation, type: 'order\u0000' }]],
+    ['ปีที่ฐานข้อมูลเก็บไม่ได้', [{ ...operation, occurredAt: '0000-01-01T00:00:00Z' }]],
+    ['เกิน 50 งาน', Array.from({ length: 51 }, () => operation)],
+  ])('ไม่รับเมื่อ%s', (_name, operations) => {
+    expect(pushRequestSchema.safeParse(request(operations)).success).toBe(false);
+  });
+});
+
+describe('เนื้อหาบิล', () => {
+  it('รับบิลที่ถูกต้องโดยไม่เปลี่ยนค่า', () => {
+    expect(orderCreateSchema.parse(order)).toEqual(order);
+  });
+
+  it.each<[string, object]>([
+    ['มีช่องที่ไม่รู้จัก', { shopId: id(9) }],
+    ['ราคามีทศนิยม', { totalSatang: 6000.5 }],
+    ['ไม่มีรายการ', { lines: [] }],
+    ['เงินสดยื่นมาไม่พอ', { payments: [{ ...payment, tenderedSatang: 5999 }] }],
+    ['เงินโอนมีเงินทอน', { payments: [{ ...payment, method: 'transfer' }] }],
+    ['ใบอย่างย่อไม่มีรหัสเครื่อง', { document: { ...order.document, rdMachineCode: null } }],
+  ])('ไม่รับเมื่อ%s', (_name, overrides) => {
+    expect(orderCreateSchema.safeParse({ ...order, ...overrides }).success).toBe(false);
+  });
+});
