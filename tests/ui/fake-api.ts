@@ -1,5 +1,10 @@
 import {
   type AuditLog,
+  type Catalog,
+  type CatalogProduct,
+  categoryOrderSchema,
+  createCategorySchema,
+  createProductSchema,
   type DeviceProfile,
   fromJsonNames,
   hashPin,
@@ -7,6 +12,8 @@ import {
   type Register,
   type Staff,
   toJsonNames,
+  updateCategorySchema,
+  updateProductSchema,
 } from '@pos/core';
 import type { BrowserContext, Route } from 'playwright';
 
@@ -27,6 +34,12 @@ export class FakeApi {
   readonly overrides = new Map<string, Reply>();
   me: Me = { device: null, owner: null };
   online = true;
+  /** ทำคำขอถัดไปที่ขึ้นต้นแบบนี้สำเร็จ แต่คำตอบไปไม่ถึงแอป */
+  loseReplyTo: string | null = null;
+  /** ทำคำขอที่ขึ้นต้นแบบนี้แล้ว แต่ยังไม่ตอบจนกว่า `until` จะจบ */
+  slowReply: { to: string; until: Promise<void> } | null = null;
+  catalog: Catalog = { vatRegistered: false, categories: [], products: [] };
+  private rev = 0;
   shopName = 'ร้านสมมติ';
   registers: Register[] = [{ id: id(1), code: '01', name: 'จุดคิดเงิน 1', device: null }];
   /** คนที่เลิกใช้แล้ว */
@@ -57,6 +70,11 @@ export class FakeApi {
         query: url.searchParams,
         body: fromJsonNames(request.postDataJSON() ?? {}) as Call['body'],
       }));
+    if (this.slowReply && path.startsWith(this.slowReply.to)) await this.slowReply.until;
+    if (this.loseReplyTo && path.startsWith(this.loseReplyTo)) {
+      this.loseReplyTo = null;
+      return route.abort('connectionreset');
+    }
     await route.fulfill({ status, json: toJsonNames(json) });
   }
 
@@ -114,6 +132,92 @@ export class FakeApi {
     };
   }
 
+  addCategory(name: string): string {
+    const category = { id: id(++this.last), rev: ++this.rev, name };
+    this.catalog.categories.push(category);
+    return category.id;
+  }
+
+  addProduct(values: Partial<CatalogProduct> & Pick<CatalogProduct, 'name'>): CatalogProduct {
+    const product = {
+      ...createProductSchema.parse({ id: id(++this.last), priceSatang: 100, name: values.name }),
+      ...values,
+      rev: ++this.rev,
+    };
+    this.catalog.products.push(product);
+    return product;
+  }
+
+  /** เหมือนมีคนแก้จากเครื่องอื่น */
+  editProduct(productId: string, change: Partial<CatalogProduct>): CatalogProduct {
+    const product = this.catalog.products.find((item) => item.id === productId);
+    if (!product) throw new Error('ไม่มีสินค้า');
+    return Object.assign(product, change, { rev: ++this.rev });
+  }
+
+  /** `null` คือไม่ใช่เส้นทางของสินค้า */
+  private handleCatalog({ path, body }: Call): Reply | null {
+    const { categories, products } = this.catalog;
+    const target = path.split('/').at(-1);
+    if (path === 'GET /v1/catalog') return { json: this.catalog };
+    if (path === 'POST /v1/products') {
+      const values = createProductSchema.parse(body);
+      const holder = products.find(
+        (item) =>
+          item.id !== values.id && item.barcodes.some((code) => values.barcodes.includes(code)),
+      );
+      if (holder) return FakeApi.refuse(409, 'barcode_taken', `บาร์โค้ดใช้กับ “${holder.name}” อยู่แล้ว`);
+      const saved = products.find((item) => item.id === values.id);
+      return { status: 201, json: saved ?? this.addProduct(values) };
+    }
+    if (path === 'POST /v1/categories') {
+      const values = createCategorySchema.parse(body);
+      const saved = categories.find((item) => item.id === values.id);
+      if (saved) return { json: saved };
+      const added = { ...values, rev: ++this.rev };
+      categories.push(added);
+      return { status: 201, json: added };
+    }
+    if (path === 'PUT /v1/categories/order') {
+      const { ids } = categoryOrderSchema.parse(body);
+      this.catalog.categories = categories.toSorted(
+        (a, b) => ids.indexOf(a.id) - ids.indexOf(b.id),
+      );
+      return { json: { categories: this.catalog.categories } };
+    }
+    if (path.includes(' /v1/products/')) {
+      const product = products.find((item) => item.id === target);
+      if (!product) return FakeApi.refuse(404, 'product_not_found', 'สินค้านี้เลิกขายแล้ว');
+      if (path.startsWith('GET')) return { json: product };
+      const { rev, ...change } = updateProductSchema.parse(body);
+      if (rev !== product.rev) {
+        return FakeApi.refuse(409, 'product_changed', 'มีคนแก้สินค้านี้ก่อนคุณบันทึก');
+      }
+      if ('archived' in change) {
+        this.catalog.products = products.filter((item) => item !== product);
+        return { json: product };
+      }
+      return { json: this.editProduct(product.id, change as Partial<CatalogProduct>) };
+    }
+    if (path.startsWith('PATCH /v1/categories/')) {
+      const category = categories.find((item) => item.id === target);
+      if (!category) return FakeApi.refuse(404, 'category_not_found', 'หมวดนี้เลิกใช้แล้ว');
+      const change = updateCategorySchema.parse(body);
+      if (change.rev !== category.rev) {
+        return FakeApi.refuse(409, 'category_changed', 'มีคนแก้หมวดก่อนคุณ');
+      }
+      if ('archived' in change) {
+        this.catalog.categories = categories.filter((item) => item !== category);
+        for (const item of products.filter(({ categoryId }) => categoryId === category.id)) {
+          this.editProduct(item.id, { categoryId: null });
+        }
+        return { json: category };
+      }
+      return { json: Object.assign(category, { name: change.name, rev: ++this.rev }) };
+    }
+    return null;
+  }
+
   private async handle({ path, query, body }: Call): Promise<Reply> {
     const ok: Reply = { json: { status: 'ok' } };
     const find = () => this.staff.find((person) => path.endsWith(person.id));
@@ -155,6 +259,8 @@ export class FakeApi {
           : this.enrollDevice();
     }
     if (!this.me.owner) return FakeApi.refuse(401, 'owner_required', 'กรุณาเข้าใช้ใหม่');
+    const catalogReply = this.handleCatalog({ path, query, body });
+    if (catalogReply) return catalogReply;
     if (path === 'GET /v1/registers') return { json: { registers: this.registers } };
     if (path === 'GET /v1/staff') {
       const archived = this.archivedStaff.map((person) => ({ ...person, archived: true }));

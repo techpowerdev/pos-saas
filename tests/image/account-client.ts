@@ -83,6 +83,7 @@ export class Client {
   get = (url: string) => this.send('GET', url);
   post = (url: string, payload?: object) => this.send('POST', url, payload);
   patch = (url: string, payload: object) => this.send('PATCH', url, payload);
+  put = (url: string, payload: object) => this.send('PUT', url, payload);
 
   copy(): Client {
     const copy = new Client(this.app);

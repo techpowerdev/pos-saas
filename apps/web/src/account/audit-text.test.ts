@@ -34,6 +34,48 @@ it.each<[Partial<AuditLog>, string]>([
     { action: 'staff.update', before: { name: 'ฝน' }, after: { name: 'นก', pinChanged: false } },
     'เปลี่ยนชื่อเป็น นก ของ ฝน',
   ],
+  [
+    { action: 'product.create', after: { name: 'ลาเต้', priceSatang: 6500 } },
+    'เพิ่มสินค้า ลาเต้ ราคา 65.00 บาท',
+  ],
+  [
+    {
+      action: 'product.update',
+      before: { name: 'ลาเต้', priceSatang: 6500, costSatang: null, barcodes: [], sku: null },
+      after: { priceSatang: 7000, costSatang: 0, barcodes: ['12345678'], sku: 'L1' },
+    },
+    'แก้สินค้า ลาเต้: ราคาจาก 65.00 บาท เป็น 70.00 บาท, ต้นทุนจาก ไม่ได้ใส่ เป็น 0.00 บาท, แก้รหัสสินค้า บาร์โค้ด',
+  ],
+  [
+    {
+      action: 'product.update',
+      before: { name: 'ลาเต้', isAvailable: true },
+      after: { name: 'ลาเต้เย็น', isAvailable: false },
+    },
+    'แก้สินค้า ลาเต้: เปลี่ยนชื่อเป็น ลาเต้เย็น, หมดชั่วคราว',
+  ],
+  [{ action: 'product.archive', before: { name: 'ลาเต้', barcodes: [] } }, 'เลิกขาย ลาเต้'],
+  [{ action: 'category.create', after: { name: 'กาแฟ' } }, 'เพิ่มหมวด กาแฟ'],
+  [
+    { action: 'category.update', before: { name: 'กาแฟ' }, after: { name: 'ชา' } },
+    'เปลี่ยนชื่อหมวด กาแฟ เป็น ชา',
+  ],
+  [
+    {
+      action: 'category.update',
+      before: { name: 'กาแฟ', sortOrder: 0 },
+      after: { sortOrder: 1 },
+    },
+    'ย้ายลำดับหมวด กาแฟ',
+  ],
+  [
+    {
+      action: 'category.archive',
+      before: { name: 'กาแฟ' },
+      after: { uncategorizedProducts: 3 },
+    },
+    'เลิกใช้หมวด กาแฟ สินค้า 3 รายการไม่มีหมวด',
+  ],
   [{ action: 'device.revoke', before: { label: 'แท็บเล็ต' } }, 'ถอดเครื่อง แท็บเล็ต'],
 ])('%j', (change, what) => {
   expect(describeEntry(entry(change))).toMatchObject({

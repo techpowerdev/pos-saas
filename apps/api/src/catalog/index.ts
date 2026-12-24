@@ -1,0 +1,10 @@
+import type { FastifyInstance } from 'fastify';
+import type { Database } from '../platform/index.ts';
+import { registerCategories } from './categories.ts';
+import { registerProducts } from './products.ts';
+
+/** ต้องเรียกหลัง registerAccount เพราะใช้ตัวตรวจสิทธิ์ของกลุ่มนั้น */
+export function registerCatalog(app: FastifyInstance, database: Database): void {
+  registerCategories(app, database);
+  registerProducts(app, database);
+}

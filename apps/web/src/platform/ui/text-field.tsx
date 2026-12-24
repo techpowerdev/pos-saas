@@ -10,6 +10,8 @@ type TextFieldProps = Omit<
   /** ใช้เมื่อมีไอคอนหรือข้อความในช่องที่บอกความหมายแล้ว เช่น ช่องค้นหา */
   hideLabel?: boolean;
   icon?: IconName;
+  /** หน่วยท้ายช่อง เช่น บาท */
+  suffix?: string;
   hint?: string | undefined;
   /** บอกวิธีแก้ เช่น "ใส่เป็นตัวเลข เช่น 10" */
   error?: string | undefined;
@@ -19,6 +21,7 @@ export function TextField({
   label,
   hideLabel = false,
   icon,
+  suffix,
   hint,
   error,
   ...input
@@ -42,6 +45,7 @@ export function TextField({
           aria-invalid={error ? true : undefined}
           aria-describedby={note ? `${id}-note` : undefined}
         />
+        {suffix && <span className={styles.hint}>{suffix}</span>}
       </div>
       {note && (
         <span id={`${id}-note`} className={error ? styles.error : styles.hint}>

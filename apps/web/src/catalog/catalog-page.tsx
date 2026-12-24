@@ -1,0 +1,197 @@
+import type { Catalog, CatalogProduct } from '@pos/core';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Button, Notice, Snackbar } from '../platform/index.ts';
+import type { DeviceDatabase } from '../sync/index.ts';
+import styles from './catalog.module.css';
+import { CategoryPage } from './category-page.tsx';
+import { type Connection, codeOf, createClient } from './connection.ts';
+import { readLocalCatalog } from './local-catalog.ts';
+import { ProductForm } from './product-form.tsx';
+import { ProductList } from './product-list.tsx';
+
+/** `saving` คือส่งไปแล้วแต่ยังไม่รู้ผล ออกตอนนี้ค่าอาจถูกบันทึกแล้ว */
+export type LeaveState = 'clean' | 'edited' | 'saving';
+
+type CatalogPageProps = {
+  connection: Connection;
+  /** ฐานข้อมูลของเครื่องขาย ได้ `null` ถ้าเครื่องนี้ไม่ได้จับคู่ */
+  openDatabase: () => Promise<DeviceDatabase | null>;
+  /** บอกว่าออกจากหน้านี้ตอนนี้แล้วมีอะไรหายหรือไม่ */
+  onLeaveStateChange: (state: LeaveState) => void;
+  /** ทำ `action` หลังถามผู้ใช้แล้วว่าทิ้งค่าที่ยังไม่บันทึกได้ */
+  leave: (action: () => void) => void;
+};
+
+type Loaded = { catalog: Catalog; source: 'server' | 'device' };
+type View = { name: 'list' | 'categories' } | { name: 'product'; product: CatalogProduct | null };
+
+/** ลองใหม่เองระหว่างที่ไปไม่ถึงเซิร์ฟเวอร์ เพราะเบราว์เซอร์รู้แค่ว่ามีสัญญาณ ไม่รู้ว่าใช้ได้จริง */
+const RETRY_MS = 10_000;
+const MESSAGE_MS = 5000;
+
+export function CatalogPage(props: CatalogPageProps) {
+  const { connection, openDatabase, onLeaveStateChange, leave } = props;
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [offline, setOffline] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<View>({ name: 'list' });
+  const [message, setMessage] = useState<string | null>(null);
+
+  // ทุกคำขอบอกได้ว่าตอนนี้ไปถึงเซิร์ฟเวอร์หรือไม่
+  const client = useMemo(
+    () =>
+      createClient({
+        request: async (...args) => {
+          try {
+            const result = await connection.request(...args);
+            setOffline(false);
+            return result;
+          } catch (caught) {
+            setOffline(codeOf(caught) === 'offline');
+            throw caught;
+          }
+        },
+      }),
+    [connection],
+  );
+
+  const load = useCallback(async () => {
+    try {
+      setLoaded({ catalog: await client.catalog(), source: 'server' });
+      setError(null);
+    } catch (caught) {
+      setError(connection.messageOf(caught));
+      if (codeOf(caught) !== 'offline') return;
+      const database = await openDatabase().catch(() => null);
+      const catalog = database && (await readLocalCatalog(database).catch(() => null));
+      // ข้อมูลจากเซิร์ฟเวอร์ที่ได้มาก่อนเน็ตหลุดครบกว่าข้อมูลในเครื่อง
+      if (catalog) setLoaded((now) => now ?? { catalog, source: 'device' });
+    }
+  }, [client, connection, openDatabase]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+  useEffect(() => {
+    const goOffline = () => setOffline(true);
+    window.addEventListener('offline', goOffline);
+    window.addEventListener('online', load);
+    return () => {
+      window.removeEventListener('offline', goOffline);
+      window.removeEventListener('online', load);
+    };
+  }, [load]);
+  useEffect(() => {
+    if (!offline) return;
+    const timer = setInterval(load, RETRY_MS);
+    return () => clearInterval(timer);
+  }, [offline, load]);
+  useEffect(() => {
+    if (message === null) return;
+    const timer = setTimeout(() => setMessage(null), MESSAGE_MS);
+    return () => clearTimeout(timer);
+  }, [message]);
+
+  // กลับจากหน้าย่อยแล้วอยู่ที่แถวเดิม
+  const listScroll = useRef(0);
+  const isList = view.name === 'list';
+  useLayoutEffect(() => {
+    window.scrollTo(0, isList ? listScroll.current : 0);
+  }, [isList]);
+  const open = (next: View) => {
+    listScroll.current = window.scrollY;
+    setMessage(null);
+    setView(next);
+  };
+  // คำตอบที่มาช้าต้องไม่ปิดหน้าอื่นที่เปิดหลังจากนั้น
+  const close = () => setView((now) => (now === view ? { name: 'list' } : now));
+
+  if (!loaded) {
+    return (
+      <>
+        <h1>สินค้า</h1>
+        {error === null ? (
+          <p role="status">กำลังเปิดรายการสินค้า</p>
+        ) : (
+          <>
+            {offline ? (
+              <Notice icon="cloud">ตอนนี้ไม่มีเน็ต และเครื่องนี้ไม่มีข้อมูลสินค้าเก็บไว้ ต่อเน็ตแล้วลองใหม่</Notice>
+            ) : (
+              <Notice tone="error">{error}</Notice>
+            )}
+            <Button onClick={load}>ลองใหม่</Button>
+          </>
+        )}
+      </>
+    );
+  }
+
+  const { catalog, source } = loaded;
+  const change = (update: (catalog: Catalog) => Catalog) =>
+    setLoaded((now) => now && { ...now, catalog: update(now.catalog) });
+  const replace = (id: string, product: CatalogProduct | null) =>
+    change((now) => ({
+      ...now,
+      products: [...now.products.filter((item) => item.id !== id), ...(product ? [product] : [])],
+    }));
+
+  return (
+    <>
+      <div className={styles.page} hidden={!isList}>
+        <ProductList
+          catalog={catalog}
+          offline={offline}
+          // ข้อมูลในเครื่องไม่มีต้นทุน จึงแก้ต่อไม่ได้จนกว่าจะโหลดจากเซิร์ฟเวอร์
+          stale={source === 'device'}
+          loadError={offline ? null : error}
+          client={client}
+          messageOf={connection.messageOf}
+          onOpen={(product) => open({ name: 'product', product })}
+          onCategories={() => open({ name: 'categories' })}
+          onChanged={(product) => replace(product.id, product)}
+          reload={load}
+        />
+        <Snackbar message={message} />
+      </div>
+      {view.name === 'categories' && (
+        <CategoryPage
+          catalog={catalog}
+          offline={offline}
+          client={client}
+          messageOf={connection.messageOf}
+          onChanged={(categories) => change((now) => ({ ...now, categories }))}
+          reload={load}
+          onBack={close}
+        />
+      )}
+      {view.name === 'product' && (
+        <ProductForm
+          // ข้อมูลในเครื่องไม่มีต้นทุน เมื่อได้ข้อมูลจากเซิร์ฟเวอร์แล้วจึงเริ่มหน้าใหม่
+          key={source}
+          product={
+            catalog.products.find(({ id }) => id === view.product?.id) ?? view.product ?? null
+          }
+          categories={catalog.categories}
+          vatRegistered={catalog.vatRegistered}
+          offline={offline}
+          stale={source === 'device'}
+          client={client}
+          messageOf={connection.messageOf}
+          onLeaveStateChange={onLeaveStateChange}
+          onSaved={(product) => {
+            replace(product.id, product);
+            close();
+            setMessage(`บันทึก ${product.name} แล้ว`);
+          }}
+          onArchived={(product) => {
+            replace(product.id, null);
+            close();
+            setMessage(`เลิกขาย ${product.name} แล้ว`);
+          }}
+          reload={load}
+          onBack={() => leave(close)}
+        />
+      )}
+    </>
+  );
+}

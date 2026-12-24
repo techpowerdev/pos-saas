@@ -1,4 +1,4 @@
-import type { PullResponse } from '@pos/core';
+import { otherBarcodeForm, type PullResponse } from '@pos/core';
 
 export type CatalogRows = Pick<PullResponse, 'categories' | 'products' | 'productBarcodes'>;
 export type Product = CatalogRows['products'][number];
@@ -12,15 +12,18 @@ export type Catalog = {
   searchText: Map<string, string>;
 };
 
-const searchable = (text: string) => text.normalize('NFC').toLowerCase().replace(/\s+/g, '');
+/** ข้อความที่ค้นหาได้ ไม่สนใจตัวพิมพ์ใหญ่เล็กและช่องว่าง */
+export const searchable = (text: string) => text.normalize('NFC').toLowerCase().replace(/\s+/g, '');
 
-/** เลขเดียวกันอีกรูปแบบ กล้องและเครื่องสแกนบางรุ่นอ่าน UPC 12 หลักเป็น EAN 13 หลักที่เติม 0 ข้างหน้า */
-function otherForm(code: string): string | null {
-  if (/^\d{12}$/.test(code)) return `0${code}`;
-  return /^0\d{12}$/.test(code) ? code.slice(1) : null;
-}
+export const byName = new Intl.Collator('th').compare;
 
-const byName = new Intl.Collator('th').compare;
+type Searchable = { name: string; sku: string | null; barcodes: readonly string[] };
+
+/** ชื่อ รหัสสินค้า และบาร์โค้ดทุกรูปแบบของสินค้าหนึ่งตัว ใช้คู่กับ `searchable` ของคำค้น */
+export const searchTextOf = ({ name, sku, barcodes }: Searchable) =>
+  [name, sku ?? '', ...barcodes.flatMap((code) => [code, otherBarcodeForm(code) ?? ''])]
+    .map(searchable)
+    .join('\n');
 
 /** เตรียมข้อมูลไว้ครั้งเดียวตอนเปิดหน้า การแตะและค้นหาจึงไม่ต้องอ่านฐานข้อมูล */
 export function buildCatalog({ categories, products, productBarcodes }: CatalogRows): Catalog {
@@ -38,7 +41,7 @@ export function buildCatalog({ categories, products, productBarcodes }: CatalogR
     const product = byId.get(productId);
     if (!product) continue;
     byBarcode.set(barcode, product);
-    codes.set(productId, [...(codes.get(productId) ?? []), barcode, otherForm(barcode) ?? '']);
+    codes.set(productId, [...(codes.get(productId) ?? []), barcode]);
   }
 
   return {
@@ -48,9 +51,9 @@ export function buildCatalog({ categories, products, productBarcodes }: CatalogR
     ),
     byBarcode,
     searchText: new Map(
-      products.map(({ id, name, sku }) => [
-        id,
-        [name, sku ?? '', ...(codes.get(id) ?? [])].map(searchable).join('\n'),
+      products.map((product) => [
+        product.id,
+        searchTextOf({ ...product, barcodes: codes.get(product.id) ?? [] }),
       ]),
     ),
   };
@@ -72,5 +75,5 @@ export function listProducts(
 /** เลขที่ตรงทุกตัวมาก่อน เพราะร้านอาจมีสินค้าสองตัวที่ใช้เลขเดียวกันคนละรูปแบบ */
 export function findByBarcode({ byBarcode }: Catalog, code: string): Product | undefined {
   const exact = code.trim();
-  return byBarcode.get(exact) ?? byBarcode.get(otherForm(exact) ?? '');
+  return byBarcode.get(exact) ?? byBarcode.get(otherBarcodeForm(exact) ?? '');
 }

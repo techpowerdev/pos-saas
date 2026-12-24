@@ -38,6 +38,17 @@
   font-size: var(--text-lg);
 }
 
+.box:has(:disabled) {
+  border-color: var(--line);
+  background: var(--ground);
+}
+
+.input:disabled {
+  color: var(--ink-2);
+  opacity: 1;
+  -webkit-text-fill-color: var(--ink-2);
+}
+
 .input::placeholder {
   color: var(--ink-2);
   opacity: 1;

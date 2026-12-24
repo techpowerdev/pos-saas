@@ -178,12 +178,15 @@
 
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .tabs > button {
-  flex: 1;
+  flex: 1 0 auto;
+  min-width: 48px;
   min-height: 56px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
