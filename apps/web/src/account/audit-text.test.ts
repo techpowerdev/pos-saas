@@ -19,6 +19,27 @@ const owner = { id: '00000000-0000-4000-8000-000000000002', name: 'สมชา�
 it.each<[Partial<AuditLog>, string]>([
   [
     {
+      action: 'quarantine.accept',
+      after: { type: 'order.create', receiptNo: 'R01A-000612', result: 'applied' },
+    },
+    'รับบิล R01A-000612 ที่ระบบตรวจไม่ผ่าน ผ่านแล้ว',
+  ],
+  [
+    {
+      action: 'quarantine.retry',
+      after: { type: 'shift.open', result: 'quarantined', automatic: true },
+    },
+    'ตรวจรายการเปิดกะ อีกครั้ง (ระบบตรวจตามให้) ยังไม่ผ่าน',
+  ],
+  [
+    {
+      action: 'quarantine.dismiss',
+      after: { type: 'order.create', receiptNo: null, reason: 'other', note: 'ลองระบบ' },
+    },
+    'ปิดเรื่องบิล โดยไม่นับ เหตุผล: ลองระบบ',
+  ],
+  [
+    {
       action: 'shop.update_settings',
       before: { discountCapBp: 1000 },
       after: { discountCapBp: 0 },

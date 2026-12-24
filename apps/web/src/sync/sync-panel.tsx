@@ -4,7 +4,7 @@ import type { Attention } from './attention.ts';
 import type { SyncStatus } from './contact.ts';
 import type { DeviceDatabase } from './database.ts';
 import { type PendingBill, readPendingBills } from './pending-bills.ts';
-import { syncNow } from './sync-loop.ts';
+import { sendNow } from './sync-loop.ts';
 import styles from './sync-panel.module.css';
 
 const BILL_LIMIT = 20;
@@ -32,7 +32,7 @@ function attentionText(name: Attention, { clockSkewMs, stuck, quarantined }: Syn
     case 'storage_low':
       return 'พื้นที่ในเครื่องเหลือน้อย ลบไฟล์หรือแอปอื่นที่ไม่ใช้ ถ้าเต็มจะปิดบิลไม่ได้';
     case 'quarantined':
-      return `มี ${count(quarantined)} รายการที่ระบบตรวจไม่ผ่าน ถึงระบบแล้ว ไม่ต้องขายซ้ำ ให้เจ้าของตรวจ`;
+      return `มี ${count(quarantined)} รายการที่ระบบตรวจไม่ผ่าน ถึงระบบแล้ว ไม่ต้องขายซ้ำ ให้เจ้าของเปิดดูที่เมนูบิลที่ต้องตรวจ`;
   }
 }
 
@@ -46,14 +46,16 @@ type SyncPanelProps = {
 
 export function SyncPanel(props: SyncPanelProps) {
   const { database, status, attention, isPersisted, onClose } = props;
-  const [bills, setBills] = useState<PendingBill[]>([]);
+  const [latestBills, setLatestBills] = useState<PendingBill[]>([]);
+  // รายการอ่านตามหลังสถานะ ส่งครบแล้วจึงต้องไม่เหลือบิลค้างบนจอ
+  const bills = status.pending > 0 ? latestBills : [];
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: สถานะเปลี่ยนทุกครั้งที่คิวเปลี่ยน
   useEffect(() => {
     let isCurrent = true;
     readPendingBills(database, BILL_LIMIT + 1).then(
-      (latest) => isCurrent && setBills(latest),
+      (latest) => isCurrent && setLatestBills(latest),
       () => {},
     );
     return () => {
@@ -62,7 +64,7 @@ export function SyncPanel(props: SyncPanelProps) {
   }, [database, status]);
   const retry = async () => {
     setBusy(true);
-    setFailed(!(await syncNow()));
+    setFailed(!(await sendNow()));
     setBusy(false);
   };
 

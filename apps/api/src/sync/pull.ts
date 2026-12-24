@@ -1,6 +1,7 @@
 import { fromJsonNames, type PullResponse, pullResponseSchema } from '@pos/core';
 import { AppError, type Database } from '../platform/index.ts';
 import type { Sender } from './handler.ts';
+import { countQuarantined } from './quarantine-list.ts';
 
 const PAGE_ROWS = 1000;
 
@@ -74,6 +75,7 @@ export async function pull(
       from,
       to,
       hasMore: to < last,
+      quarantined: await countQuarantined(tx, { shopId, deviceId }),
     });
   });
 }

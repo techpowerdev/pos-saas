@@ -17,12 +17,18 @@ type Reply = {
   unreadable: number;
   serverTime: string;
   lastRev: number;
+  quarantined: number | undefined;
 };
 
 function readReply(value: unknown): Reply {
-  const { results, serverTime, lastRev } = pushReplySchema.parse(value);
+  const { results, ...rest } = pushReplySchema.parse(value);
   const readable = results.flatMap((result) => pushResultSchema.safeParse(result).data ?? []);
-  return { results: readable, unreadable: results.length - readable.length, serverTime, lastRev };
+  return {
+    ...rest,
+    results: readable,
+    unreadable: results.length - readable.length,
+    quarantined: rest.quarantined,
+  };
 }
 
 const errorCode = (result: unknown) => (result as { code?: unknown } | null)?.code;
@@ -78,9 +84,9 @@ export async function pushAll(
 
     const reply = await pushBatch(batch, onRevoked);
     if (reply) {
-      const { results, unreadable, serverTime } = reply;
+      const { results, unreadable } = reply;
       try {
-        await saveResults(database, results, serverTime);
+        await saveResults(database, reply);
       } catch (error) {
         // พื้นที่เต็มก็ยังส่งงานที่เหลือให้ถึงเซิร์ฟเวอร์ก่อน รอบหน้าส่งซ้ำได้เพราะเซิร์ฟเวอร์กันซ้ำ
         saveError = error;

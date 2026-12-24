@@ -34,6 +34,20 @@ const bahtText = (details: Details, field: string) => {
   const satang = number(details, field);
   return satang === undefined ? 'ไม่ได้ใส่' : `${formatBaht(satang)} บาท`;
 };
+/** เช่น "บิล R01A-000612" แอปรุ่นเก่าอาจเจอชนิดงานใหม่ */
+function quarantinedItem(details: Details): string {
+  const type = text(details, 'type');
+  if (type === 'order.create') return `บิล ${text(details, 'receiptNo')}`.trim();
+  return type === 'shift.open' ? 'รายการเปิดกะ' : 'รายการ';
+}
+const QUARANTINE_REASONS: Record<string, string> = {
+  sold_again: 'บันทึกใหม่แล้ว',
+  not_sold: 'ไม่ได้เกิดขึ้นจริง',
+};
+/** ผลหลังเจ้าของกดรับหรือตรวจอีกครั้ง */
+const quarantineResult = (after: Details) =>
+  text(after, 'result') === 'applied' ? 'ผ่านแล้ว' : 'ยังไม่ผ่าน';
+
 const PRODUCT_FIELDS = {
   categoryId: 'หมวด',
   sku: 'รหัสสินค้า',
@@ -147,6 +161,18 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   }),
   'held_bill.discard': (_, after) => ({
     what: `ลบบิลที่พักไว้ ${number(after, 'itemCount') ?? 0} รายการ`,
+    amountSatang: number(after, 'totalSatang'),
+  }),
+  'quarantine.accept': (_, after) => ({
+    what: `รับ${quarantinedItem(after)} ที่ระบบตรวจไม่ผ่าน ${quarantineResult(after)}`,
+    amountSatang: number(after, 'totalSatang'),
+  }),
+  'quarantine.retry': (_, after) => ({
+    what: `ตรวจ${quarantinedItem(after)} อีกครั้ง${after.automatic === true ? ' (ระบบตรวจตามให้)' : ''} ${quarantineResult(after)}`,
+    amountSatang: number(after, 'totalSatang'),
+  }),
+  'quarantine.dismiss': (_, after) => ({
+    what: `ปิดเรื่อง${quarantinedItem(after)} โดยไม่นับ เหตุผล: ${QUARANTINE_REASONS[text(after, 'reason')] ?? text(after, 'note')}`,
     amountSatang: number(after, 'totalSatang'),
   }),
 };

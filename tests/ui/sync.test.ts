@@ -481,6 +481,19 @@ describe('ป้ายรอส่ง', () => {
     await pill('ส่งครบแล้ว').waitFor();
   });
 
+  it('ปุ่มลองส่งตอบผลทันที แม้การดึงข้อมูลร้านค้างอยู่', async () => {
+    await openShop();
+    api.online = false;
+    await sell();
+    await context.route('**/v1/sync/pull**', () => {});
+    await pill('รอส่ง 1 รายการ').click();
+    await panel().getByRole('button', { name: 'ลองส่งอีกครั้ง' }).click();
+    await panel().getByText('ยังส่งไม่สำเร็จ').waitFor({ timeout: 5000 });
+    api.online = true;
+    await panel().getByRole('button', { name: 'ลองส่งอีกครั้ง' }).click();
+    await panel().getByText('ส่งครบแล้ว').waitFor({ timeout: 5000 });
+  });
+
   it.each([360, 1280])('จอ %i px บอกเรื่องที่ต้องดูแลครบ และยังขายได้', async (width) => {
     await page.setViewportSize({ width, height: 800 });
     await pairShop();

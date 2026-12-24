@@ -1,15 +1,20 @@
 import type { ShopTransaction } from '../platform/index.ts';
-import { Rejected } from './handler.ts';
+import { type ReceivedOperation, Rejected } from './handler.ts';
 
-/** นาฬิกาเครื่องที่ผิดทำให้ยอดไปอยู่ผิดวัน จึงรับเฉพาะเวลาตั้งแต่เปิดร้านจนถึงตอนนี้ เผื่อข้างละ 1 วัน */
+/**
+ * นาฬิกาเครื่องที่ผิดทำให้ยอดไปอยู่ผิดวัน จึงรับเฉพาะเวลาตั้งแต่เปิดร้านจนถึงตอนนี้ เผื่อข้างละ 1 วัน
+ * ชื่อช่องใน `times` บอกเจ้าของว่าเวลาไหนผิด
+ */
 export async function requireRecentTimes(
   tx: ShopTransaction,
-  times: readonly string[],
+  { waived }: Pick<ReceivedOperation, 'waived'>,
+  times: Readonly<Record<string, string>>,
 ): Promise<void> {
-  const { rows } = await tx.query<{ ok: boolean }>(
-    `SELECT bool_and(at BETWEEN s.created_at - interval '1 day' AND now() + interval '1 day') AS ok
-     FROM pos.shops s, unnest($1::timestamptz[]) AS at`,
-    [times],
+  if (waived.includes('wrong_time')) return;
+  const { rows } = await tx.query<{ field: string }>(
+    `SELECT t.field FROM pos.shops s, unnest($1::text[], $2::timestamptz[]) AS t (field, at)
+     WHERE t.at NOT BETWEEN s.created_at - interval '1 day' AND now() + interval '1 day'`,
+    [Object.keys(times), Object.values(times)],
   );
-  if (rows[0]?.ok !== true) throw new Rejected('wrong_time');
+  if (rows.length > 0) throw new Rejected('wrong_time', rows.map(({ field }) => field).join(', '));
 }
