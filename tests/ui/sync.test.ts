@@ -446,6 +446,15 @@ describe('เครื่องที่ถูกถอดหรือจับ�
     expect(api.syncCalls).not.toContain(PULL);
   });
 
+  it('แท็บหนึ่งรู้ว่าถูกถอดแล้ว อีกแท็บเลิกขายด้วยแม้ไม่มีเน็ต', async () => {
+    await pair();
+    api.online = false;
+    await run(`const access = await database.readState('access');
+      await database.writeState('access', { ...access, revoked: true });`);
+    await syncNow();
+    await heading('เครื่องนี้ถูกถอดออกจากร้านแล้ว').waitFor();
+  });
+
   it.each([360, 1280])('จอ %i px บอกจำนวนที่ยังไม่ส่งก่อนจับคู่ใหม่', async (width) => {
     await page.setViewportSize({ width, height: 800 });
     await pair();

@@ -15,7 +15,7 @@ const isOver = (error: unknown) =>
   error instanceof LocalError && ['device_replaced', 'not_enrolled'].includes(error.code);
 
 type SyncOptions = {
-  /** เซิร์ฟเวอร์บอกว่าเครื่องนี้ถูกถอดแล้ว บันทึกไว้ในเครื่องให้แล้ว */
+  /** เครื่องนี้ถูกถอดแล้วและจดไว้ในเครื่องแล้ว เรียกซ้ำได้ */
   onRevoked: () => void;
 };
 
@@ -50,8 +50,8 @@ export function startSync(database: DeviceDatabase, { onRevoked }: SyncOptions):
     lockName: `pos-sync-pull-${database.name}`,
     intervalMs: INTERVAL_MS,
     work: stopWhenOver(async () => {
-      // เครื่องที่ถูกถอดส่งงานค้างได้อย่างเดียว (ADR A4-02)
-      if ((await readDeviceAccess(database)).revoked) return;
+      // เครื่องที่ถูกถอดส่งงานค้างได้อย่างเดียว (ADR A4-02) อีกแท็บอาจเป็นคนรู้ก่อน จึงบอกแท็บนี้ด้วย
+      if ((await readDeviceAccess(database)).revoked) return onRevoked();
       await pullAll(database, noteRevoked);
     }),
   });
