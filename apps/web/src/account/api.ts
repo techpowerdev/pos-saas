@@ -18,6 +18,7 @@ import {
 } from '@pos/core';
 import { LocalError } from '../sync/index.ts';
 import { deviceStore } from './device-store.ts';
+import { OUTDATED_BROWSER_TEXT } from './texts.ts';
 
 export class ApiError extends Error {
   override name = 'ApiError';
@@ -35,6 +36,7 @@ const offline = () => new ApiError('offline', 'ต่อเซิร์ฟเว
 export function messageOf(error: unknown): string {
   if (error instanceof ApiError) return error.message;
   if (!(error instanceof LocalError)) return 'ทำรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
+  if (error.code === 'browser_outdated') return OUTDATED_BROWSER_TEXT;
   return error.code === 'storage_full'
     ? 'พื้นที่ในเครื่องเต็ม กรุณาลบไฟล์ที่ไม่ใช้แล้วลองใหม่'
     : 'ใช้ที่เก็บข้อมูลในเครื่องไม่ได้ กรุณาปิดแล้วเปิดแอปใหม่';
@@ -109,7 +111,7 @@ export const api = {
   createShop: (shop: CreateShop) => call(done, 'POST', '/v1/shops', shop),
   device: () => call(deviceProfileSchema, 'GET', '/v1/device'),
   async enroll(target: { code: string } | { registerId: string }) {
-    await deviceStore.requireSpace();
+    await deviceStore.requireReady();
     const body = { ...target, label: deviceLabel() };
     await deviceStore.enroll(await call(enrolledSchema, 'POST', '/v1/devices/enroll', body));
   },
