@@ -38,8 +38,14 @@ export function stockDelta({ kind, qtyMilli }: Quantity): number | null {
   return kind === 'receive' ? qtyMilli : -qtyMilli;
 }
 
-/** คำตอบหลังปรับ และหัวของรายการล่าสุด */
 export const onHandSchema = z.object({ onHandMilli: z.int() });
+
+/** คำตอบหลังปรับจากมือถือเจ้าของ */
+export const stockResultSchema = onHandSchema.extend({
+  /** มีการนับที่ใหม่กว่าแล้ว ครั้งนี้จึงไม่เปลี่ยนยอด */
+  superseded: z.boolean(),
+});
+export type StockResult = z.infer<typeof stockResultSchema>;
 
 /** รายการล่าสุดของสินค้าหนึ่งตัว ไม่มีต้นทุนเพราะคนขายเห็น */
 export const stockHistorySchema = onHandSchema.extend({

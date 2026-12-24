@@ -87,10 +87,13 @@ export function StockDialog(props: StockDialogProps) {
           productId,
           qtyMilli,
         });
-        const now = saved ?? after;
+        const now = saved?.onHandMilli ?? after;
+        const done = saved?.superseded
+          ? 'ยอดไม่เปลี่ยน เพราะมีการนับที่ใหม่กว่าแล้ว'
+          : `บันทึก${KIND_NAMES[kind]}แล้ว`;
         onSaved(
-          `บันทึก${KIND_NAMES[kind]}แล้ว${now === null ? '' : ` เหลือ ${formatQuantity(now)} ${unitName}`}`,
-          saved,
+          now === null ? done : `${done} เหลือ ${formatQuantity(now)} ${unitName}`,
+          saved?.onHandMilli ?? null,
         );
       } catch (caught) {
         if (codeOf(caught) === 'offline') setUnconfirmed(true);

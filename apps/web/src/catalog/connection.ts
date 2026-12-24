@@ -6,9 +6,9 @@ import {
   categorySchema,
   type ModifierGroupValues,
   modifierGroupSchema,
-  onHandSchema,
   productSchema,
   stockHistorySchema,
+  stockResultSchema,
 } from '@pos/core';
 import type { FormValues } from './draft.ts';
 
@@ -40,7 +40,7 @@ export function createClient({ request }: Pick<Connection, 'request'>) {
     stockHistory: (id: string) =>
       request(stockHistorySchema, 'GET', `${product(id)}/stock-movements`),
     moveStock: (movement: CreateStockMovement) =>
-      request(onHandSchema, 'POST', '/v1/stock-movements', movement),
+      request(stockResultSchema, 'POST', '/v1/stock-movements', movement),
     addProduct: (values: FormValues & { id: string }) =>
       request(productSchema, 'POST', '/v1/products', values),
     editProduct: ({ id, rev }: Revised, change: ProductChange) =>

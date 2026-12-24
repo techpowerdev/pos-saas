@@ -1,7 +1,9 @@
 import {
+  type CreateStockMovement,
   createStockMovementSchema,
   type StockHistory,
   type StockMove,
+  type StockResult,
   stockDelta,
   stockHistorySchema,
 } from '@pos/core';
@@ -31,13 +33,13 @@ type Context = {
 
 /**
  * ทางเดียวที่คนปรับสต๊อก เขียนรายการและประวัติใน transaction ของผู้เรียก
- * คืนชื่อช่องที่อ้างถึงสิ่งที่ไม่มีในร้าน หรือ `null` เมื่อบันทึกแล้ว
+ * คืนชื่อช่องที่อ้างถึงสิ่งที่ไม่มีในร้าน หรือบอกว่าการนับนี้มีครั้งที่ใหม่กว่าแล้วหรือไม่
  * ผิดสิทธิ์ก็ยังรับ เพราะของขยับไปแล้ว ประวัติจะบอกว่าไม่มีผู้อนุมัติ
  */
 export async function recordStockMove(
   tx: ShopTransaction,
   { id, shopId, deviceId, branchId, occurredAt, move }: StockEntry,
-): Promise<'productId' | 'staffId' | 'approvedBy' | null> {
+): Promise<{ missing: 'productId' | 'staffId' | 'approvedBy' } | { superseded: boolean }> {
   const { kind, productId, qtyMilli, staffId, approvedBy } = move;
   const { rows } = await tx.query<Context>(
     `SELECT p.id, p.name, p.unit_name,
@@ -50,9 +52,9 @@ export async function recordStockMove(
     [productId, staffId, approvedBy, occurredAt],
   );
   const context = rows[0];
-  if (!context) return 'productId';
-  if (!context.staff_role) return 'staffId';
-  if (approvedBy && !context.approver_role) return 'approvedBy';
+  if (!context) return { missing: 'productId' };
+  if (!context.staff_role) return { missing: 'staffId' };
+  if (approvedBy && !context.approver_role) return { missing: 'approvedBy' };
 
   const change =
     kind === 'count'
@@ -98,7 +100,7 @@ export async function recordStockMove(
     },
     occurredAt,
   });
-  return null;
+  return { superseded: 'superseded' in change && change.superseded };
 }
 
 type Count = {
@@ -112,6 +114,7 @@ type Count = {
 /**
  * ส่วนต่างจากยอด ณ เวลาที่นับ (ADR D1-02)
  * ถ้ามีการนับที่ใหม่กว่าแล้ว ยอดหลังการนับนั้นถูกอยู่ก่อน ครั้งนี้จึงไม่เปลี่ยนยอด
+ * เวลาที่ล้ำหน้าเวลาที่เซิร์ฟเวอร์ได้รับมาจากนาฬิกาที่ผิด จึงใช้เวลาที่ได้รับแทนทุกที่
  */
 async function countChange(
   tx: ShopTransaction,
@@ -127,9 +130,11 @@ async function countChange(
        - coalesce((SELECT on_hand_milli FROM pos.stock_balances
                    WHERE branch_id = $1 AND product_id = $2), 0)
        + coalesce((SELECT sum(delta_milli) FROM pos.stock_movements
-                   WHERE branch_id = $1 AND product_id = $2 AND occurred_at > $4), 0) AS delta,
+                   WHERE branch_id = $1 AND product_id = $2
+                     AND least(occurred_at, received_at) > least($4::timestamptz, now())), 0) AS delta,
        EXISTS (SELECT 1 FROM pos.audit_logs
-               WHERE action = 'stock.count' AND occurred_at > $4
+               WHERE action = 'stock.count'
+                 AND least(occurred_at, received_at) > least($4::timestamptz, now())
                  AND after->>'product_id' = $2::uuid::text) AS superseded`,
     [branchId, productId, qtyMilli, occurredAt],
   );
@@ -161,6 +166,45 @@ async function readOnHand(
     [branchId, productId],
   );
   return Number(rows[0]?.on_hand ?? 0);
+}
+
+/** ผลของรายการที่เคยส่งมาแล้ว `null` คือยังไม่เคย รหัสเดิมแต่เนื้อหาใหม่ไม่รับ */
+async function readSent(
+  tx: ShopTransaction,
+  { id, kind, productId, qtyMilli }: CreateStockMovement,
+): Promise<{ superseded: boolean } | null> {
+  // นับได้เท่าเดิมไม่มีรายการสต๊อก จึงดูจากประวัติ ซึ่งเขียนทุกครั้ง
+  const { rows } = await tx.query<{ same: boolean; superseded: boolean }>(
+    `SELECT action = $2 AND after->>'product_id' = $3::uuid::text
+         AND (after->>'qty_milli')::bigint = $4 AS same,
+       coalesce((after->>'superseded')::boolean, false) AS superseded
+     FROM pos.audit_logs WHERE entity = 'stock_movement' AND entity_id = $1`,
+    [id, `stock.${kind}`, productId, qtyMilli],
+  );
+  const sent = rows[0];
+  if (sent && !sent.same) {
+    throw new AppError(
+      409,
+      'stock_movement_conflict',
+      'รายการนี้บันทึกไปแล้วด้วยค่าอื่น กรุณาเปิดใหม่แล้วลองอีกครั้ง',
+    );
+  }
+  return sent ?? null;
+}
+
+/** งานจากเครื่องที่ใส่เศษมายังรับ เพราะของขยับไปแล้ว ส่วนมือถือยังแก้ค่าได้ทันที */
+async function requireWholePieces(
+  tx: ShopTransaction,
+  { productId, qtyMilli }: Pick<StockMove, 'productId' | 'qtyMilli'>,
+): Promise<void> {
+  if (qtyMilli % 1000 === 0) return;
+  const { rows } = await tx.query<{ sell_by: string }>(
+    'SELECT sell_by FROM pos.products WHERE id = $1',
+    [productId],
+  );
+  if (rows[0]?.sell_by === 'piece') {
+    throw new AppError(400, 'bad_request', 'สินค้าที่ขายเป็นชิ้นต้องใส่เป็นจำนวนเต็ม');
+  }
 }
 
 const productNotFound = () => new AppError(404, 'product_not_found', 'ไม่พบสินค้านี้ในร้าน');
@@ -196,32 +240,30 @@ export function registerStock(app: FastifyInstance, database: Database): void {
   );
 
   app.post('/v1/stock-movements', { config: { access: 'owner' } }, async (request, reply) => {
-    const { id, ...values } = parse(createStockMovementSchema, request.body);
+    const movement = parse(createStockMovementSchema, request.body);
+    const { id, ...values } = movement;
     const { shopId, staffId } = ownerOf(request);
-    const result = await database.withShop(shopId, async (tx) => {
+    const result = await database.withShop(shopId, async (tx): Promise<StockResult> => {
       const branchId = await readBranchId(tx, request);
-      // นับได้เท่าเดิมไม่มีรายการให้ตรวจซ้ำ จึงดูจากประวัติ ซึ่งเขียนทุกครั้ง
       await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('stock:' || $1, 0))", [id]);
-      const { rows } = await tx.query<{ now: Date; sent: boolean }>(
-        `SELECT clock_timestamp() AS now, EXISTS (
-           SELECT 1 FROM pos.audit_logs WHERE entity = 'stock_movement' AND entity_id = $1
-             AND occurred_at > now() - interval '1 day') AS sent`,
-        [id],
-      );
-      const at = rows[0];
-      if (at && !at.sent) {
-        const missing = await recordStockMove(tx, {
+      const sent = await readSent(tx, movement);
+      let superseded = sent?.superseded ?? false;
+      if (!sent) {
+        await requireWholePieces(tx, values);
+        // ใช้เวลาของเซิร์ฟเวอร์ เพราะมือถือต่อเน็ตอยู่ และนาฬิกาอาจไม่ตรงกับเครื่องขาย
+        const { rows } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+        const recorded = await recordStockMove(tx, {
           id,
           shopId,
           deviceId: request.identity.device?.deviceId,
           branchId,
-          // ใช้เวลาของเซิร์ฟเวอร์ เพราะมือถือต่อเน็ตอยู่ และนาฬิกาอาจไม่ตรงกับเครื่องขาย
-          occurredAt: at.now.toISOString(),
+          occurredAt: (rows[0]?.now ?? new Date()).toISOString(),
           move: { ...values, staffId, approvedBy: null },
         });
-        if (missing) throw productNotFound();
+        if ('missing' in recorded) throw productNotFound();
+        superseded = recorded.superseded;
       }
-      return { onHandMilli: await readOnHand(tx, branchId, values.productId) };
+      return { onHandMilli: await readOnHand(tx, branchId, values.productId), superseded };
     });
     return reply.status(201).send(result);
   });

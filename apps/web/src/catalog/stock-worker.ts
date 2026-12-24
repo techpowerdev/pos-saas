@@ -1,4 +1,4 @@
-import type { CatalogProduct, StockKind } from '@pos/core';
+import type { CatalogProduct, StockKind, StockResult } from '@pos/core';
 import { type DeviceDatabase, type LocalStock, onHandOf, recordOperations } from '../sync/index.ts';
 import type { CatalogClient } from './connection.ts';
 
@@ -28,16 +28,16 @@ export type StockChange = { kind: StockKind; productId: string; qtyMilli: number
 
 /**
  * บันทึกการปรับหนึ่งครั้ง กดซ้ำด้วยค่าเดิมใช้รหัสเดิม จึงไม่ได้สองรายการ
- * คืนยอดใหม่จากเซิร์ฟเวอร์ `null` คือบันทึกในเครื่องแล้ว ยอดในเครื่องเปลี่ยนเอง
+ * คืนผลจากเซิร์ฟเวอร์ `null` คือบันทึกในเครื่องแล้ว ยอดในเครื่องเปลี่ยนเอง
  */
 export async function saveStockChange(
   source: StockSource,
   client: CatalogClient,
   attempt: { id: string; occurredAt: string; approvedBy: string | null },
   change: StockChange,
-): Promise<number | null> {
+): Promise<StockResult | null> {
   const { id, occurredAt, approvedBy } = attempt;
-  if (source.type === 'server') return (await client.moveStock({ id, ...change })).onHandMilli;
+  if (source.type === 'server') return client.moveStock({ id, ...change });
   await recordOperations(source.database, [
     {
       opId: id,

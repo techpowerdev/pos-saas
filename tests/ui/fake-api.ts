@@ -277,7 +277,8 @@ export class FakeApi {
     if (!this.me.owner) return FakeApi.refuse(401, 'owner_required', 'กรุณาเข้าใช้ใหม่');
     const move = createStockMovementSchema.parse(body);
     this.moveStock({ ...move, occurredAt: new Date().toISOString(), staffId: id(11) });
-    return { status: 201, json: { onHandMilli: this.onHand.get(move.productId) } };
+    const onHandMilli = this.onHand.get(move.productId);
+    return { status: 201, json: { onHandMilli, superseded: false } };
   }
 
   static refuse(status: number, code: string, message: string): Reply {

@@ -14,6 +14,6 @@ export const moveStock = defineHandler(stockMoveSchema, async (tx, sender, opera
   );
   const branchId = rows[0]?.branch_id;
   if (!branchId) throw new Error('ไม่พบจุดคิดเงินของเครื่อง');
-  const missing = await recordStockMove(tx, { id, shopId, deviceId, branchId, occurredAt, move });
-  if (missing) throw new Rejected('missing_reference', missing);
+  const result = await recordStockMove(tx, { id, shopId, deviceId, branchId, occurredAt, move });
+  if ('missing' in result) throw new Rejected('missing_reference', result.missing);
 });

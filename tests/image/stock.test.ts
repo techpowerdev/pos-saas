@@ -241,6 +241,31 @@ describe('นับใหม่', () => {
     ]);
   });
 
+  it('นาฬิกาเดินนำไม่ทำให้การนับที่ทำทีหลังไม่มีผล ทั้งจากเครื่องอื่นและมือถือเจ้าของ', async () => {
+    const shop = await openStockShop();
+    const { owner, first, second, productId, cashierId } = shop;
+    const ahead = { kind: 'count' as const, qtyMilli: 1000, staffId: cashierId };
+    await send(first, move(shop, first, ahead, minutesAgo(-23 * 60)));
+    expect(await onHand(productId)).toBe(1000);
+    const count = { id: randomUUID(), kind: 'count', productId, qtyMilli: 50_000 };
+    expect(await owner.post('/v1/stock-movements', count)).toMatchObject({
+      status: 201,
+      body: { onHandMilli: 50_000, superseded: false },
+    });
+    await send(first, move(shop, first, ahead, minutesAgo(-23 * 60)));
+    await send(second, move(shop, second, { ...approved(shop), qtyMilli: 40_000 }));
+    expect(await onHand(productId)).toBe(40_000);
+  });
+
+  it('ขายตอนนาฬิกาเดินนำ แล้วแก้นาฬิกาก่อนนับ ไม่หักบิลซ้ำ', async () => {
+    const shop = await openStockShop();
+    const { first, productId } = shop;
+    await send(first, move(shop, first, { qtyMilli: 10_000 }));
+    await sell(shop, 2000, minutesAgo(-5));
+    await send(first, move(shop, first, { ...approved(shop), qtyMilli: 8000 }));
+    expect(await onHand(productId)).toBe(8000);
+  });
+
   it('คนขายนับโดยไม่มีเจ้าของอนุมัติ ยังรับแต่ประวัติบอก', async () => {
     const shop = await openStockShop();
     const { first, cashierId, productId, shopId } = shop;
@@ -367,7 +392,7 @@ describe('รายการล่าสุดและปรับจากม�
       Array.from({ length: 10 }, () => owner.copy().post('/v1/stock-movements', receive)),
     );
     expect(replies.map(({ status, body }) => [status, body])).toEqual(
-      Array(10).fill([201, { onHandMilli: 6000 }]),
+      Array(10).fill([201, { onHandMilli: 6000, superseded: false }]),
     );
     const count = { id: randomUUID(), kind: 'count', productId, qtyMilli: 6000 };
     for (let i = 0; i < 2; i++) await owner.post('/v1/stock-movements', count);
@@ -384,7 +409,34 @@ describe('รายการล่าสุดและปรับจากม�
     const pin = first.client.copy();
     await pin.post('/v1/auth/pin', { staffId: ownerId, pin: ownerPin });
     const waste = { id: randomUUID(), kind: 'waste', productId, qtyMilli: 1000 };
-    expect((await pin.post('/v1/stock-movements', waste)).body).toEqual({ onHandMilli: 5000 });
+    expect((await pin.post('/v1/stock-movements', waste)).body).toMatchObject({
+      onHandMilli: 5000,
+    });
+  });
+
+  it('ส่งรหัสเดิมหลังผ่านไปหลายวันได้ผลเดิม แต่เนื้อหาใหม่หรือเศษของชิ้นไม่รับ', async () => {
+    const { owner, productId, shopId } = await openStockShop();
+    const receive = { id: randomUUID(), kind: 'receive', productId, qtyMilli: 6000 };
+    const count = { id: randomUUID(), kind: 'count', productId, qtyMilli: 6000 };
+    for (const movement of [receive, count]) await owner.post('/v1/stock-movements', movement);
+    await admin(
+      `UPDATE pos.audit_logs SET occurred_at = occurred_at - interval '9 days' WHERE shop_id = $1`,
+      [shopId],
+    );
+    for (const movement of [receive, count]) {
+      expect(await owner.post('/v1/stock-movements', movement)).toMatchObject({
+        status: 201,
+        body: { onHandMilli: 6000, superseded: false },
+      });
+    }
+    expect(await owner.post('/v1/stock-movements', { ...receive, qtyMilli: 7000 })).toMatchObject({
+      status: 409,
+      body: { code: 'stock_movement_conflict' },
+    });
+    const half = { ...receive, id: randomUUID(), qtyMilli: 1500 };
+    expect((await owner.post('/v1/stock-movements', half)).status).toBe(400);
+    expect(await onHand(productId)).toBe(6000);
+    expect(await history(shopId)).toHaveLength(2);
   });
 
   it('ใช้สินค้าของร้านอื่นไม่ได้', async () => {

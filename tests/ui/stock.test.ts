@@ -332,6 +332,16 @@ describe('มือถือเจ้าของ', () => {
     await row('นมสด').getByText('เหลือ 18 ขวด').waitFor();
   });
 
+  it('มีการนับที่ใหม่กว่าแล้ว จอบอกว่ายอดไม่เปลี่ยน', async () => {
+    await openPhone();
+    api.overrides.set('POST /v1/stock-movements', {
+      status: 201,
+      json: { onHandMilli: 7000, superseded: true },
+    });
+    await adjust('นับใหม่', '9', 'บันทึก จาก 12 เป็น 9');
+    await page.getByText('ยอดไม่เปลี่ยน เพราะมีการนับที่ใหม่กว่าแล้ว เหลือ 7 ขวด').waitFor();
+  });
+
   it('ตั้งจำนวนที่เตือนแล้วขึ้นว่าใกล้หมด', async () => {
     const milk = await openPhone(4000);
     await field('เตือนเมื่อเหลือไม่เกิน (ถ้ามี)').fill('x');
