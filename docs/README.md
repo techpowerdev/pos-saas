@@ -11,7 +11,7 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | spec | [T4 วางโครงโปรเจกต์](specs/platform/T4-project-setup.md) | รอตรวจ |
 | spec | [T5 ชิ้นส่วนหน้าจอกลาง](specs/platform/T5-ui-kit.md) | รอตรวจ |
 | spec | [T6 แนวทางตั้งชื่อ](specs/platform/T6-naming.md) | รอตรวจ |
-| spec | [T7 จำกัดเวลาของคำสั่งฐานข้อมูล](specs/platform/T7-query-time-limit.md) | รอเจ้าของโปรเจกต์อนุมัติแผน |
+| spec | [T7 จำกัดเวลาของคำสั่งฐานข้อมูล](specs/platform/T7-query-time-limit.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (26 ธ.ค. 2026) โค้ดเสร็จแล้ว รอตรวจ |
 | ADR | [ชื่อช่องใน JSON เป็น snake_case](adr/platform/A1-03-json-names.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [กั้นข้อมูลร้านในฐานข้อมูล](adr/platform/A2-01-tenant-isolation.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [แก้โครงฐานข้อมูลด้วยไฟล์ SQL](adr/platform/A2-02-sql-migrations.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |

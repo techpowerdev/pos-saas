@@ -73,6 +73,11 @@ const ROLES = {
   pos_billing: { schema: 'pos', variable: 'BILLING_DATABASE_URL' },
 };
 
+/** ฐานข้อมูลยกเลิกคำสั่งที่นานกว่านี้เอง คำสั่งที่ช้าของร้านหนึ่งจึงไม่กินแรงที่ทุกร้านใช้ร่วมกัน */
+const STATEMENT_TIMEOUT_MS = 10_000;
+/** นานกว่าค่าข้างบน ฐานข้อมูลจึงได้ตอบก่อน เหลือไว้กันกรณีที่ฐานข้อมูลไม่ตอบเลย */
+const NO_REPLY_TIMEOUT_MS = 12_000;
+
 function createPool(
   connectionString: string,
   role: keyof typeof ROLES,
@@ -81,7 +86,7 @@ function createPool(
   const pool = new Pool({
     connectionString,
     connectionTimeoutMillis: 2_000,
-    query_timeout: 10_000,
+    query_timeout: NO_REPLY_TIMEOUT_MS,
     onConnect: (client) => requireRole(client, role),
   });
   // ถ้าไม่รับ event นี้ การเชื่อมต่อที่ว่างอยู่หลุดครั้งเดียวจะทำให้ทั้งโปรเซสล่ม
@@ -160,7 +165,10 @@ async function inTransaction<T>(
   };
 
   try {
-    await client.query(`BEGIN ISOLATION LEVEL ${mode}`);
+    // ตั้งทุก transaction แทนตอนเปิดการเชื่อมต่อ เพราะตัวรวมการเชื่อมต่อบางตัวไม่รับค่านี้ตอนเปิด
+    await client.query(
+      `BEGIN ISOLATION LEVEL ${mode}; SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`,
+    );
     await prepare(client);
     const result = await work({ query: query as unknown as ShopTransaction['query'] });
     open = false;
