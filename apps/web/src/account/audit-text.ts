@@ -1,6 +1,7 @@
-import { type AuditLog, cashDifference } from '@pos/core';
+import { type AuditLog, type CashMoveKind, cashDifference } from '@pos/core';
 import { formatBaht, formatQuantity } from '../platform/index.ts';
 import { SHIFT_REASON_NAMES } from '../shift-report/index.ts';
+import { AFTER_COUNT_TEXT, cashMoveTitle } from '../sync/index.ts';
 import { percentText } from './texts.ts';
 
 type Details = Exclude<AuditLog['after'], null>;
@@ -49,6 +50,7 @@ const bahtText = (details: Details, field: string) => {
 function quarantinedItem(details: Details): string {
   const type = text(details, 'type');
   if (type === 'order.create') return `บิล ${text(details, 'receiptNo')}`.trim();
+  if (type === 'cash.move') return 'รายการเงินเข้า-ออก';
   if (type === 'shift.open') return 'รายการเปิดกะ';
   return type === 'shift.close' ? 'รายการปิดกะ' : 'รายการ';
 }
@@ -169,10 +171,21 @@ function shiftClose(_: Details, after: Details): EntryText {
     amount('countTimes') > 1 &&
       `นับ ${amount('countTimes')} ครั้ง ครั้งแรก${differenceText(amount('firstCountedSatang'), amount('firstExpectedSatang'))}`,
     'systemExpectedSatang' in after &&
-      `ระบบคิดได้ ${bahtText(after, 'systemExpectedSatang')} ต่างกันได้ถ้ามีบิลที่ต้องตรวจ`,
+      `ระบบคิดได้ ${bahtText(after, 'systemExpectedSatang')} ต่างกันได้ถ้ามีรายการที่ต้องตรวจ`,
   ];
   return { what: parts.filter(Boolean).join(', ') };
 }
+
+const cashEntry =
+  (kind: CashMoveKind) =>
+  (_: Details, after: Details): EntryText => {
+    const title = cashMoveTitle({ kind, reason: text(after, 'reason'), note: text(after, 'note') });
+    const amountSatang = number(after, 'amountSatang');
+    return {
+      what: after.afterCount === true ? `${title}, ${AFTER_COUNT_TEXT}` : title,
+      amountSatang: kind === 'pay_out' && amountSatang !== undefined ? -amountSatang : amountSatang,
+    };
+  };
 
 /** งานที่เพิ่มเรื่องใหม่ในประวัติต้องเพิ่มข้อความที่นี่ด้วย */
 const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText> = {
@@ -226,6 +239,8 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
     amountSatang: number(after, 'openingFloatSatang'),
   }),
   'shift.close': shiftClose,
+  'cash.pay_in': cashEntry('pay_in'),
+  'cash.pay_out': cashEntry('pay_out'),
   'held_bill.discard': (_, after) => ({
     what: `ลบบิลที่พักไว้ ${number(after, 'itemCount') ?? 0} รายการ`,
     amountSatang: number(after, 'totalSatang'),

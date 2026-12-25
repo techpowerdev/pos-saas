@@ -13,6 +13,11 @@ export function readShift(database: DeviceDatabase): Promise<OpenShift | null> {
   );
 }
 
+/** `null` เมื่อไม่มีชื่อในเครื่องแล้ว */
+export async function nameOf(database: DeviceDatabase, staffId: string): Promise<string | null> {
+  return (await database.staff.get(staffId))?.name ?? null;
+}
+
 /** ลำดับของงานเปิดกะ งานของกะอยู่หลังลำดับนี้ทั้งหมด หาไม่เจอได้ 0 คือต้องดูทุกงาน */
 export async function openShiftSeq(database: DeviceDatabase, shiftId: string): Promise<number> {
   const opened = await database.operations

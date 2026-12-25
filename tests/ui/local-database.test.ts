@@ -1698,6 +1698,219 @@ describe('ปิดกะ', () => {
   });
 });
 
+describe('เงินเข้า-ออก', () => {
+  const staffId = '00000000-0000-4000-8000-000000000012';
+  const requestFor = (n: number, shiftId: string) => ({
+    opId: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+    movementId: `00000000-0000-4000-8001-${String(n).padStart(12, '0')}`,
+    occurredAt: '2026-12-25T05:00:00.000Z',
+    shiftId,
+    staffId,
+    kind: 'pay_out' as const,
+    amountSatang: 20_000,
+    reason: 'purchase' as const,
+    note: null,
+  });
+  type Request = ReturnType<typeof requestFor>;
+
+  /** เปิดกะ 500 บาท คืนรหัสกะ */
+  const prepare = () =>
+    page.evaluate(async (openedBy) => {
+      const s = storageTest;
+      const database = await s.openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      const opening = {
+        openedBy,
+        openedAt: '2026-12-25T03:00:00.000Z',
+        openingFloatSatang: 50_000,
+      };
+      return ((await s.readShift(database)) ?? (await s.openShift(database, opening))).id;
+    }, staffId);
+  const record = (target: Page, request: Request) =>
+    target.evaluate(async (item) => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      return storageTest.recordCashMovement(database, item).then(
+        () => 'saved',
+        (error) => error.code as string,
+      );
+    }, request);
+  const snapshot = () =>
+    page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      const state = await database.state.toArray();
+      return { state, operations: await database.operations.toArray() };
+    });
+  const savedIds = async () =>
+    (await snapshot()).operations.flatMap(({ type, opId }) => (type === 'cash.move' ? opId : []));
+
+  it('บันทึกล้มที่ขั้นใดก็ตามไม่มีส่วนใดเปลี่ยน แล้วสั่งซ้ำได้รายการเดียว', async () => {
+    const request = requestFor(1, await prepare());
+    const before = await snapshot();
+    const recordWithFault = (failAt: number, isAbort: boolean) =>
+      page.evaluate(
+        async ([item, step, abort]) => {
+          const database = await storageTest.openCurrentDevice();
+          if (!database) throw new Error('ยังไม่ได้จับคู่');
+          const store = IDBObjectStore.prototype;
+          const { put, add } = store;
+          let writes = 0;
+          const wrap = (original: typeof put) =>
+            function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+              writes += 1;
+              if (writes === step && !abort) throw new DOMException('', 'QuotaExceededError');
+              const result = original.apply(this, args);
+              if (writes === step) {
+                result.addEventListener('success', () => this.transaction.abort());
+              }
+              return result;
+            };
+          Object.assign(store, { put: wrap(put), add: wrap(add) });
+          const code = await storageTest.recordCashMovement(database, item).then(
+            () => 'saved',
+            (error) => error.code as string,
+          );
+          Object.assign(store, { put, add });
+          return { code, writes };
+        },
+        [request, failAt, isAbort] as const,
+      );
+    // ลำดับงาน และงาน
+    const steps = 2;
+    for (const step of upTo(steps)) {
+      for (const isAbort of [false, true]) {
+        const { code } = await recordWithFault(step, isAbort);
+        expect(code).toBe(isAbort ? 'storage_failed' : 'storage_full');
+        expect(await snapshot()).toEqual(before);
+      }
+    }
+    expect(await recordWithFault(0, false)).toEqual({ code: 'saved', writes: steps });
+    expect(await recordWithFault(0, false)).toEqual({ code: 'saved', writes: 0 });
+    expect(await savedIds()).toEqual([request.opId]);
+  });
+
+  it('บังคับปิดเบราว์เซอร์ระหว่างบันทึก 20 ครั้ง รายการที่บอกว่าบันทึกแล้วไม่หาย และสั่งซ้ำได้รายการเดียว', async () => {
+    const shiftId = await prepare();
+    for (let round = 1; round <= 20; round += 1) {
+      const request = requestFor(round, shiftId);
+      const pid = await browserProcess();
+      const gone = context.waitForEvent('close');
+      const working = record(page, request).catch(() => 'killed');
+      await new Promise((resolve) => setTimeout(resolve, (round - 1) * 2));
+      process.kill(pid, 'SIGKILL');
+      const [, result] = await Promise.all([gone, working]);
+      await openBrowser();
+      if (result === 'saved') expect(await savedIds()).toContain(request.opId);
+      expect(await record(page, request)).toBe('saved');
+      expect(await savedIds()).toEqual(upTo(round).map((n) => requestFor(n, shiftId).opId));
+    }
+  }, 120_000);
+
+  it('สองแท็บสั่งรายการเดียวกันพร้อมกันได้รายการเดียว', async () => {
+    const request = requestFor(1, await prepare());
+    const other = await openPage();
+    const results = await Promise.all([
+      record(page, request),
+      record(other, request),
+      record(page, request),
+    ]);
+    expect(results).toContain('saved');
+    expect(await savedIds()).toEqual([request.opId]);
+  });
+
+  it('สั่งพร้อมกับปิดกะ ได้ยอดปิดที่รวมรายการ หรือไม่มีรายการ อย่างใดอย่างหนึ่ง', async () => {
+    const outcomes = await page.evaluate(
+      async ([base, rounds]) => {
+        const s = storageTest;
+        const database = await s.openCurrentDevice();
+        if (!database) throw new Error('ยังไม่ได้จับคู่');
+        const results: { first: string; second: string; isOpen: boolean; saved: boolean }[] = [];
+        for (let round = 0; round < rounds; round += 1) {
+          const at = '2026-12-25T03:00:00.000Z';
+          const opening = { openedBy: base.staffId, openedAt: at, openingFloatSatang: 50_000 };
+          const { id: shiftId } = await s.openShift(database, opening);
+          await s.confirmCount(database, {
+            id: crypto.randomUUID(),
+            shiftId,
+            countedSatang: 50_000,
+          });
+          const movement = { ...base, shiftId, opId: crypto.randomUUID() };
+          const closing = {
+            opId: crypto.randomUUID(),
+            shiftId,
+            closedBy: base.staffId,
+            closedAt: at,
+            countedSatang: 50_000,
+            expectedSatang: 50_000,
+            reason: null,
+          };
+          const record = () => s.recordCashMovement(database, movement);
+          const close = () => s.closeShift(database, closing);
+          const work = round % 2 ? [record, close] : [close, record];
+          const [first = '', second = ''] = await Promise.all(
+            work.map((run) =>
+              run().then(
+                () => 'saved',
+                (error) => error.code as string,
+              ),
+            ),
+          );
+          const isOpen = (await s.readShift(database)) !== null;
+          const saved = await s.hasCashMovement(database, movement.opId);
+          results.push({ first, second, isOpen, saved });
+          if (isOpen) {
+            await s.closeShift(database, {
+              ...closing,
+              countedSatang: 30_000,
+              expectedSatang: 30_000,
+            });
+          }
+        }
+        return results;
+      },
+      [requestFor(1, ''), 10] as const,
+    );
+    outcomes.forEach((outcome, round) => {
+      expect(outcome).toEqual(
+        round % 2
+          ? { first: 'saved', second: 'amount_changed', isOpen: true, saved: true }
+          : { first: 'saved', second: 'no_shift', isOpen: false, saved: false },
+      );
+    });
+  });
+
+  it('ไม่บันทึกลงกะอื่นหรือค่าที่ผิด แต่สั่งซ้ำหลังปิดกะยังได้ผลเดิม', async () => {
+    const shiftId = await prepare();
+    const request = requestFor(1, shiftId);
+    expect(await record(page, { ...request, shiftId: request.opId })).toBe('no_shift');
+    expect(await record(page, { ...request, amountSatang: 0 })).toBe('invalid_data');
+    expect(await savedIds()).toEqual([]);
+    expect(await record(page, request)).toBe('saved');
+    await page.evaluate(
+      async ([id, closedBy]) => {
+        const s = storageTest;
+        const database = await s.openCurrentDevice();
+        if (!database) throw new Error('ยังไม่ได้จับคู่');
+        await s.confirmCount(database, { id: 'count', shiftId: id, countedSatang: 30_000 });
+        await s.closeShift(database, {
+          opId: crypto.randomUUID(),
+          shiftId: id,
+          closedBy,
+          closedAt: '2026-12-25T11:00:00.000Z',
+          countedSatang: 30_000,
+          expectedSatang: 30_000,
+          reason: null,
+        });
+      },
+      [shiftId, staffId] as const,
+    );
+    expect(await record(page, request)).toBe('saved');
+    expect(await record(page, requestFor(2, shiftId))).toBe('no_shift');
+    expect(await savedIds()).toEqual([request.opId]);
+  });
+});
+
 describe('รับข้อมูลร้าน', () => {
   it('หลุดกลางทางแล้วรับต่อจากจุดเดิม และยังไม่พร้อมขายจนกว่าจะครบ', async () => {
     const steps = await page.evaluate(async () => {

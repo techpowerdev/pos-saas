@@ -82,5 +82,6 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | ชนิด | เรื่อง | สถานะ |
 |---|---|---|
 | spec | [D2 ปิดกะและนับเงิน](specs/shift-report/D2-close-shift.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (25 ธ.ค. 2026) |
+| spec | [D5 เงินเข้า-ออกลิ้นชัก](specs/shift-report/D5-cash-movements.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (25 ธ.ค. 2026) |
 | ADR | [กะเป็นของเครื่อง](adr/shift-report/B5-01-shift-per-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [คิดยอดที่ควรมีในเครื่อง](adr/shift-report/D2-01-expected-cash-on-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |

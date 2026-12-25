@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { calculateBill } from '../receipt-tax/index.ts';
 import {
+  cashMoveSchema,
   type OrderCreate,
   orderCreateSchema,
   type PushedOperation,
@@ -109,5 +110,36 @@ describe('เนื้อหาบิล', () => {
     ['ใบอย่างย่อไม่มีรหัสเครื่อง', { document: { ...order.document, rdMachineCode: null } }],
   ])('ไม่รับเมื่อ%s', (_name, overrides) => {
     expect(orderCreateSchema.safeParse({ ...order, ...overrides }).success).toBe(false);
+  });
+});
+
+describe('เงินเข้า-ออก', () => {
+  const move = {
+    shiftId: id(1),
+    staffId: id(2),
+    kind: 'pay_out',
+    amountSatang: 8550,
+    reason: 'other',
+    note: 'ค่าส่งของ',
+    afterCount: false,
+  };
+  it('รับรายการที่ถูกต้องทั้งสองทาง', () => {
+    expect(cashMoveSchema.parse(move)).toEqual(move);
+    const fix = { ...move, reason: 'correction', note: null };
+    expect(cashMoveSchema.parse(fix)).toEqual(fix);
+    expect(cashMoveSchema.parse({ ...fix, kind: 'pay_in' }).kind).toBe('pay_in');
+  });
+  it.each<[string, object]>([
+    ['จำนวนเป็น 0', { amountSatang: 0 }],
+    ['จำนวนติดลบ', { amountSatang: -100 }],
+    ['เกินเพดาน', { amountSatang: 100_000_001 }],
+    ['เหตุผลเป็นของอีกทาง', { kind: 'pay_in', reason: 'purchase', note: null }],
+    ['เหตุผลอื่นไม่มีข้อความ', { note: null }],
+    ['เหตุผลอื่นมีแต่ช่องว่าง', { note: '  ' }],
+    ['มีข้อความทั้งที่เลือกเหตุผลแล้ว', { reason: 'wages' }],
+    ['เปิดลิ้นชักโดยไม่ขาย', { kind: 'no_sale' }],
+    ['มีช่องที่ไม่รู้จัก', { shopId: id(9) }],
+  ])('ไม่รับเมื่อ%s', (_name, overrides) => {
+    expect(cashMoveSchema.safeParse({ ...move, ...overrides }).success).toBe(false);
   });
 });

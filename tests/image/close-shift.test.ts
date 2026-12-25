@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { AuditPage, QuarantinePage, ShiftClose } from '@pos/core';
+import type { AuditPage, CashMove, QuarantinePage, ShiftClose } from '@pos/core';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { newCashMove } from '../../apps/web/src/sync/cash-move.ts';
 import { newShiftClose } from '../../apps/web/src/sync/shift-close.ts';
 import { createHelpers, startApp } from './account-client.ts';
 import {
@@ -46,6 +47,34 @@ function closing(till: Till, values: Partial<ShiftClose> = {}, shiftId = till.sh
   );
   return { ...operation, seq: till.nextSeq() };
 }
+/** เงินออก 200 บาทเพื่อซื้อของ ถ้าไม่บอกเป็นอย่างอื่น */
+function moving(till: Till, values: Partial<CashMove> & { occurredAt?: string } = {}): Send {
+  const { afterCount = false, occurredAt = now(), ...rest } = values;
+  const request = {
+    opId: randomUUID(),
+    movementId: randomUUID(),
+    occurredAt,
+    shiftId: till.shiftId,
+    staffId: till.staffId,
+    kind: 'pay_out' as const,
+    amountSatang: 20_000,
+    reason: 'purchase' as const,
+    note: null,
+    ...rest,
+  };
+  return { ...newCashMove(request, afterCount), seq: till.nextSeq() };
+}
+const movementsOf = (shopId: string) =>
+  admin<{ kind: string; amount_satang: string; reason: string; note: string | null }>(
+    `SELECT kind, amount_satang::text, reason, note FROM pos.cash_movements
+     WHERE shop_id = $1 ORDER BY occurred_at`,
+    [shopId],
+  );
+const cashHistory = async (till: Pick<Till, 'owner'>) => {
+  const from = bangkokDate(daysFromNow(-25));
+  const { body } = await till.owner.get(`/v1/audit-logs?from=${from}&topic=money`);
+  return (body as AuditPage).entries.filter(({ action }) => action.startsWith('cash.'));
+};
 const closingsOf = (shopId: string) =>
   admin<{ shift_id: string; counted_satang: string; difference_satang: string; note: string }>(
     `SELECT shift_id, counted_satang::text, difference_satang::text, note
@@ -246,5 +275,105 @@ describe('บิลและกะที่ถูกกัก', () => {
       'applied',
       'applied',
     ]);
+  });
+});
+
+describe('เงินเข้า-ออก', () => {
+  it('บันทึกพร้อมประวัติ ยอดของระบบตรงกับเครื่อง ส่งซ้ำได้รายการเดียว และร้านอื่นมองไม่เห็น', async () => {
+    const out = moving(till, {
+      amountSatang: 8550,
+      reason: 'other',
+      note: 'ค่าส่งของ',
+      afterCount: true,
+    });
+    const into = moving(till, { kind: 'pay_in', amountSatang: 50_000, reason: 'add_change' });
+    const expectedSatang = 100_000 - 8550 + 50_000;
+    const close = closing(till, { countedSatang: expectedSatang, expectedSatang });
+    const { results } = await send(till, [out, into, close]);
+    expect(results.map(({ status }) => status)).toEqual(['applied', 'applied', 'applied']);
+    expect(await sendOne(till, out)).toMatchObject({ status: 'duplicate' });
+    expect(await movementsOf(till.shopId)).toEqual([
+      { kind: 'pay_out', amount_satang: '8550', reason: 'other', note: 'ค่าส่งของ' },
+      { kind: 'pay_in', amount_satang: '50000', reason: 'add_change', note: null },
+    ]);
+    const [closed] = await history(till);
+    expect(closed?.after).not.toHaveProperty('systemExpectedSatang');
+    const entries = await cashHistory(till);
+    expect(entries).toHaveLength(2);
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        action: 'cash.pay_out',
+        actor: expect.objectContaining({ id: till.staffId }),
+        occurredAt: out.occurredAt,
+        after: { amountSatang: 8550, reason: 'other', note: 'ค่าส่งของ', afterCount: true },
+      }),
+    );
+    const other = await openTill();
+    expect(await cashHistory(other)).toEqual([]);
+    expect(await movementsOf(other.shopId)).toEqual([]);
+  });
+
+  it('กะของเครื่องอื่นหรือร้านอื่น และคนบันทึกที่ไม่ใช่พนักงานของร้าน ถูกกัก', async () => {
+    const shop = await helpers.openShop();
+    const productId = await addProduct(shop.shopId);
+    const mine = await prepareTill(shop, productId);
+    await shop.owner.post('/v1/registers', { name: 'จุดที่สอง' });
+    const { body } = await shop.owner.get('/v1/registers');
+    const sameShop = await prepareTill({ ...shop, registerId: body.registers[1].id }, productId);
+    for (const values of [
+      { shiftId: sameShop.shiftId },
+      { shiftId: till.shiftId },
+      { staffId: till.staffId },
+    ]) {
+      expect(await sendOne(mine, moving(mine, values))).toMatchObject({
+        status: 'quarantined',
+        errorCode: 'missing_reference',
+      });
+    }
+    expect(await movementsOf(shop.shopId)).toEqual([]);
+    expect(await movementsOf(till.shopId)).toEqual([]);
+  });
+
+  it('เวลาผิดถูกกัก ปิดกะก่อนแล้วเจ้าของกดรับทีหลังได้ โดยเอกสารปิดกะไม่เปลี่ยน', async () => {
+    await admin(`UPDATE pos.shops SET created_at = now() - interval '60 days' WHERE id = $1`, [
+      till.shopId,
+    ]);
+    const late = moving(till, { occurredAt: daysFromNow(-2) });
+    const close = closing(till, { countedSatang: 80_000, expectedSatang: 80_000 });
+    const { results } = await send(till, [late, close]);
+    expect(results).toMatchObject([
+      { status: 'quarantined', errorCode: 'wrong_time' },
+      { status: 'applied' },
+    ]);
+    expect((await history(till))[0]?.after).toMatchObject({ systemExpectedSatang: 100_000 });
+    expect(await quarantined(till)).toMatchObject([
+      { type: 'cash.move', errorDetail: 'shiftId', staffName: expect.any(String) },
+    ]);
+    const before = await closingsOf(till.shopId);
+    const { body } = await till.owner.post(`/v1/sync/quarantine/${late.opId}/resolve`, {
+      action: 'accept',
+      errorCode: 'wrong_time',
+    });
+    expect(body).toMatchObject({ status: 'applied' });
+    expect(await movementsOf(till.shopId)).toHaveLength(1);
+    expect(await closingsOf(till.shopId)).toEqual(before);
+  });
+
+  it('งานเปิดกะถูกกัก รายการรอและผ่านตามเมื่อเจ้าของรับกะ', async () => {
+    const next = { ...till, shiftId: randomUUID() };
+    const open = shiftOpen(next);
+    open.payload = {
+      openedBy: till.staffId,
+      openedAt: daysFromNow(1.5),
+      openingFloatSatang: 100_000,
+    };
+    const { results } = await send(till, [open, moving(next, { occurredAt: daysFromNow(0.9) })]);
+    expect(results.map(({ errorCode }) => errorCode)).toEqual(['wrong_time', 'missing_reference']);
+    const { body } = await till.owner.post(`/v1/sync/quarantine/${open.opId}/resolve`, {
+      action: 'accept',
+      errorCode: 'wrong_time',
+    });
+    expect(body).toMatchObject({ status: 'applied', released: 1 });
+    expect(await movementsOf(till.shopId)).toHaveLength(1);
   });
 });

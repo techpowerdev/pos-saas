@@ -5,6 +5,7 @@ import {
   expectedCash,
   type ShiftOrder,
   sumCash,
+  sumCashMovements,
   sumShiftSales,
 } from './shift-cash.ts';
 
@@ -54,8 +55,24 @@ describe('ตารางตัวอย่างใน spec D2', () => {
     const expectedSatang = expectedCash({
       openingFloatSatang: float,
       cashSalesSatang: sales.receivedSatang.cash,
+      ...sumCashMovements([]),
     });
     expect(sales.billCount).toBe(orders.length);
+    expect(expectedSatang).toBe(expected);
+    expect(cashDifference({ countedSatang: counted, expectedSatang })).toBe(diff);
+  });
+});
+
+describe('ตารางตัวอย่างใน spec D5', () => {
+  const move = (kind: 'pay_in' | 'pay_out', amountSatang: number) => ({ kind, amountSatang });
+  it.each([
+    [100_000, 311_000, [move('pay_out', 20_000)], 391_000, 391_000, 0],
+    [100_000, 0, [move('pay_in', 50_000), move('pay_out', 8550)], 141_450, 141_450, 0],
+    [100_000, 17_000, [move('pay_out', 200_000), move('pay_in', 180_000)], 97_000, 97_000, 0],
+    [50_000, 0, [move('pay_out', 60_000)], 0, -10_000, 10_000],
+  ])('ตั้งต้น %i ขาย %i', (openingFloatSatang, cashSalesSatang, moves, counted, expected, diff) => {
+    const cash = sumCashMovements(moves);
+    const expectedSatang = expectedCash({ openingFloatSatang, cashSalesSatang, ...cash });
     expect(expectedSatang).toBe(expected);
     expect(cashDifference({ countedSatang: counted, expectedSatang })).toBe(diff);
   });
@@ -92,4 +109,18 @@ it('บิลสุ่ม 500 ใบ ผลรวมทุกวิธีเท�
   const { cash, promptpay, transfer, card } = receivedSatang;
   expect(totalSatang).toBe(orders.reduce((sum, item) => sum + item.totalSatang, 0));
   expect(cash + promptpay + transfer + card).toBe(totalSatang);
+});
+
+it('เงินเข้า-ออกสุ่ม 500 รายการ ยอดที่ควรมีเท่ากับการบวกลบทีละรายการ', () => {
+  let state = 11;
+  let running = 100_000;
+  const moves = Array.from({ length: 500 }, () => {
+    state = (state * 48_271) % 2_147_483_647;
+    const kind = state % 2 === 0 ? ('pay_in' as const) : ('pay_out' as const);
+    const amountSatang = 1 + (state % 99_991);
+    running += kind === 'pay_in' ? amountSatang : -amountSatang;
+    return { kind, amountSatang };
+  });
+  const drawer = { openingFloatSatang: 100_000, cashSalesSatang: 0 };
+  expect(expectedCash({ ...drawer, ...sumCashMovements(moves) })).toBe(running);
 });

@@ -1,6 +1,7 @@
 import type { PushedOperation, PushResponse } from '@pos/core';
 import type { Database, ShopTransaction } from '../platform/index.ts';
 import { appendAudit } from './audit-append.ts';
+import { moveCash } from './cash-move.ts';
 import { hashContent, toStoredPayload } from './content.ts';
 import { isTransient, toRejected } from './database-error.ts';
 import { type OperationHandler, type ReceivedOperation, Rejected, type Sender } from './handler.ts';
@@ -13,6 +14,7 @@ import { moveStock } from './stock-move.ts';
 const HANDLERS: ReadonlyMap<string, OperationHandler> = new Map([
   ['shift.open', openShift],
   ['shift.close', closeShift],
+  ['cash.move', moveCash],
   ['order.create', createOrder],
   ['audit.append', appendAudit],
   ['stock.move', moveStock],

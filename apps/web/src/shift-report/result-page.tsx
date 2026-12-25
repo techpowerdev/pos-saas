@@ -43,6 +43,9 @@ export function ResultPage(props: ResultPageProps) {
               onChange={(value) => setReason(value === reason ? null : value)}
             />
           )}
+          {reason === 'unrecorded_payout' && difference.satang !== 0 && (
+            <Notice>กดนับใหม่แล้วบันทึกเงินออกก่อนปิดกะ ยอดจะตรงกับเงินจริง</Notice>
+          )}
           <Notice>นับใหม่ได้ เจ้าของจะเห็นผลครั้งแรกในประวัติด้วย</Notice>
           {error && <Notice tone="error">{error}</Notice>}
           <Button disabled={isBusy} onClick={onRecount}>

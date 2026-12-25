@@ -321,7 +321,7 @@ function CashierPages(props: CashierPagesProps) {
           tabs={[
             ['sale', 'ขาย'],
             ['catalog', 'สินค้า'],
-            ['shift', 'ปิดกะ'],
+            ['shift', 'กะ'],
           ]}
           current={tab}
           onSelect={setTab}
@@ -343,7 +343,7 @@ function DeviceSyncPill() {
 /** หน้าขายบนฐานข้อมูลที่แอปเปิดไว้แล้ว */
 function DeviceShift({ sellerId, onSell }: { sellerId: string; onSell: () => void }) {
   const { database, failed, retry } = useDeviceDatabase();
-  if (!database) return <DatabaseOpening failed={failed} onRetry={retry} what="หน้าปิดกะ" />;
+  if (!database) return <DatabaseOpening failed={failed} onRetry={retry} what="หน้ากะ" />;
   return <ShiftScreen database={database} sellerId={sellerId} onSell={onSell} />;
 }
 
@@ -387,7 +387,7 @@ function OwnerPages(props: OwnerPagesProps) {
     // เครื่องของเจ้าของที่ไม่ได้จับคู่ไม่มีฐานข้อมูลให้ขาย
     ...(currentDeviceId ? [['sale', 'ขาย'] satisfies [Tab, string]] : []),
     ['catalog', 'สินค้า'],
-    ...(currentDeviceId ? [['shift', 'ปิดกะ'] satisfies [Tab, string]] : []),
+    ...(currentDeviceId ? [['shift', 'กะ'] satisfies [Tab, string]] : []),
     ...(online
       ? ([
           ['devices', 'เครื่องขาย'],
