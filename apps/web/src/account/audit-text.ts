@@ -60,6 +60,17 @@ function taxIdUpdate(before: Details, after: Details): string {
   return was ? `เปลี่ยนเลขผู้เสียภาษี เลขลงท้ายจาก ${was} เป็น ${now}` : `ใส่เลขผู้เสียภาษี เลขลงท้าย ${now}`;
 }
 
+/** ร้านที่จด VAT หนึ่งครั้งอาจแก้หลายช่อง */
+function vatDetailsUpdate(before: Details, after: Details): string {
+  const changes = [
+    'legalName' in after &&
+      `เปลี่ยนชื่อผู้เสียภาษี จาก ${text(before, 'legalName')} เป็น ${text(after, 'legalName')}`,
+    'taxIdEnd' in after && taxIdUpdate(before, after),
+    'addressChanged' in after && 'เปลี่ยนที่อยู่ผู้เสียภาษี',
+  ].filter(Boolean);
+  return changes.join(', ') || 'แก้ข้อมูลผู้เสียภาษี';
+}
+
 /** เช่น "เริ่มจด VAT วันที่ 1 ม.ค. 2570" */
 const vatChangeText = (details: Details) =>
   `${details.vatRegistered === true ? 'เริ่มจด' : 'เลิกจด'} VAT วันที่ ${dateText(text(details, 'effectiveFrom'))}`;
@@ -240,6 +251,7 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   'shop.update_settings': (before, after) => ({ what: settingsUpdate(before, after) }),
   'shop.update_promptpay': (before, after) => ({ what: promptpayUpdate(before, after) }),
   'shop.update_tax_id': (before, after) => ({ what: taxIdUpdate(before, after) }),
+  'shop.update_vat_details': (before, after) => ({ what: vatDetailsUpdate(before, after) }),
   'shop.schedule_vat': (before, after) => ({ what: vatChange(before, after) }),
   'shop.cancel_vat_change': (before) => ({ what: `ยกเลิกการ${vatChangeText(before)}` }),
   'staff.create': (_, after) => ({ what: `เพิ่มพนักงาน ${text(after, 'name')}` }),

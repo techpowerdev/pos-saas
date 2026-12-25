@@ -113,6 +113,22 @@ it.each<[Partial<AuditLog>, string]>([
   ]),
   [
     {
+      action: 'shop.update_vat_details',
+      before: { legalName: 'ก', taxIdEnd: '0001', addressChanged: true },
+      after: { legalName: 'ข', taxIdEnd: '0121', addressChanged: true },
+    },
+    'เปลี่ยนชื่อผู้เสียภาษี จาก ก เป็น ข, เปลี่ยนเลขผู้เสียภาษี เลขลงท้ายจาก 0001 เป็น 0121, เปลี่ยนที่อยู่ผู้เสียภาษี',
+  ],
+  [
+    {
+      action: 'shop.update_vat_details',
+      before: { addressChanged: true },
+      after: { addressChanged: true },
+    },
+    'เปลี่ยนที่อยู่ผู้เสียภาษี',
+  ],
+  [
+    {
       action: 'shop.cancel_vat_change',
       before: { vatRegistered: false, effectiveFrom: '2027-01-01' },
       after: {},

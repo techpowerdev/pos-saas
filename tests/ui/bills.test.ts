@@ -336,6 +336,48 @@ it('แก้ชื่อร้านแล้วใบใหม่ใช้ช�
   expect(await names()).toEqual([first, first, 'ชื่อสอง', 'ชื่อสาม', 'ชื่อสาม']);
 });
 
+it('แก้ข้อมูลผู้เสียภาษีแล้วใบใหม่ใช้ข้อมูลใหม่แม้ไม่มีเน็ต ส่วนใบเก่าเป็นข้อมูลเดิม', async () => {
+  const first = { legalName: 'บริษัท สมมติ จำกัด', taxId: '1234567890121', address: 'ที่อยู่หนึ่ง' };
+  await openShop(['0']);
+  const change = async (details: Partial<typeof first>) => {
+    expect(api.changeVatDetails(details).status).toBeUndefined();
+    expect(await run('return sync.syncNow();')).toBe(true);
+  };
+  /** ข้อมูลบนใบเสร็จและใบคืนเงินทุกใบ ตามลำดับที่ออก */
+  const sellers = () =>
+    run<unknown[]>(`
+      const rows = (await database.operations.toArray()).filter((row) => row.document);
+      return Promise.all(rows.map(async ({ type, opId }) => {
+        const read = type === 'order.create' ? sync.readReceiptSource : sync.readRefundSlipSource;
+        const { legalName, taxId, address } = (await read(database, opId)).taxProfile;
+        return { legalName, taxId, address };
+      }));`);
+  api.taxProfile = { vatRegistered: true, ...first };
+  await change(first);
+  const bill = await sell(shopping);
+  const second = { ...first, address: 'ที่อยู่สอง' };
+  await change({ address: second.address });
+  await sell(shopping);
+  const third = { ...second, legalName: 'ชื่อสาม', taxId: '0000000000001' };
+  await change({ legalName: third.legalName, taxId: third.taxId });
+  await setOnline(false);
+  await sell(shopping);
+
+  await button('บิล').click();
+  await openRefund(bill);
+  await button('ทั้งบิล').click();
+  await button('ทำผิดรายการ').click();
+  await button(FRESH).click();
+  await button('คืนเงินสด 270.00').click();
+  await typeOwnerPin();
+  await payout().waitFor();
+  await button('ดูใบคืนเงิน').click();
+  const slip = page.getByRole('dialog', { name: 'ใบคืนเงิน' });
+  await slip.getByText('รวมคืน 270.00').waitFor();
+  expect((await slip.getByRole('listitem').allInnerTexts()).join()).toContain('ที่อยู่สอง');
+  expect(await sellers()).toEqual([first, second, third, third]);
+});
+
 it('ไม่เลือกรายการ เหตุผล หรือสภาพของ หรือไม่ใส่ PIN คืนไม่ได้ และเลขไม่ถูกใช้', async () => {
   await openShop(['0']);
   const bill = await sell(shopping, { method: 'promptpay' });

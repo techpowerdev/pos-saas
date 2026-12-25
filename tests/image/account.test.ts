@@ -862,6 +862,10 @@ describe('ใครเรียก API ไหนได้', () => {
       `/v1/shop/tax-profile?shop_id=${shop.shopId}`,
       { taxId: '0000000000001' },
     ],
+    'PATCH /v1/shop/vat-details': (shop) => [
+      `/v1/shop/vat-details?shop_id=${shop.shopId}`,
+      { address: 'ถูกแก้' },
+    ],
     'PUT /v1/shop/vat-change': (shop) => [
       `/v1/shop/vat-change?shop_id=${shop.shopId}`,
       {

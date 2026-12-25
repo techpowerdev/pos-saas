@@ -2,6 +2,7 @@ import {
   cancelVatChangeSchema,
   type ShopTaxProfile,
   updateTaxProfileSchema,
+  updateVatDetailsSchema,
   vatChangeSchema,
 } from '@pos/core';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -9,7 +10,7 @@ import { AppError, type ShopTransaction } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
 import { audit } from './audit.ts';
 import { ownerOf } from './identity.ts';
-import { readTaxStatus, type TaxStatus, writeTaxStatus } from './tax-status.ts';
+import { readTaxStatus, type TaxDetails, type TaxStatus, writeTaxStatus } from './tax-status.ts';
 import { parse } from './validate.ts';
 
 const MAX_DAYS_AHEAD = 365;
@@ -41,6 +42,13 @@ const scheduleDetails = (scheduled: TaxStatus['scheduled']) =>
         ...taxIdEnd(scheduled.taxId),
       }
     : {};
+
+/** เฉพาะช่องที่เปลี่ยน ที่อยู่อาจเป็นบ้านของเจ้าของ จึงบอกแค่ว่าเปลี่ยน */
+const changedDetails = (from: TaxDetails, to: TaxDetails) => ({
+  ...(from.legalName !== to.legalName && { legal_name: to.legalName }),
+  ...(from.taxId !== to.taxId && taxIdEnd(to.taxId)),
+  ...(from.address !== to.address && { address_changed: true }),
+});
 
 /** FOR UPDATE ชนกับงานอื่นที่เขียนประวัติ ซึ่งล็อกแถวร้านผ่าน foreign key แล้วรอกันเองได้ */
 async function lockTaxStatus(tx: ShopTransaction, shopId: string): Promise<TaxStatus> {
@@ -83,6 +91,34 @@ export function registerTaxProfile(app: FastifyInstance, { database }: AccountDe
           action: 'shop.update_tax_id',
           before: taxIdEnd(current.taxId),
           after: taxIdEnd(taxId),
+        });
+      }
+      return describeStatus(await readTaxStatus(tx));
+    });
+  });
+
+  // เริ่มใช้ทันทีได้ เพราะสถานะ VAT ไม่เปลี่ยน บิลที่อ้างแถวเดิมจึงไม่ถูกกัก
+  app.patch('/v1/shop/vat-details', { config: { access: 'owner-otp' } }, (request) => {
+    const { legalName, taxId, address } = parse(updateVatDetailsSchema, request.body);
+    const { shopId } = ownerOf(request);
+    return database.withShop(shopId, async (tx): Promise<ShopTaxProfile> => {
+      const before = await lockTaxStatus(tx, shopId);
+      if (!before.current.vatRegistered) {
+        throw new AppError(409, 'vat_not_registered', 'ร้านไม่ได้จด VAT แล้ว กรุณาตรวจข้อมูลล่าสุด');
+      }
+      const current: TaxDetails = {
+        vatRegistered: true,
+        legalName: legalName ?? before.current.legalName,
+        taxId: taxId ?? before.current.taxId,
+        address: address ?? before.current.address,
+      };
+      // เลขยังอยู่บนใบเสร็จหลังเลิกจด จึงต้องเป็นเลขที่แก้แล้ว
+      const scheduled = before.scheduled && { ...before.scheduled, taxId: current.taxId };
+      if (await writeTaxStatus(tx, shopId, before, { current, scheduled })) {
+        await auditShop(tx, request, {
+          action: 'shop.update_vat_details',
+          before: changedDetails(current, before.current),
+          after: changedDetails(before.current, current),
         });
       }
       return describeStatus(await readTaxStatus(tx));

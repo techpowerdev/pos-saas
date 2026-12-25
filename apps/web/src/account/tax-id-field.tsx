@@ -5,6 +5,7 @@ type TaxIdFieldProps = {
   onChange: (event: { target: { value: string } }) => void;
   error?: string | undefined;
   isOptional?: boolean;
+  hint?: string;
 };
 
 export const TaxIdField = ({ isOptional, ...rest }: TaxIdFieldProps) => (
