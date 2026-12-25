@@ -8,6 +8,7 @@ export {
   memberOf,
   ownerOf,
 } from './identity.ts';
+export type { MembershipOffer } from './membership.ts';
 export { readShopSettings } from './shop-settings.ts';
 export { logSms, type SendSms } from './sms.ts';
 export { parse, parseQuery } from './validate.ts';

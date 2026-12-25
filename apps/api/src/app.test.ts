@@ -1,7 +1,7 @@
 import { apiErrorSchema, fromJsonNames } from '@pos/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';
-import type { AuthDatabase, Database } from './platform/index.ts';
+import type { AuthDatabase, BillingDatabase, Database } from './platform/index.ts';
 
 const healthy = { ping: async () => {} } as unknown as Database;
 const broken = {
@@ -18,6 +18,10 @@ function start(database: Database) {
   app = createApp({
     database,
     auth: healthy as unknown as AuthDatabase,
+    billing: healthy as unknown as BillingDatabase,
+    operatorPhones: [],
+    trialDays: 14,
+    membershipOffer: null,
     authSecret: 'x'.repeat(32),
     appOrigin: 'http://localhost',
     otpDailyLimit: 1,
