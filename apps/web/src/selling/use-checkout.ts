@@ -1,0 +1,187 @@
+import { type Bill, type PaymentAmount, paymentTotals, receivePayment } from '@pos/core';
+import { useRef, useState } from 'react';
+import {
+  type Cart,
+  type CartPayment,
+  type Checkout,
+  type ClosedBill,
+  closeBill,
+  type DeviceDatabase,
+  LocalError,
+  type LocalErrorCode,
+  readClosedBill,
+  savePayments,
+} from '../sync/index.ts';
+import { isOverCap, type Seller } from './discount.ts';
+import { replaceCart, UncertainError } from './use-saved-cart.ts';
+
+const NOT_CLOSED = 'ยังไม่ได้ปิดบิล อย่าเพิ่งให้ลูกค้าไป';
+const UNCERTAIN = 'ยังไม่แน่ใจว่าปิดบิลแล้วหรือยัง อย่าเพิ่งให้ลูกค้าไปและอย่ารับเงินซ้ำ กดตรวจอีกครั้ง';
+
+const codeOf = (error: unknown): LocalErrorCode =>
+  error instanceof LocalError ? error.code : 'storage_failed';
+
+function closeErrorText(code: LocalErrorCode): string {
+  switch (code) {
+    case 'storage_full':
+      return `${NOT_CLOSED} พื้นที่ในเครื่องเต็ม ลบไฟล์ที่ไม่ใช้แล้วกดปิดบิลอีกครั้ง`;
+    case 'no_tax_info':
+      return `${NOT_CLOSED} เครื่องไม่มีข้อมูลภาษีของวันนี้ ต่อเน็ตเพื่อรับข้อมูลร้านแล้วกดปิดบิลอีกครั้ง`;
+    case 'invalid_data':
+    case 'amount_changed':
+      return `${NOT_CLOSED} บิลนี้มีข้อมูลที่บันทึกไม่ได้ กลับไปตรวจรายการในบิล`;
+    case 'device_replaced':
+    case 'not_enrolled':
+      return `${NOT_CLOSED} เครื่องนี้ถูกเปลี่ยนการจับคู่แล้ว โหลดหน้านี้ใหม่`;
+    default:
+      return `${NOT_CLOSED} บันทึกลงเครื่องไม่สำเร็จ กดปิดบิลอีกครั้ง`;
+  }
+}
+
+/** เบราว์เซอร์อาจบอกว่าล้มทั้งที่บันทึกแล้ว จึงดูในเครื่องก่อนบอกว่ายังไม่ได้ปิด */
+async function closeOrFind(database: DeviceDatabase, request: Checkout): Promise<ClosedBill> {
+  const find = () => readClosedBill(database, request.opId);
+  try {
+    return await closeBill(database, request);
+  } catch (error) {
+    if (codeOf(error) === 'tab_replaced') throw error;
+    const closed = await find().catch(() => {
+      throw new UncertainError(codeOf(error), async () => (await find()) !== null);
+    });
+    if (!closed) throw error;
+    return closed;
+  }
+}
+
+type CheckoutOptions = {
+  database: DeviceDatabase;
+  cart: Cart;
+  /** `null` คือคิดเงินไม่ได้ */
+  bill: Bill | null;
+  seller: Seller;
+  savedPayments: readonly CartPayment[];
+  /** ได้บิลที่เจ้าของอนุมัติแล้ว หรือบิลเดิมถ้าไม่ต้องขอ `null` คือไม่อนุมัติ */
+  approve: (cart: Cart) => Promise<Cart | null>;
+  onClosed: (closed: ClosedBill) => void;
+  onTabReplaced: () => void;
+};
+
+export type CheckoutState = {
+  payments: readonly CartPayment[];
+  isBusy: boolean;
+  /** บันทึกแล้วแต่ไม่รู้ผล ทำได้แค่ตรวจอีกครั้ง */
+  isUncertain: boolean;
+  error: string | null;
+  /** รับบางส่วนแล้วเก็บไว้ หรือปิดบิลถ้าครบ `true` คือสำเร็จ */
+  receive: (method: PaymentAmount['method'], offeredSatang: number) => Promise<boolean>;
+  /** ปิดบิลด้วยยอดที่รับไว้แล้ว ใช้กับบิล 0 บาท */
+  close: () => Promise<boolean>;
+  remove: (payment: CartPayment) => Promise<boolean>;
+  checkAgain: () => Promise<boolean>;
+};
+
+/** ยอดที่รับและการปิดบิล ทำทีละอย่าง การแตะซ้ำระหว่างบันทึกจึงไม่มีผล */
+export function useCheckout(options: CheckoutOptions): CheckoutState {
+  const { database, cart, bill, seller, approve, onClosed, onTabReplaced } = options;
+  const [payments, setPayments] = useState(options.savedPayments);
+  const [isBusy, setIsBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [uncertain, setUncertain] = useState<Checkout | null>(null);
+  const working = useRef(false);
+
+  const once = async (work: () => Promise<boolean>): Promise<boolean> => {
+    if (working.current) return false;
+    working.current = true;
+    setIsBusy(true);
+    try {
+      return await work();
+    } finally {
+      working.current = false;
+      setIsBusy(false);
+    }
+  };
+
+  const store = async (next: readonly CartPayment[], failed: string): Promise<boolean> => {
+    setError(null);
+    try {
+      await savePayments(database, cart, next);
+    } catch (cause) {
+      if (codeOf(cause) === 'tab_replaced') onTabReplaced();
+      else setError(failed);
+      return false;
+    }
+    setPayments(next);
+    return true;
+  };
+
+  const finish = (closed: ClosedBill) => {
+    setPayments([]);
+    setUncertain(null);
+    setError(null);
+    onClosed(closed);
+    return true;
+  };
+  const submit = async (request: Checkout): Promise<boolean> => {
+    try {
+      return finish(await replaceCart(database, () => closeOrFind(database, request)));
+    } catch (cause) {
+      if (cause instanceof UncertainError) {
+        setUncertain(request);
+        setError(UNCERTAIN);
+        return false;
+      }
+      const code = codeOf(cause);
+      if (code === 'tab_replaced') onTabReplaced();
+      setUncertain(null);
+      setError(closeErrorText(code));
+      return false;
+    }
+  };
+  const closeWith = async (all: readonly CartPayment[], soldAt: string): Promise<boolean> => {
+    if (!bill) return false;
+    setError(null);
+    const approved = await approve(cart);
+    if (!approved) return false;
+    return submit({
+      opId: crypto.randomUUID(),
+      orderId: crypto.randomUUID(),
+      documentId: crypto.randomUUID(),
+      soldAt,
+      staffId: seller.id,
+      cart: approved,
+      payments: all,
+      totalSatang: bill.totalSatang,
+      discountApprovedBy: isOverCap(bill, seller) ? (approved.approval?.approvedBy ?? null) : null,
+    });
+  };
+
+  return {
+    payments,
+    isBusy,
+    isUncertain: uncertain !== null,
+    error,
+    receive: (method, offeredSatang) =>
+      once(async () => {
+        if (!bill || uncertain) return false;
+        const { totalSatang } = bill;
+        const payment = receivePayment({ totalSatang, payments, method, offeredSatang });
+        if (!payment) return false;
+        const paidAt = new Date().toISOString();
+        const all = [...payments, { ...payment, paidAt }];
+        if (paymentTotals(totalSatang, all).remainingSatang === 0) return closeWith(all, paidAt);
+        return store(all, 'ยังไม่ได้บันทึกยอดที่รับ เพราะเก็บลงเครื่องไม่สำเร็จ ลองกดรับอีกครั้ง');
+      }),
+    close: () =>
+      once(async () => (uncertain ? false : closeWith(payments, new Date().toISOString()))),
+    remove: (payment) =>
+      once(async () =>
+        uncertain
+          ? false
+          : store(
+              payments.filter((item) => item !== payment),
+              'ยังไม่ได้ลบยอดที่รับ เพราะเก็บลงเครื่องไม่สำเร็จ ลองลบอีกครั้ง',
+            ),
+      ),
+    checkAgain: () => once(async () => (uncertain ? submit(uncertain) : false)),
+  };
+}

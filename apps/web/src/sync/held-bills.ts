@@ -1,4 +1,4 @@
-import { EMPTY_CART, readCartRows, writeCart } from './cart.ts';
+import { clearCart, EMPTY_CART, putUnpaidCart, readCartRows, readPaymentRows } from './cart.ts';
 import type { Cart, DeviceDatabase, HeldBill, NewOperation } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 import { addOperations } from './operations.ts';
@@ -7,6 +7,11 @@ import { addOperations } from './operations.ts';
 export const MAX_HELD_BILLS = 50;
 
 const readRows = async (database: DeviceDatabase) => (await database.readState('heldBills')) ?? [];
+
+/** เงินที่รับแล้วต้องไม่ค้างในบิลที่มองไม่เห็น และต้องไม่ติดไปกับบิลอื่น */
+async function requireUnpaid(database: DeviceDatabase): Promise<void> {
+  if ((await readPaymentRows(database)).length > 0) throw new LocalError('cart_has_payments');
+}
 
 /** เรียงจากเก่าสุด */
 export function readHeldBills(database: DeviceDatabase): Promise<readonly HeldBill[]> {
@@ -42,9 +47,10 @@ export async function holdBill(database: DeviceDatabase, bill: HeldBill): Promis
       const held = await readRows(database);
       isRepeat = held.some(({ id }) => id === bill.id);
       if (isRepeat) return readCartRows(database);
+      await requireUnpaid(database);
       if (held.length >= MAX_HELD_BILLS) throw new LocalError('too_many_held_bills');
       await database.writeState('heldBills', [...held, bill]);
-      await writeCart(database, EMPTY_CART);
+      await clearCart(database);
       return EMPTY_CART;
     }),
   );
@@ -69,10 +75,11 @@ export async function recallBill(
       const wanted = held.find(({ id }) => id === billId);
       isRepeat = !wanted;
       if (!wanted) return readCartRows(database);
+      await requireUnpaid(database);
       const rest = held.filter(({ id }) => id !== billId);
       await database.writeState('heldBills', current ? [...rest, current] : rest);
       const { id: _id, heldAt: _heldAt, ...cart } = wanted;
-      await writeCart(database, cart);
+      await putUnpaidCart(database, cart);
       return cart;
     }),
   );

@@ -324,7 +324,7 @@ describe('แตะรัว', () => {
     expect(await list().count()).toBe(1);
   });
 
-  it('แตะสินค้าระหว่างที่ยังพักไม่เสร็จ ไม่ทำให้บิลซ้ำ', async () => {
+  it('แตะสินค้าหรือรับเงินระหว่างที่ยังพักไม่เสร็จ ไม่มีผล', async () => {
     await openSale();
     await tile('โซดา').click();
     await pay('12.00').waitFor();
@@ -344,8 +344,10 @@ describe('แตะรัว', () => {
       spin();`);
     await button('พักบิล').click();
     await tile('ปลาเส้น').click();
+    await pay('12.00').click({ force: true });
     await page.evaluate(() => (globalThis as unknown as { release(): void }).release());
     await bar(1).waitFor();
+    expect(await page.getByRole('region', { name: 'รับเงิน', exact: true }).count()).toBe(0);
     const { cart, held } = await saved();
     expect(cart.lines).toEqual([]);
     expect(held.map(({ lines }) => lines.map(({ name }) => name))).toEqual([['โซดา']]);
@@ -387,32 +389,35 @@ describe('บันทึกไม่ได้', () => {
   });
 
   /** บันทึกครบแล้วแต่เบราว์เซอร์บอกว่าล้มหนึ่งครั้ง `blockReads` คืออ่านเพื่อตรวจก็ไม่ได้ จนกว่าจะเรียก `repairReply` */
-  const loseReply = (blockReads: boolean) =>
-    page.evaluate((isBlocked) => {
-      const store = IDBObjectStore.prototype;
-      const { put, get } = store;
-      Object.assign(globalThis, {
-        lostReplies: 0,
-        repairReply: () => Object.assign(store, { put, get }),
-      });
-      store.put = function (this: IDBObjectStore, ...args) {
-        const { transaction } = this;
-        if ((args[0] as { key?: string }).key === 'heldBills') {
-          store.put = put;
-          // Dexie ฟังผลทางนี้ ตัวดักใน addEventListener ทำงานหลัง จึงใช้ไม่ได้
-          transaction.oncomplete = () => {
-            Object.assign(globalThis, { lostReplies: 1 });
-            if (isBlocked) {
-              store.get = () => {
-                throw new DOMException('', 'UnknownError');
-              };
-            }
-            transaction.onabort?.(new Event('abort'));
-          };
-        }
-        return put.apply(this, args);
-      };
-    }, blockReads);
+  const loseReply = (blockReads: boolean, row = 'heldBills') =>
+    page.evaluate(
+      ([isBlocked, key]) => {
+        const store = IDBObjectStore.prototype;
+        const { put, get } = store;
+        Object.assign(globalThis, {
+          lostReplies: 0,
+          repairReply: () => Object.assign(store, { put, get }),
+        });
+        store.put = function (this: IDBObjectStore, ...args) {
+          const { transaction } = this;
+          if ((args[0] as { key?: string }).key === key) {
+            store.put = put;
+            // Dexie ฟังผลทางนี้ ตัวดักใน addEventListener ทำงานหลัง จึงใช้ไม่ได้
+            transaction.oncomplete = () => {
+              Object.assign(globalThis, { lostReplies: 1 });
+              if (isBlocked) {
+                store.get = () => {
+                  throw new DOMException('', 'UnknownError');
+                };
+              }
+              transaction.onabort?.(new Event('abort'));
+            };
+          }
+          return put.apply(this, args);
+        };
+      },
+      [blockReads, row] as const,
+    );
   /** ตรวจด้วยว่าคำตอบหายจริง ไม่ใช่ผ่านเพราะไม่ได้ทำให้เสีย */
   const repairReply = async () => {
     const lost = await page.evaluate(() => {
@@ -484,6 +489,26 @@ describe('บันทึกไม่ได้', () => {
     await bar(1).waitFor();
   });
 
+  it('ปิดบิลแล้วไม่รู้ผลขณะบิลรอเก็บซ้ำ บิลที่จ่ายแล้วไม่กลับมา', async () => {
+    await page.clock.install();
+    await openSale();
+    await leaveUnsaved('โซดา');
+    await pay('12.00').click();
+    await page.clock.runFor(1000);
+    await button('พอดี').click();
+    await loseReply(true, 'cartPayments');
+    await button('ปิดบิล').click();
+    await page.getByText('ยังไม่แน่ใจว่าปิดบิลแล้วหรือยัง').waitFor();
+    await repairReply();
+    await page.clock.runFor(30_000);
+    expect(namesOf(await saved())).toEqual({ cart: [], held: [] });
+    await button('ตรวจอีกครั้ง').click();
+    await page.getByRole('region', { name: 'ปิดบิลแล้ว' }).waitFor();
+    await page.clock.runFor(30_000);
+    expect(namesOf(await saved())).toEqual({ cart: [], held: [] });
+    expect((await pending()).filter(({ type }) => type === 'order.create')).toHaveLength(1);
+  });
+
   it('ไม่รู้ผลแล้วพบว่ายังไม่ได้พัก บิลบนจอกลับมาเก็บลงเครื่องเองต่อ', async () => {
     await page.clock.install();
     await openSale();
@@ -536,6 +561,35 @@ describe('บันทึกไม่ได้', () => {
     await recall('–').click();
     await page.getByRole('alert').getByText('มีรายการที่แอปรุ่นนี้อ่านไม่ได้').waitFor();
   });
+});
+
+it('บิลที่รับเงินบางส่วนแล้วพักหรือสลับไม่ได้ จนลบยอดที่รับ', async () => {
+  await openSale();
+  await holdOne('ปลาเส้น', '10.00');
+  await tile('โซดา').click();
+  await pay('12.00').click();
+  const payment = page.getByRole('region', { name: 'รับเงิน', exact: true });
+  await payment.waitFor();
+  await pauseTaps();
+  await button('5').click();
+  await button('รับ 5.00').click();
+  const received = page.getByRole('list', { name: 'ยอดที่รับแล้ว' }).getByRole('listitem');
+  await received.waitFor();
+  await page.reload();
+  await enter();
+  await received.waitFor();
+  expect(await button('พักบิล').count()).toBe(0);
+  expect(await bar(1).count()).toBe(0);
+  await button('ลบเงินสด 5.00').click();
+  await button('คืนเงินแล้ว ลบยอดนี้').click();
+  await expect.poll(() => received.count()).toBe(0);
+  await pauseTaps();
+  await button('กลับไปที่บิล').click();
+  await pauseTaps();
+  await button('พักบิล').click();
+  await bar(2).waitFor();
+  const { cart, held } = await saved();
+  expect([cart.lines.length, held.length]).toEqual([0, 2]);
 });
 
 it('พักครบ 50 ใบแล้วบอกให้ขายหรือลบก่อน', async () => {

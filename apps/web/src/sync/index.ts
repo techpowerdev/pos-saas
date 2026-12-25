@@ -1,11 +1,13 @@
 export { isBrowserSafe } from './browser.ts';
-export { EMPTY_CART, readCart, saveCart } from './cart.ts';
+export { EMPTY_CART, readCart, readPayments, saveCart, savePayments } from './cart.ts';
+export { type ClosedBill, closeBill, readClosedBill } from './checkout.ts';
 export { type OfflineState, readSyncStatus, type SyncStatus } from './contact.ts';
 export type {
   Cart,
   CartChannel,
   CartLine,
   CartModifier,
+  CartPayment,
   DeviceAccess,
   DeviceDatabase,
   EnrolledDevice,
@@ -35,6 +37,7 @@ export {
 } from './held-bills.ts';
 export { LocalError, type LocalErrorCode } from './local-error.ts';
 export { countPending, readPending, recordOperations } from './operations.ts';
+export { buildOrder, type Checkout } from './order.ts';
 export type { OwnerConnection } from './quarantine-client.ts';
 export { QuarantinePage } from './quarantine-page.tsx';
 export { takeQueueNo } from './queue-no.ts';

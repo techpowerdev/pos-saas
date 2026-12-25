@@ -4,6 +4,7 @@ import type {
   DiscountTotals,
   DocType,
   OrderCreate,
+  PaymentAmount,
   PullResponse,
   PushResult,
   ShiftOpen,
@@ -95,6 +96,8 @@ export type CartLine = Pick<Row<'products'>, 'name' | 'sellBy' | 'unitName' | 't
   modifiersSatang: number;
   /** หน่วย 1/1000 เช่น 1 ชิ้นคือ 1000 */
   qtyMilli: number;
+  /** ตัดสต๊อกเมื่อขาย บิลที่ค้างจากแอปรุ่นก่อน B5 ไม่มีช่องนี้ */
+  trackStock?: boolean;
   /** สิ่งที่คนขายใส่ ไม่ใช่ยอดที่คิดแล้ว ไม่มีคือไม่ลด */
   discount?: Discount;
 };
@@ -124,6 +127,12 @@ export type HeldBill = Cart & {
   id: string;
   /** แบบ ISO 8601 */
   heldAt: string;
+};
+
+/** ยอดที่รับแล้วของบิลที่ทำอยู่ คนขายเป็นผู้ยืนยัน */
+export type CartPayment = PaymentAmount & {
+  /** แบบ ISO 8601 */
+  paidAt: string;
 };
 
 /** ยอดคงเหลือชุดล่าสุดจากเซิร์ฟเวอร์ รวมงานของเครื่องนี้ถึงลำดับ `lastSeq` แล้ว (ADR D1-01) */
@@ -158,6 +167,8 @@ type State = {
   cartChannel: CartChannel;
   /** ของบิลใน `cart` ต้องล้างพร้อมกัน */
   cartDiscount: CartDiscount;
+  /** ของบิลใน `cart` ต้องล้างพร้อมกัน มียอดแล้วห้ามแก้บิล */
+  cartPayments: readonly CartPayment[];
   /** ไม่มีคือยังไม่เปิดกะ */
   shift: OpenShift;
   /** เลขคิวล่าสุดของแต่ละวันที่ขาย วันที่ใช้ล่าสุดอยู่ก่อน */

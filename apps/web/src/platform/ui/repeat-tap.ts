@@ -18,7 +18,13 @@ export function ignoreRepeatTap(tap: Tap): void {
   let last = tap;
   const onClick = (event: MouseEvent) => {
     // กดด้วยแป้นพิมพ์ได้ detail เป็น 0 และไม่มีตำแหน่ง
-    if (event.detail === 0 || !isRepeat(last, event)) return;
+    if (event.detail === 0) return;
+    // แตะที่อื่นหรือหยุดแล้วแตะใหม่คือตั้งใจ กลับมาแตะที่เดิมต่อได้ทันที
+    if (!isRepeat(last, event)) {
+      clearTimeout(timer);
+      stop();
+      return;
+    }
     last = event;
     clearTimeout(timer);
     timer = setTimeout(stop, LISTEN_MS);

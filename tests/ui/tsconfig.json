@@ -5,5 +5,5 @@
     "types": ["node", "vite/client"],
     "jsx": "react-jsx"
   },
-  "include": ["."]
+  "include": [".", "../image/checkout.test.ts"]
 }

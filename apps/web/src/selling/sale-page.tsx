@@ -6,6 +6,7 @@ import {
   formatBaht,
   Icon,
   IconButton,
+  ignoreRepeatTap,
   Notice,
   Snackbar,
   TextField,
@@ -14,8 +15,11 @@ import {
   type Cart,
   type CartLine,
   type CartModifier,
+  type CartPayment,
+  type ClosedBill,
   type DeviceDatabase,
   discardHeldBill,
+  EMPTY_CART,
   type HeldBill,
   holdBill,
   type LocalErrorCode,
@@ -44,17 +48,20 @@ import {
   type ModifierGroup,
   type Product,
 } from './catalog.ts';
+import { ClosedPage } from './closed-page.tsx';
 import { type AskOwner, calculateCart, needsApproval, type Seller } from './discount.ts';
 import { DiscountDialog } from './discount-dialog.tsx';
 import { heldTotal, newHeldBill } from './held-bill.ts';
 import { DiscardDialog, HeldBar, HeldBillsDialog, SwitchFailedDialog } from './held-bills.tsx';
 import { OfflineLock, OfflineNotice } from './offline-limit.tsx';
 import { OptionsDialog } from './options-dialog.tsx';
+import { PaymentPage } from './payment-page.tsx';
 import { ProductGrid } from './product-grid.tsx';
 import styles from './sale.module.css';
 import type { CameraMode } from './scan.ts';
 import { lowOnHand, type OnHandByProduct, oversoldOnHand, oversoldText } from './stock.ts';
 import { useBillSwitch } from './use-bill-switch.ts';
+import { useCheckout } from './use-checkout.ts';
 import { useSavedCart } from './use-saved-cart.ts';
 import { useScanner } from './use-scanner.ts';
 import { WeightDialog } from './weight-dialog.tsx';
@@ -68,6 +75,8 @@ type SalePageProps = {
   hasChannel: boolean;
   /** บิลที่ทำค้างไว้ก่อนปิดแอป */
   savedCart: Cart;
+  /** ยอดที่รับไว้ก่อนปิดแอป */
+  savedPayments: readonly CartPayment[];
   /** เก็บบิลที่ทำอยู่ลงฐานนี้ */
   database: DeviceDatabase;
   /** แท็บอื่นขายแทนแล้ว บิลบนจอนี้จึงใช้ต่อไม่ได้ */
@@ -76,8 +85,8 @@ type SalePageProps = {
   askOwner: AskOwner;
 };
 
-/** จอกว้างเห็นสินค้ากับบิลพร้อมกัน ส่วนมือถือเห็นทีละส่วน */
-type View = 'products' | 'bill' | 'scan';
+/** จอกว้างเห็นสินค้ากับบิลพร้อมกัน ส่วนมือถือเห็นทีละส่วน หน้ารับเงินและปิดบิลแล้วเต็มจอเสมอ */
+type View = 'products' | 'bill' | 'scan' | 'payment';
 type Popup =
   | { name: 'weight'; product: Product; scanRejected: boolean }
   // เก็บกลุ่มตอนเปิดไว้ ข้อมูลร้านที่มาระหว่างเลือกจึงไม่เปลี่ยนชื่อและราคาที่เห็นอยู่
@@ -89,8 +98,7 @@ type Popup =
   | { name: 'held' }
   /** `operation` สร้างตอนเปิดหน้าต่าง ลองลบซ้ำจึงได้ประวัติเดียว */
   | { name: 'discard'; bill: HeldBill; totalSatang: number; operation: NewOperation }
-  | { name: 'unknown-code'; code: string }
-  | { name: 'payment' };
+  | { name: 'unknown-code'; code: string };
 
 type Lines = readonly CartLine[];
 type Sale = {
@@ -128,14 +136,17 @@ function saveWarning(problem: LocalErrorCode | null): string | null {
 }
 
 export function SalePage(props: SalePageProps) {
-  const { catalog, tax, hasChannel, savedCart, database, seller, askOwner, onTabReplaced } = props;
+  const { catalog, tax, hasChannel, savedCart, savedPayments } = props;
+  const { database, seller, askOwner, onTabReplaced } = props;
   const [sale, setSale] = useState<Sale>({
     cart: savedCart,
     message: null,
     beforeRemove: null,
     lastAdded: null,
   });
-  const [view, setView] = useState<View>('products');
+  const [view, setView] = useState<View>(savedPayments.length > 0 ? 'payment' : 'products');
+  const [closed, setClosed] = useState<ClosedBill | null>(null);
+  const [scannedInPayment, setScannedInPayment] = useState(false);
   const [popup, setPopup] = useState<Popup | null>(null);
   const [category, setCategory] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -256,13 +267,35 @@ export function SalePage(props: SalePageProps) {
     setPopup(null);
     updateSale({ cart: approved, message: null, beforeRemove: null, lastAdded: null });
   };
-  const startPayment = async () => {
-    if (!isApprovalMissing) return setPopup({ name: 'payment' });
+  /** ใช้ทั้งก่อนเข้าหน้ารับเงินและตอนปิดบิล เพราะเพดานหรือคนขายเปลี่ยนได้ระหว่างนั้น */
+  const approveCart = async (wanted: Cart): Promise<Cart | null> => {
+    if (!isApprovalMissing) return wanted;
     setPopup({ name: 'approval' });
-    const approved = await approve(cart);
+    const approved = await approve(wanted);
     if (approved) updateSale((now) => ({ ...now, cart: approved }));
-    setPopup(approved && { name: 'payment' });
+    setPopup(null);
+    return approved;
   };
+  const startPayment = async () => {
+    // บิลที่กำลังถูกพักหรือสลับ ต้องไม่ถูกรับเงิน
+    if (isRunningNow() || !(await approveCart(cart))) return;
+    setScannedInPayment(false);
+    setView('payment');
+  };
+  const checkout = useCheckout({
+    database,
+    cart,
+    bill: totals.status === 'ok' ? totals.bill : null,
+    seller,
+    savedPayments,
+    approve: approveCart,
+    onClosed: (bill) => {
+      setSale({ cart: EMPTY_CART, message: null, beforeRemove: null, lastAdded: null });
+      setClosed(bill);
+      setView('products');
+    },
+    onTabReplaced,
+  });
 
   const showCart = (cart: Cart, message: string | null, justHeld?: string) => {
     setSale({ cart, message, beforeRemove: null, lastAdded: null, ...(justHeld && { justHeld }) });
@@ -335,16 +368,22 @@ export function SalePage(props: SalePageProps) {
       : null;
   const scan = (code: string) => {
     if (isLocked || isApproving || isDeciding) return;
+    if (view === 'payment') return setScannedInPayment(true);
     if (isFilling) return setPopup({ ...popup, scanRejected: true });
+    // เริ่มบิลใหม่เลย คนขายยังต้องเห็นเงินทอนของบิลก่อน
+    const change = closed ? `บิลก่อนทอน ${formatBaht(closed.changeSatang)} ` : '';
+    setClosed(null);
     const product = findByBarcode(catalog, code);
+    if (change) say(change.trim());
     if (!product) return setPopup({ name: 'unknown-code', code });
     setPopup(null);
-    if (!product.isAvailable) return say(`${product.name} หมดชั่วคราว ไม่ได้ใส่บิล`);
+    if (!product.isAvailable) return say(`${change}${product.name} หมดชั่วคราว ไม่ได้ใส่บิล`);
     if (product.sellBy === 'weight' || catalog.modifierGroups.has(product.id)) return pick(product);
-    add(product, 1000, { message: `สแกนแล้ว: ${product.name}` });
+    add(product, 1000, { message: `${change}สแกนแล้ว: ${product.name}` });
   };
   const askToScanAgain = () => {
-    if (isLocked || isApproving || isDeciding) return;
+    if (isLocked || isApproving || isDeciding || closed) return;
+    if (view === 'payment') return setScannedInPayment(true);
     if (isFilling) return setPopup({ ...popup, scanRejected: true });
     setPopup(null);
     // บิลไม่เปลี่ยน รายการที่เพิ่งลบจึงยังย้อนกลับได้
@@ -385,7 +424,15 @@ export function SalePage(props: SalePageProps) {
   // อยู่ตั้งแต่บิลว่าง ถ้าเพิ่งโผล่มาตอนใส่ชิ้นแรก การแตะสินค้ารัว ๆ จะไปโดนปุ่มนี้
   const openBill = (
     <div className={`${styles.wideButton} ${styles.openBill} ${styles.phoneOnly}`}>
-      <Button variant="next" disabled={lines.length === 0} onClick={() => setView('bill')}>
+      <Button
+        variant="next"
+        disabled={lines.length === 0}
+        onClick={({ nativeEvent }) => {
+          // ปุ่มรับเงินขึ้นมาแทนที่ปุ่มนี้
+          ignoreRepeatTap(nativeEvent);
+          setView('bill');
+        }}
+      >
         <span>ดูบิล {piecesInCart(lines)} รายการ</span>
         {totals.status === 'ok' && (
           <span className={styles.total}>{formatBaht(totals.bill.totalSatang)}</span>
@@ -445,12 +492,25 @@ export function SalePage(props: SalePageProps) {
     </>
   );
 
+  if (closed) return <ClosedPage closed={closed} onNext={() => setClosed(null)} />;
   if (isLocked) {
     return (
       <>
         <OfflineLock status={status}>{heldBar}</OfflineLock>
         {heldDialogs}
       </>
+    );
+  }
+  if (view === 'payment') {
+    return (
+      <PaymentPage
+        lines={lines}
+        bill={totals.status === 'ok' ? totals.bill : null}
+        checkout={checkout}
+        scanRejected={scannedInPayment}
+        warning={warning}
+        onBack={() => setView('bill')}
+      />
     );
   }
   return (
@@ -597,12 +657,6 @@ export function SalePage(props: SalePageProps) {
             <Button variant="next" onClick={searchByName}>
               ค้นหาด้วยชื่อ
             </Button>
-          </Dialog>
-        )}
-        {popup?.name === 'payment' && (
-          <Dialog title="ยังรับเงินไม่ได้" onClose={() => setPopup(null)}>
-            <p>หน้ารับเงินกำลังพัฒนา รายการในบิลยังอยู่ครบ</p>
-            <Button onClick={() => setPopup(null)}>กลับไปที่บิล</Button>
           </Dialog>
         )}
       </div>

@@ -22,6 +22,7 @@ const isSameItem = (line: CartLine, product: Product, modifiers: Modifiers) =>
   line.name === product.name &&
   line.unitPriceSatang === product.priceSatang &&
   line.taxCategory === product.taxCategory &&
+  (line.trackStock ?? product.trackStock) === product.trackStock &&
   isSameModifiers(line.modifiers ?? [], modifiers);
 
 /** `modifiers` เรียงตามที่แสดงในหน้าต่างตัวเลือก */
@@ -45,6 +46,7 @@ export function addToCart(
       unitPriceSatang: product.priceSatang,
       modifiers,
       modifiersSatang: sumModifiers(modifiers),
+      trackStock: product.trackStock,
       qtyMilli,
     },
   ];

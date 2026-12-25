@@ -41,7 +41,7 @@ function dropReplacedCart(database: DeviceDatabase): void {
 }
 
 export async function loadCart(database: DeviceDatabase): Promise<Cart> {
-  // ไปหน้าอื่นแล้วกลับมาระหว่างพักบิล ต้องไม่ได้บิลที่กำลังถูกพัก
+  // ไปหน้าอื่นแล้วกลับมาระหว่างพักหรือปิดบิล ต้องไม่ได้บิลเดิมกลับมา
   await replacing.get(database)?.catch(() => {});
   const doubt = inDoubt.get(database);
   if (doubt) {
@@ -52,7 +52,7 @@ export async function loadCart(database: DeviceDatabase): Promise<Cart> {
 }
 
 /**
- * ทำงานที่เอาบิลบนจอออกจากหน้าขาย เช่น พักบิล โดยหยุดการลองเก็บซ้ำของบิลนั้น
+ * ทำงานที่เอาบิลบนจอออกจากหน้าขาย เช่น พักหรือปิดบิล โดยหยุดการลองเก็บซ้ำของบิลนั้น
  * ถ้าไม่หยุด การลองซ้ำที่ค้างอยู่จะเขียนบิลที่พักหรือจ่ายแล้วกลับมาเป็นบิลที่ทำอยู่
  * ถ้างานล้มด้วย `UncertainError` จะหยุดต่อไปจนสั่งซ้ำแล้วรู้ผล
  */
@@ -87,7 +87,6 @@ export function forgetUnsavedCart(database: DeviceDatabase): void {
 }
 
 async function save(database: DeviceDatabase, cart: Cart): Promise<LocalErrorCode | null> {
-  unsaved.set(database, cart);
   try {
     await saveCart(database, cart);
   } catch (error) {
@@ -130,6 +129,7 @@ export function useSavedCart(
       setProblem(result);
       if (result) timer = setTimeout(run, RETRY_MS);
     };
+    unsaved.set(database, cart);
     void run();
     return () => {
       isCurrent = false;

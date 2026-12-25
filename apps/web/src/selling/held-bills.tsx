@@ -137,6 +137,8 @@ function adviceOf(code: LocalErrorCode): ReactNode {
   switch (code) {
     case 'storage_full':
       return 'พื้นที่ในเครื่องเต็ม ลบไฟล์ที่ไม่ใช้เพื่อเพิ่มที่ว่าง แล้วลองใหม่';
+    case 'cart_has_payments':
+      return 'บิลที่ทำอยู่รับเงินบางส่วนแล้ว ปิดบิลหรือลบยอดที่รับก่อน';
     case 'device_replaced':
     case 'not_enrolled':
       return 'เครื่องนี้ถูกเปลี่ยนการจับคู่แล้ว โหลดหน้านี้ใหม่';
