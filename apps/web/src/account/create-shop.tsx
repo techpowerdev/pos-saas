@@ -97,7 +97,7 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
       <Screen
         step={3}
         title="ร้านจด VAT แล้วหรือยัง"
-        lead="ถ้าไม่แน่ใจ เลือก “ยังไม่จด” ไว้ก่อน เปลี่ยนทีหลังได้"
+        lead="ถ้าไม่แน่ใจ เลือก “ยังไม่จด” ไว้ก่อน เปลี่ยนทีหลังได้ในแท็บ “ร้าน”"
         onBack={() => go(2)}
       >
         <Form submit="ไปต่อ" onSubmit={() => go(4, fieldErrors(vatSchema.safeParse(vat)))}>

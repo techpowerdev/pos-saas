@@ -41,5 +41,5 @@ export {
 } from './refund.ts';
 export { REFUND_METHOD_NAMES, REFUND_REASON_NAMES } from './refund-names.ts';
 export { composeRefundSlip, type RefundedBill, type RefundSlipSource } from './refund-slip.ts';
-export { findTaxProfile, findVatRate, type TaxProfile, type VatRate } from './vat-rate.ts';
+export { findTaxProfile, findVatRate, type TaxProfile, usesVat, type VatRate } from './vat-rate.ts';
 export { verifyBill } from './verify.ts';

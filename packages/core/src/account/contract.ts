@@ -34,14 +34,15 @@ export const taxIdSchema = z
   .transform((text) => text.replace(/[\s-]/g, ''))
   .refine(isThaiTaxId, 'เลขประจำตัวผู้เสียภาษีไม่ถูกต้อง');
 
+const registeredVat = z.object({
+  registered: z.literal(true),
+  legalName: textLine(200, 'กรุณาใส่ชื่อผู้เสียภาษี', 'ชื่อยาวเกินไป'),
+  taxId: taxIdSchema,
+  address: textLine(500, 'กรุณาใส่ที่อยู่', 'ที่อยู่ยาวเกินไป'),
+});
 export const vatSchema = z.discriminatedUnion('registered', [
   z.object({ registered: z.literal(false), taxId: taxIdSchema.optional() }),
-  z.object({
-    registered: z.literal(true),
-    legalName: textLine(200, 'กรุณาใส่ชื่อผู้เสียภาษี', 'ชื่อยาวเกินไป'),
-    taxId: taxIdSchema,
-    address: textLine(500, 'กรุณาใส่ที่อยู่', 'ที่อยู่ยาวเกินไป'),
-  }),
+  registeredVat,
 ]);
 
 export const createShopSchema = z.object({
@@ -55,11 +56,33 @@ export const createShopSchema = z.object({
 export const shopNameSchema = z.object({ name: z.string(), vatRegistered: z.boolean() });
 export const updateShopNameSchema = z.strictObject({ name });
 
-export const taxProfileSchema = z.object({
+const taxDetails = z.object({
   vatRegistered: z.boolean(),
+  legalName: z.string().nullable(),
   /** `null` คือยังไม่ใส่ มีได้เฉพาะร้านที่ไม่จด VAT */
   taxId: z.string().nullable(),
+  address: z.string().nullable(),
 });
+const calendarDay = z.iso.date('เลือกวันที่');
+export const taxProfileSchema = taxDetails.extend({
+  /** สถานะ VAT ที่ตั้งไว้ล่วงหน้า `null` คือไม่มี */
+  scheduled: taxDetails
+    .extend({ effectiveFrom: calendarDay, savedAt: z.iso.datetime() })
+    .nullable(),
+  /** ช่วงวันที่เลือกเริ่มสถานะใหม่ได้ ตามเวลาของร้าน */
+  firstDate: calendarDay,
+  lastDate: calendarDay,
+});
+/** สถานะ VAT ใหม่และวันที่เริ่มใช้ ใช้ทั้งตั้งใหม่และแก้ที่ตั้งไว้ */
+export const vatChangeSchema = z.strictObject({
+  effectiveFrom: calendarDay,
+  vat: z.discriminatedUnion('registered', [
+    z.strictObject({ registered: z.literal(false) }),
+    registeredVat.strict(),
+  ]),
+});
+/** วันที่ของรายการที่จะยกเลิก */
+export const cancelVatChangeSchema = z.strictObject({ effectiveFrom: calendarDay });
 /** ใช้เฉพาะร้านที่ไม่จด VAT ส่ง `null` คือเอาเลขออก */
 export const updateTaxProfileSchema = z.strictObject({ taxId: taxIdSchema.nullable() });
 
@@ -155,4 +178,5 @@ export type Register = z.infer<typeof registerSchema>;
 export type ListedStaff = z.infer<typeof listedStaffSchema>;
 export type ShopName = z.infer<typeof shopNameSchema>;
 export type ShopTaxProfile = z.infer<typeof taxProfileSchema>;
+export type VatChange = z.infer<typeof vatChangeSchema>;
 export type Staff = z.infer<typeof staffSchema>;

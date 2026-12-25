@@ -27,6 +27,7 @@ const withoutRandomDigits = (text: string) =>
     .replace(/"(?:time|responseTime|occurred_at|received_at)":[^,}]+/g, '');
 /** วันนี้ตามเวลาไทย */
 const today = () => new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
+const tomorrow = () => new Date(Date.now() + 31 * 3_600_000).toISOString().slice(0, 10);
 const wrongCode = (code: string) => (code === '000000' ? '111111' : '000000');
 
 describe('สมัครและสร้างร้าน', () => {
@@ -75,7 +76,7 @@ describe('สมัครและสร้างร้าน', () => {
     expect(refused.status).toBe(400);
     expect(refused.body.message).toBe('เลขประจำตัวผู้เสียภาษีไม่ถูกต้อง');
     expect((await owner.post('/v1/shops', shop('1-2345-67890-12-1'))).status).toBe(201);
-    expect((await owner.get('/v1/shop/tax-profile')).body).toEqual({
+    expect((await owner.get('/v1/shop/tax-profile')).body).toMatchObject({
       vatRegistered: false,
       taxId: '1234567890121',
     });
@@ -860,6 +861,22 @@ describe('ใครเรียก API ไหนได้', () => {
     'PUT /v1/shop/tax-profile': (shop) => [
       `/v1/shop/tax-profile?shop_id=${shop.shopId}`,
       { taxId: '0000000000001' },
+    ],
+    'PUT /v1/shop/vat-change': (shop) => [
+      `/v1/shop/vat-change?shop_id=${shop.shopId}`,
+      {
+        effectiveFrom: tomorrow(),
+        vat: {
+          registered: true,
+          legalName: 'บริษัท สมมติ จำกัด',
+          taxId: '0000000000001',
+          address: 'ที่อยู่สมมติ',
+        },
+      },
+    ],
+    'POST /v1/shop/vat-change/cancel': (shop) => [
+      `/v1/shop/vat-change/cancel?shop_id=${shop.shopId}`,
+      { effectiveFrom: tomorrow() },
     ],
     'GET /v1/shop/membership': (shop) => [`/v1/shop/membership?shop_id=${shop.shopId}`],
     'POST /v1/shop/membership/notices': (shop) => [

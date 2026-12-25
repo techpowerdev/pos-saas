@@ -80,7 +80,7 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | spec | [C2 สูตรเงินและ VAT](specs/receipt-tax/C2-money-vat.md) | รอตรวจ |
 | spec | [C6 เลขผู้เสียภาษีของร้านที่ไม่จด VAT](specs/receipt-tax/C6-seller-tax-id.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (25 ธ.ค. 2026) โค้ดเสร็จแล้ว รอตรวจ |
 | spec | [C7 แก้ชื่อร้าน](specs/receipt-tax/C7-shop-name.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (26 ธ.ค. 2026) โค้ดเสร็จแล้ว รอตรวจ |
-| spec | [C8 เปลี่ยนสถานะ VAT ของร้าน](specs/receipt-tax/C8-vat-status.md) | ร่าง รอเจ้าของโปรเจกต์อนุมัติแผน |
+| spec | [C8 เปลี่ยนสถานะ VAT ของร้าน](specs/receipt-tax/C8-vat-status.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (26 ธ.ค. 2026) โค้ดเสร็จแล้ว รอตรวจ |
 | ADR | [ข้อมูลร้านบนใบเสร็จเก่า](adr/receipt-tax/C1-01-receipt-header-source.md) | ใช้อยู่ ยกเว้นข้อที่ให้ชื่อร้านใช้ค่าปัจจุบัน ซึ่ง ADR C7-01 แทน |
 | ADR | [ปัดเศษและถอด VAT ที่ระดับบิล](adr/receipt-tax/C2-01-bill-level-vat.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [ชื่อร้านบนเอกสาร](adr/receipt-tax/C7-01-document-shop-name.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |

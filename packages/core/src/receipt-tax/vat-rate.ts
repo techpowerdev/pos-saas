@@ -80,3 +80,16 @@ export function findVatRate(input: {
   assertRate(rate.rateBp, 'vatRates');
   return rate.rateBp;
 }
+
+/** ร้านจด VAT อยู่ หรือตั้งวันเริ่มจดไว้แล้ว เจ้าของจึงต้องเลือกสินค้าที่ยกเว้น VAT ได้ */
+export function usesVat(input: {
+  at: Date;
+  timeZone: string;
+  taxProfiles: readonly TaxProfile[];
+}): boolean {
+  const today = calendarDate(input.at, input.timeZone);
+  const later = input.taxProfiles.map(({ effectiveFrom }) => effectiveFrom);
+  return [today, ...later.filter((date) => date > today)].some(
+    (date) => currentProfile(input.taxProfiles, date)?.vatRegistered,
+  );
+}

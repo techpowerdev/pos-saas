@@ -4,7 +4,7 @@ import { AppError, type ShopTransaction } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
 import { audit } from './audit.ts';
 import { ownerOf } from './identity.ts';
-import { readTaxProfile } from './tax-profile.ts';
+import { readTaxStatus } from './tax-status.ts';
 import { parse } from './validate.ts';
 
 async function readShopName(
@@ -18,8 +18,8 @@ async function readShopName(
   );
   const [shop] = rows;
   if (!shop) throw new AppError(404, 'shop_not_found', 'ไม่พบร้านนี้');
-  const { vatRegistered } = await readTaxProfile(tx);
-  return { name: shop.name, vatRegistered };
+  const { current } = await readTaxStatus(tx);
+  return { name: shop.name, vatRegistered: current.vatRegistered };
 }
 
 export function registerShopName(app: FastifyInstance, { database }: AccountDeps): void {

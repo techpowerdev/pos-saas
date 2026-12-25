@@ -1,5 +1,5 @@
 import { type AuditLog, type CashMoveKind, cashDifference } from '@pos/core';
-import { formatBaht, formatQuantity } from '../platform/index.ts';
+import { dateText, formatBaht, formatQuantity } from '../platform/index.ts';
 import { SHIFT_REASON_NAMES } from '../shift-report/index.ts';
 import { AFTER_COUNT_TEXT, cashMoveTitle, refundText } from '../sync/index.ts';
 import { businessTypeName, percentText } from './texts.ts';
@@ -58,6 +58,17 @@ function taxIdUpdate(before: Details, after: Details): string {
   const now = text(after, 'taxIdEnd');
   if (!now) return `เอาเลขผู้เสียภาษีออก เลขลงท้าย ${was}`;
   return was ? `เปลี่ยนเลขผู้เสียภาษี เลขลงท้ายจาก ${was} เป็น ${now}` : `ใส่เลขผู้เสียภาษี เลขลงท้าย ${now}`;
+}
+
+/** เช่น "เริ่มจด VAT วันที่ 1 ม.ค. 2570" */
+const vatChangeText = (details: Details) =>
+  `${details.vatRegistered === true ? 'เริ่มจด' : 'เลิกจด'} VAT วันที่ ${dateText(text(details, 'effectiveFrom'))}`;
+
+function vatChange(before: Details, after: Details): string {
+  const now = vatChangeText(after);
+  if (!text(before, 'effectiveFrom')) return `ตั้งให้${now}`;
+  const was = vatChangeText(before);
+  return was === now ? `แก้ข้อมูลที่ตั้งให้${now}` : `แก้จาก${was} เป็น${now}`;
 }
 
 const bahtText = (details: Details, field: string) => {
@@ -229,6 +240,8 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   'shop.update_settings': (before, after) => ({ what: settingsUpdate(before, after) }),
   'shop.update_promptpay': (before, after) => ({ what: promptpayUpdate(before, after) }),
   'shop.update_tax_id': (before, after) => ({ what: taxIdUpdate(before, after) }),
+  'shop.schedule_vat': (before, after) => ({ what: vatChange(before, after) }),
+  'shop.cancel_vat_change': (before) => ({ what: `ยกเลิกการ${vatChangeText(before)}` }),
   'staff.create': (_, after) => ({ what: `เพิ่มพนักงาน ${text(after, 'name')}` }),
   'staff.update': (before, after) => ({ what: staffUpdate(before, after) }),
   'staff.archive': (before) => ({ what: `เลิกใช้พนักงาน ${text(before, 'name')}` }),

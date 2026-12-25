@@ -84,6 +84,7 @@ export const categorySchema = z.object({ id, rev, name: z.string() });
 export const categoryListSchema = z.object({ categories: z.array(categorySchema) });
 
 export const catalogSchema = categoryListSchema.extend({
+  /** จด VAT อยู่ หรือตั้งวันเริ่มจดไว้แล้ว */
   vatRegistered: z.boolean(),
   products: z.array(productSchema),
   modifierGroups: z.array(modifierGroupSchema),
