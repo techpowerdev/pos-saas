@@ -63,6 +63,23 @@ it('ชุดนำเข้าแบบเดิมที่ไม่มีต�
   });
 });
 
+it('จำนวนบาร์โค้ดรวมกับการผูกตัวเลือกมีเพดานต่อครั้ง', () => {
+  const accepts = (count: number) =>
+    productImportSchema.safeParse({
+      id: id(1),
+      categories: [],
+      products: Array.from({ length: count }, (_, n) => ({
+        id: id(1000 + n),
+        name: `สินค้า ${n}`,
+        priceSatang: 1,
+        barcodes: [String(8_850_000_000_000 + n)],
+        modifierGroupIds: [id(10), id(11), id(12), id(13)],
+      })),
+    }).success;
+  expect(accepts(2000)).toBe(true);
+  expect(accepts(2001)).toBe(false);
+});
+
 it('ชุดนำเข้าไม่รับกลุ่มซ้ำ ตัวเลือกซ้ำข้ามกลุ่ม และตัวเลือกของสินค้าชั่งน้ำหนัก', () => {
   const group = (groupId: number, modifierId: number) => ({
     id: id(groupId),

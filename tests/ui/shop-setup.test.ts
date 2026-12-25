@@ -253,6 +253,19 @@ it('แท็บร้านเปลี่ยนประเภทและเ�
   const isOn = (value: boolean) =>
     page.getByRole('switch', { name: 'ใช้เลขคิว', checked: value }).waitFor();
   await isOn(true);
+  let answer = () => {};
+  api.slowReply = {
+    to: 'PATCH /v1/shop/settings',
+    until: new Promise((resolve) => {
+      answer = resolve;
+    }),
+  };
+  await button(/^ร้านแบบอื่น/).click();
+  // ระหว่างบันทึกแตะต่อไม่ได้
+  await expect.poll(() => button(/^ค้าปลีก/).isDisabled()).toBe(true);
+  answer();
+  api.slowReply = null;
+  await isOn(false);
   // ยังไม่เคยตั้งเลขคิว จึงเปลี่ยนตามประเภทร้าน
   await button(/^ค้าปลีก/).click();
   await isOn(false);

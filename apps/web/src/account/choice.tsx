@@ -5,12 +5,13 @@ type ChoiceProps = {
   title: string;
   detail: string;
   selected: boolean;
+  disabled?: boolean;
   onClick: () => void;
 };
 
 /** ตัวเลือกเต็มแถวที่มีคำอธิบาย วางใน `styles.choices` */
-export const Choice = ({ title, detail, selected, onClick }: ChoiceProps) => (
-  <ChoiceButton selected={selected} onClick={onClick}>
+export const Choice = ({ title, detail, selected, disabled = false, onClick }: ChoiceProps) => (
+  <ChoiceButton selected={selected} disabled={disabled} onClick={onClick}>
     <span className={styles.choice}>
       <span>{title}</span>
       <span>{detail}</span>

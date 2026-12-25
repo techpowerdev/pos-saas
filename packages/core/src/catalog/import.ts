@@ -9,7 +9,10 @@ import {
 import { createModifierGroupSchema, MAX_MODIFIER_GROUPS } from './modifiers.ts';
 import { MAX_STOCK_MILLI } from './stock.ts';
 
-/** ฐานข้อมูลเขียนช้าลงตามจำนวนแถวต่อครั้ง จำนวนนี้ยังเสร็จทันเวลาที่แอปรอคำตอบ */
+/**
+ * ฐานข้อมูลเขียนช้าลงตามจำนวนแถวต่อครั้ง จำนวนนี้ยังเสร็จทันเวลาที่แอปรอคำตอบ
+ * นับรวมการผูกกลุ่มตัวเลือกกับสินค้า ซึ่งเขียนสินค้าละหลายแถวเหมือนกัน
+ */
 export const MAX_IMPORT_BARCODES = 10_000;
 
 /** บาร์โค้ดทุกรูปแบบของเลขเดียวกันได้ค่าเดียว */
@@ -64,8 +67,12 @@ export const productImportSchema = z
   )
   .refine(
     ({ products }) =>
-      products.reduce((total, { barcodes }) => total + barcodes.length, 0) <= MAX_IMPORT_BARCODES,
-    'บาร์โค้ดในชุดที่นำเข้ามากเกินไป',
+      products.reduce(
+        (total, { barcodes, modifierGroupIds }) =>
+          total + barcodes.length + modifierGroupIds.length,
+        0,
+      ) <= MAX_IMPORT_BARCODES,
+    'บาร์โค้ดและตัวเลือกในชุดที่นำเข้ามากเกินไป',
   );
 export type ProductImport = z.infer<typeof productImportSchema>;
 

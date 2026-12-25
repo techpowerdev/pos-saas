@@ -45,6 +45,7 @@ export function ShopTypeCard({ onEnded, onChanged }: ShopTypeCardProps) {
                   title={BUSINESS_TYPE_TEXTS[type].name}
                   detail={BUSINESS_TYPE_TEXTS[type].detail}
                   selected={settings.businessType === type}
+                  disabled={busy}
                   onClick={() => {
                     if (settings.businessType !== type) change({ businessType: type });
                   }}
