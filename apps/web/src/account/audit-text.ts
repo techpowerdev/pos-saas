@@ -32,6 +32,16 @@ function staffUpdate(before: Details, after: Details): string {
   return `${changes.join(' และ') || 'แก้ข้อมูล'} ของ ${text(before, 'name')}`;
 }
 
+function promptpayUpdate(before: Details, after: Details): string {
+  const was = text(before, 'idEnd');
+  const now = text(after, 'idEnd');
+  if (!now) return `เลิกใช้พร้อมเพย์ เลขลงท้าย ${was}`;
+  if (!was) return `เริ่มใช้พร้อมเพย์ เลขลงท้าย ${now}`;
+  return was === now
+    ? `แก้พร้อมเพย์ เลขลงท้าย ${now} เหมือนเดิม`
+    : `เปลี่ยนพร้อมเพย์ เลขลงท้ายจาก ${was} เป็น ${now}`;
+}
+
 const bahtText = (details: Details, field: string) => {
   const satang = number(details, field);
   return satang === undefined ? 'ไม่ได้ใส่' : `${formatBaht(satang)} บาท`;
@@ -184,6 +194,7 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   'shop.update_settings': (before, after) => ({
     what: `เปลี่ยนส่วนลดที่คนขายให้เองได้ จาก ${cap(before)} เป็น ${cap(after)}`,
   }),
+  'shop.update_promptpay': (before, after) => ({ what: promptpayUpdate(before, after) }),
   'staff.create': (_, after) => ({ what: `เพิ่มพนักงาน ${text(after, 'name')}` }),
   'staff.update': (before, after) => ({ what: staffUpdate(before, after) }),
   'staff.archive': (before) => ({ what: `เลิกใช้พนักงาน ${text(before, 'name')}` }),

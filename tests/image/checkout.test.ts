@@ -130,6 +130,13 @@ describe.each([false, true])('บิลจากหน้ารับเงิ�
       { lines: ['onion'], paid: [['transfer', 6840]] },
       { lines: ['latte', 'onion'], paid: [['card', 21_840]] },
       {
+        lines: ['onion'],
+        paid: [
+          ['cash', 2000],
+          ['promptpay', 4840],
+        ],
+      },
+      {
         lines: ['latte', 'onion'],
         lineDiscount: { type: 'amount', satang: 1050 },
         discount: { type: 'percent', bp: 1500 },
@@ -158,6 +165,6 @@ describe.each([false, true])('บิลจากหน้ารับเงิ�
       });
     }
     // บิล รายการ การรับเงิน เอกสาร และสต๊อกที่ตัดเฉพาะของที่ตัดสต๊อก
-    expect(await saleCounts(till.shopId)).toEqual([5, 7, 7, 5, 3]);
+    expect(await saleCounts(till.shopId)).toEqual([6, 8, 9, 6, 4]);
   });
 });

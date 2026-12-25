@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { type AuditLog, auditPageSchema, deviceProfileSchema, staffListSchema } from '@pos/core';
+import {
+  type AuditLog,
+  auditPageSchema,
+  deviceProfileSchema,
+  readPromptpay,
+  staffListSchema,
+} from '@pos/core';
 import { afterAll, describe, expect, it } from 'vitest';
 import { audit } from '../../apps/api/src/account/index.ts';
 import { type Client, createHelpers, ownerPin, startApp } from './account-client.ts';
@@ -86,6 +92,77 @@ describe('เพดานส่วนลดของคนขาย', () => {
     const refused = await device.patch('/v1/shop/settings', { discountCapBp: 2000 });
     expect(refused.body.code).toBe('owner_required');
     expect((await owner.get('/v1/shop/settings')).body).toEqual({ discountCapBp: 1000 });
+  });
+});
+
+describe('พร้อมเพย์ของร้าน', () => {
+  const url = '/v1/shop/promptpay';
+  const promptpay = { id: '0812345678', accountName: 'ร้านสมมติ' };
+
+  it('ตั้ง เปลี่ยน และเลิกใช้ เครื่องได้ค่าใหม่ และประวัติมีแค่เลข 4 ตัวท้าย', async () => {
+    const { owner, registerId, shopId, ownerId } = await openShop();
+    const { device } = await enroll(owner, registerId);
+    await owner.patch('/v1/shop/settings', { discountCapBp: 500 });
+    let from = 0;
+    /** สิ่งที่เครื่องได้จากการดึงครั้งถัดไป `undefined` คือไม่มีอะไรเปลี่ยน */
+    const onDevice = async () => {
+      const { body } = await device.get(`/v1/sync/pull?from=${from}`);
+      from = body.to;
+      return body.shops[0] && readPromptpay(body.shops[0].settings);
+    };
+    expect((await owner.get(url)).body).toEqual({ promptpay: null });
+    expect(await onDevice()).toBeNull();
+
+    const typed = { ...promptpay, id: '081-234-5678' };
+    expect((await owner.put(url, { promptpay: typed })).body).toEqual({ promptpay });
+    expect((await owner.get(url)).body).toEqual({ promptpay });
+    expect(await onDevice()).toEqual(promptpay);
+    // ค่าเดิมซ้ำไม่ใช่การเปลี่ยน
+    await owner.put(url, { promptpay });
+    expect(await onDevice()).toBeUndefined();
+
+    const next = { id: '0000000000001', accountName: 'บัญชีใหม่' };
+    await owner.put(url, { promptpay: next });
+    expect(await onDevice()).toEqual(next);
+    expect((await owner.put(url, { promptpay: null })).body).toEqual({ promptpay: null });
+    expect(await onDevice()).toBeNull();
+    expect((await owner.get('/v1/shop/settings')).body).toEqual({ discountCapBp: 500 });
+
+    const rows = await sql(
+      `SELECT actor_staff_id, before, after FROM pos.audit_logs
+       WHERE shop_id = $1 AND action = 'shop.update_promptpay' ORDER BY occurred_at`,
+      [shopId],
+    );
+    expect(rows).toEqual(
+      [
+        [null, '5678'],
+        ['5678', '0001'],
+        ['0001', null],
+      ].map(([before, after]) => ({
+        actor_staff_id: ownerId,
+        before: { id_end: before },
+        after: { id_end: after },
+      })),
+    );
+  });
+
+  it('เจ้าของที่เข้าด้วย PIN คนขาย และเครื่องแก้ไม่ได้ และไม่รับเลขผิด', async () => {
+    const { owner, registerId, ownerId } = await openShop();
+    await owner.put(url, { promptpay });
+    const { device } = await enroll(owner, registerId);
+    const thief = { promptpay: { ...promptpay, id: '0898765432' } };
+    expect((await device.put(url, thief)).body.code).toBe('owner_required');
+    expect((await device.get(url)).body.code).toBe('owner_required');
+    await device.post('/v1/auth/pin', { staffId: ownerId, pin: ownerPin });
+    expect((await device.put(url, thief)).body.code).toBe('otp_required');
+    expect((await device.put(url, { promptpay: null })).body.code).toBe('otp_required');
+    expect((await device.get(url)).body).toEqual({ promptpay });
+
+    const wrong = [{}, { promptpay: 'x' }, { promptpay: { id: promptpay.id } }];
+    for (const body of [...wrong, { promptpay: { ...promptpay, id: '0000000000002' } }]) {
+      expect((await owner.put(url, body)).status).toBe(400);
+    }
+    expect((await owner.get(url)).body).toEqual({ promptpay });
   });
 });
 

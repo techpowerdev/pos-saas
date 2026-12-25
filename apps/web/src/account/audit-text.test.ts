@@ -46,6 +46,17 @@ it.each<[Partial<AuditLog>, string]>([
     },
     'เปลี่ยนส่วนลดที่คนขายให้เองได้ จาก 10% เป็น 0%',
   ],
+  ...(
+    [
+      [null, '5678', 'เริ่มใช้พร้อมเพย์ เลขลงท้าย 5678'],
+      ['5678', '0001', 'เปลี่ยนพร้อมเพย์ เลขลงท้ายจาก 5678 เป็น 0001'],
+      ['5678', '5678', 'แก้พร้อมเพย์ เลขลงท้าย 5678 เหมือนเดิม'],
+      ['5678', null, 'เลิกใช้พร้อมเพย์ เลขลงท้าย 5678'],
+    ] as const
+  ).map(([was, now, what]): [Partial<AuditLog>, string] => [
+    { action: 'shop.update_promptpay', before: { idEnd: was }, after: { idEnd: now } },
+    what,
+  ]),
   [{ after: { name: 'ฝน' } }, 'เพิ่มพนักงาน ฝน'],
   [
     { action: 'staff.update', before: { name: 'ฝน' }, after: { name: 'ฝน', pinChanged: true } },

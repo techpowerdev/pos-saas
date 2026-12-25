@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import axe from 'axe-core';
-import { chromium, type Page } from 'playwright';
+import jsQR from 'jsqr';
+import { chromium, type Locator, type Page } from 'playwright';
 import { build, createServer, preview } from 'vite';
 import { expect } from 'vitest';
 
@@ -53,6 +54,24 @@ export async function startWeb() {
     await server.close();
   };
   return { origin, browser, close };
+}
+
+/** อ่าน QR จากภาพที่ขึ้นบนจอจริง ด้วยโค้ดคนละชุดกับที่ใช้วาด */
+export async function readQr(qr: Locator): Promise<string | undefined> {
+  const image = (await qr.screenshot()).toString('base64');
+  const { data, width, height } = await qr.page().evaluate(async (base64) => {
+    const picture = new Image();
+    picture.src = `data:image/png;base64,${base64}`;
+    await picture.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = picture.width;
+    canvas.height = picture.height;
+    const context = canvas.getContext('2d');
+    context?.drawImage(picture, 0, 0);
+    const pixels = context?.getImageData(0, 0, canvas.width, canvas.height).data ?? [];
+    return { data: [...pixels], width: canvas.width, height: canvas.height };
+  }, image);
+  return jsQR(Uint8ClampedArray.from(data), width, height)?.data;
 }
 
 /** ไม่ล้นจอ จุดกดไม่เล็กกว่า 48 px และผ่านกฎ WCAG AA ของ axe */

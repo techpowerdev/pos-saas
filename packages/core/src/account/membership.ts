@@ -71,9 +71,6 @@ export function membershipPeriod(input: {
   return { from, to: lastDay(from, length) };
 }
 
-/** เบอร์มือถือ เลขประจำตัว 13 หลัก หรือ e-Wallet 15 หลัก */
-export const promptpayIdSchema = z.string().regex(/^(?:0[689][0-9]{8}|[0-9]{13}|[0-9]{15})$/);
-
 const id = z.guid();
 const date = z.iso.date();
 const at = z.iso.datetime();
