@@ -199,6 +199,11 @@ describe.each([true, false])('คืนเงิน (มีเน็ต: %s)', (
     await button('โอนคืน').click();
     await button('สินค้ามีปัญหา').click();
     expect(await button(USED).getAttribute('aria-pressed')).toBe('true');
+    await button('ลูกค้าเปลี่ยนใจ').click();
+    expect(await button(USED).getAttribute('aria-pressed')).toBe('false');
+    await button('โอนคืน 155.00').click();
+    expect(await page.getByRole('dialog').count()).toBe(0);
+    await button('สินค้ามีปัญหา').click();
     await button('โอนคืน 155.00').click();
     await typeOwnerPin();
     await payout().getByText('โอนคืนลูกค้าในแอปธนาคาร').waitFor();

@@ -1,6 +1,16 @@
+import type { RefundReason } from '@pos/core';
 import { expect, it } from 'vitest';
 import type { BillDetail } from '../sync/index.ts';
-import { draftLines, goodsAfter, pickAll, pickedLines, usualMethod } from './refund-draft.ts';
+import {
+  draftLines,
+  type GoodsChoice,
+  type GoodsState,
+  goodsAfter,
+  goodsState,
+  pickAll,
+  pickedLines,
+  usualMethod,
+} from './refund-draft.ts';
 
 const sold = (sellBy: 'piece' | 'weight', qtyMilli: number) =>
   ({ name: 'สมมติ', unitName: 'กก.', sellBy, qtyMilli, modifiers: [] }) as unknown;
@@ -45,8 +55,17 @@ it('เลือกวิธีคืนตามวิธีที่จ่า�
 });
 
 it('ไม่เดาว่าทำไปแล้วหรือยัง ยกเว้นสินค้ามีปัญหา', () => {
-  expect(goodsAfter('changed_mind', null)).toBeNull();
-  expect(goodsAfter('wrong_item', 'fresh')).toBe('fresh');
-  expect(goodsAfter('defective', null)).toBe('used');
-  expect(goodsAfter('defective', 'fresh')).toBe('used');
+  const after = (reasons: RefundReason[], answer: GoodsState | null) =>
+    goodsState(
+      reasons.reduce<GoodsChoice>((choice, reason) => goodsAfter(reason, choice), {
+        answer,
+        isAssumed: false,
+      }),
+    );
+  expect(after(['changed_mind'], null)).toBeNull();
+  expect(after(['wrong_item'], 'fresh')).toBe('fresh');
+  expect(after(['defective'], null)).toBe('used');
+  expect(after(['defective'], 'fresh')).toBe('used');
+  expect(after(['defective', 'changed_mind'], null)).toBeNull();
+  expect(after(['defective', 'changed_mind'], 'fresh')).toBe('fresh');
 });

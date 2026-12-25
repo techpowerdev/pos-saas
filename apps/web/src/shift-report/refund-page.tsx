@@ -27,6 +27,8 @@ import {
   draftLines,
   type GoodsState,
   goodsAfter,
+  goodsState,
+  NO_GOODS_CHOICE,
   type Picked,
   pickAll,
   pickedLines,
@@ -100,7 +102,8 @@ export function RefundPage({ bill, shiftId, state, onBack }: RefundPageProps) {
   const [picked, setPicked] = useState<Picked>({});
   const [method, setMethod] = useState<RefundMethod>(() => usualMethod(order.payments));
   const [reason, setReason] = useState<RefundReason | null>(null);
-  const [goods, setGoods] = useState<GoodsState | null>(null);
+  const [goodsChoice, setGoodsChoice] = useState(NO_GOODS_CHOICE);
+  const goods = goodsState(goodsChoice);
   const [showsProblems, setShowsProblems] = useState(false);
   const headingId = useId();
   const isLocked = state.isBusy || state.isUncertain;
@@ -164,7 +167,7 @@ export function RefundPage({ bill, shiftId, state, onBack }: RefundPageProps) {
         value={reason}
         onChange={(next) =>
           change(() => {
-            setGoods(goodsAfter(next, goods));
+            if (next !== reason) setGoodsChoice(goodsAfter(next, goodsChoice));
             setReason(next);
           })
         }
@@ -173,7 +176,7 @@ export function RefundPage({ bill, shiftId, state, onBack }: RefundPageProps) {
         label="ของที่คืนเป็นแบบไหน"
         options={GOODS_OPTIONS}
         value={goods}
-        onChange={(next) => change(() => setGoods(next))}
+        onChange={(next) => change(() => setGoodsChoice({ answer: next, isAssumed: false }))}
       />
       {showsProblems && request.length === 0 && <Notice tone="error">เลือกรายการที่จะคืนก่อน</Notice>}
       {showsProblems && reason === null && <Notice tone="error">เลือกเหตุผลก่อนคืนเงิน</Notice>}

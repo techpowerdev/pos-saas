@@ -58,6 +58,17 @@ export function usualMethod(
 /** `fresh` คือยังไม่ได้ทำหรือขายต่อได้ `used` คือเกิดต้นทุนแล้ว */
 export type GoodsState = 'fresh' | 'used';
 
-/** ไม่เดาแทนคนขาย ยกเว้นของที่มีปัญหาซึ่งขายต่อไม่ได้ `null` คือยังไม่ได้ตอบ */
-export const goodsAfter = (reason: RefundReason, goods: GoodsState | null): GoodsState | null =>
-  reason === 'defective' ? 'used' : goods;
+/** `answer` คือที่คนขายแตะเอง `isAssumed` คือกำลังใช้ค่าที่เลือกไว้ให้แทน */
+export type GoodsChoice = Readonly<{ answer: GoodsState | null; isAssumed: boolean }>;
+
+export const NO_GOODS_CHOICE: GoodsChoice = { answer: null, isAssumed: false };
+
+/** ไม่เดาแทนคนขาย ยกเว้นของที่มีปัญหาซึ่งขายต่อไม่ได้ เปลี่ยนเหตุผลแล้วกลับไปใช้คำตอบเดิม */
+export const goodsAfter = (reason: RefundReason, { answer }: GoodsChoice): GoodsChoice => ({
+  answer,
+  isAssumed: reason === 'defective',
+});
+
+/** `null` คือยังไม่ได้ตอบ */
+export const goodsState = ({ answer, isAssumed }: GoodsChoice): GoodsState | null =>
+  isAssumed ? 'used' : answer;
