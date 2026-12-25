@@ -53,7 +53,13 @@ function Bars({ bars, labelCount }: { bars: Bar[]; labelCount: number }) {
         {shown?.name}
         {shown === peak && ' สูงสุด'} <strong>{formatBaht(shown?.totalSatang ?? 0)}</strong>
       </p>
-      <ul className={styles.bars} onPointerLeave={() => setPointed(null)}>
+      <ul
+        className={styles.bars}
+        onPointerLeave={({ pointerType }) => {
+          // บนจอสัมผัส การยกนิ้วนับเป็นการออก ยอดของแท่งที่แตะต้องค้างไว้ให้อ่าน
+          if (pointerType === 'mouse') setPointed(null);
+        }}
+      >
         {bars.map(({ key, name, totalSatang }) => (
           <li
             key={key}

@@ -140,7 +140,36 @@ describe('รายงานยอดขาย', () => {
     await shot('today');
     await bars.nth(0).hover();
     await page.getByText(/^07:00-07:59 150.00$/).waitFor();
+    await heading('รายงานยอดขาย').hover();
+    await page.getByText(/^12:00-12:59 สูงสุด/).waitFor();
     expect(api.reportQueries[0]).toEqual({ period: 'today' });
+  });
+
+  it('แตะแท่งบนจอสัมผัสแล้วยอดค้างให้อ่านหลังยกนิ้ว', async () => {
+    await context.close();
+    context = await web.browser.newContext({
+      viewport: { width: 360, height: 780 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    context.setDefaultTimeout(10_000);
+    await api.attach(context);
+    page = await context.newPage();
+    page.on('pageerror', (error) => pageErrors.push(error));
+    await openReport();
+    const readout = page.getByText(/^\d\d:00-\d\d:59 (สูงสุด )?[\d,.]+$/);
+    await page.getByText(/^12:00-12:59 สูงสุด/).waitFor();
+    for (const [hour, value] of [
+      ['07', '150.00'],
+      ['09', '800.00'],
+    ]) {
+      await page
+        .getByRole('listitem')
+        .filter({ hasText: `${hour}:00-${hour}:59` })
+        .tap();
+      await page.waitForTimeout(100);
+      expect(await readout.textContent()).toBe(`${hour}:00-${hour}:59 ${value}`);
+    }
   });
 
   it('ยังไม่มีบิลแต่มีรายการรอส่ง เตือนว่ายอดยังไม่ครบ และอัปเดตยอดได้', async () => {
@@ -191,6 +220,14 @@ describe('รายงานยอดขาย', () => {
     expect(await page.getByRole('row').nth(1).textContent()).toMatch(/^24 ธ.ค./);
     await button('เปลี่ยนช่วงวันที่').click();
     expect(await from.inputValue()).toBe('2026-12-20');
+
+    // โหลดไม่สำเร็จแล้วแก้ช่วงต่อ วันที่ที่กรอกต้องไม่หาย
+    await from.fill('2026-12-22');
+    api.online = false;
+    await button('ดูรายงาน').click();
+    await text('ดูรายงานได้เมื่อมีเน็ต').waitFor();
+    await button('เลือกวัน').click();
+    expect(await from.inputValue()).toBe('2026-12-22');
   });
 
   it('เปลี่ยนช่วงระหว่างโหลด ไม่มีผลของช่วงเดิมขึ้นมาทับ', async () => {

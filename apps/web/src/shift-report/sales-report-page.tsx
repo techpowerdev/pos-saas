@@ -47,7 +47,15 @@ export function SalesReportPage({ connection }: { connection: OwnerConnection })
     <div className={styles.page}>
       <h1>รายงานยอดขาย</h1>
       <ChoiceGroup label="ช่วงเวลา" hideLabel options={CHOICES} value={choice} onChange={choose} />
-      {!query && <RangeForm initial={range} onSubmit={setQuery} />}
+      {!query && (
+        <RangeForm
+          initial={range}
+          onSubmit={(next) => {
+            setRange(next);
+            setQuery(next);
+          }}
+        />
+      )}
       <p role="status" className={styles.status}>
         {query && !report && !error && 'กำลังโหลด'}
       </p>
