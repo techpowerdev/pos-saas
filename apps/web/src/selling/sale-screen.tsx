@@ -4,29 +4,41 @@ import { Button, Card, Notice } from '../platform/index.ts';
 import {
   type Cart,
   type DeviceDatabase,
+  type OpenShift,
   readCatalog,
   readPullProgress,
+  readShift,
   readShop,
   syncNow,
   useSaleTab,
   watchShopData,
 } from '../sync/index.ts';
 import { buildCatalog, type Catalog } from './catalog.ts';
+import { OpenShiftPage } from './open-shift.tsx';
 import styles from './sale.module.css';
 import { SalePage, type TaxInfo } from './sale-page.tsx';
 import { forgetUnsavedCart, loadCart } from './use-saved-cart.ts';
 
 type State =
   | { name: 'loading' | 'not-ready' | 'no-doc-series' | 'failed' }
-  | { name: 'ready'; catalog: Catalog; tax: TaxInfo; hasChannel: boolean; savedCart: Cart };
+  | {
+      name: 'ready';
+      catalog: Catalog;
+      tax: TaxInfo;
+      hasChannel: boolean;
+      savedCart: Cart;
+      /** `null` คือต้องเปิดกะก่อนขาย */
+      shift: OpenShift | null;
+    };
 
 async function load(database: DeviceDatabase): Promise<State> {
   const { complete } = await readPullProgress(database);
   if (!complete) return { name: 'not-ready' };
-  const [rows, { shop, taxProfiles, context }, savedCart] = await Promise.all([
+  const [rows, { shop, taxProfiles, context }, savedCart, shift] = await Promise.all([
     readCatalog(database),
     readShop(database),
     loadCart(database),
+    readShift(database),
   ]);
   if (!shop || !context) return { name: 'not-ready' };
   if (!context.docSeries.some(({ docType }) => docType === 'receipt')) {
@@ -38,23 +50,30 @@ async function load(database: DeviceDatabase): Promise<State> {
     tax: { timeZone: shop.timezone, taxProfiles, vatRates: context.vatRates },
     hasChannel: usesQueue(shop),
     savedCart,
+    shift,
   };
 }
 
+type SaleScreenProps = {
+  database: DeviceDatabase;
+  /** คนที่กำลังขาย */
+  sellerId: string;
+};
+
 /** หน้าขาย อ่านข้อมูลจากในเครื่องเท่านั้น จึงใช้ได้ตอนไม่มีเน็ต */
-export function SaleScreen({ database }: { database: DeviceDatabase }) {
+export function SaleScreen(props: SaleScreenProps) {
   // เปลี่ยนเครื่องแล้วเริ่มหน้าใหม่ บิลของเครื่องเดิมจึงไม่ตามไปอยู่ในฐานของเครื่องใหม่
-  return <SaleTab key={database.name} database={database} />;
+  return <SaleTab key={props.database.name} {...props} />;
 }
 
 /** ขายได้ทีละแท็บ เพื่อไม่ให้รับเงินบิลเดียวกันสองครั้ง (ADR A5-02) */
-function SaleTab({ database }: { database: DeviceDatabase }) {
-  const { state, takeOver, restart } = useSaleTab(database);
+function SaleTab(props: SaleScreenProps) {
+  const { state, takeOver, restart } = useSaleTab(props.database);
   switch (state.name) {
     case 'opening':
       return <Opening />;
     case 'selling':
-      return <LoadedSale database={database} isResumed={state.isResumed} onTabReplaced={restart} />;
+      return <LoadedSale {...props} isResumed={state.isResumed} onTabReplaced={restart} />;
     case 'elsewhere':
       return (
         <div className={styles.message}>
@@ -91,13 +110,12 @@ function OpenFailed({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-type LoadedSaleProps = {
-  database: DeviceDatabase;
+type LoadedSaleProps = SaleScreenProps & {
   isResumed: boolean;
   onTabReplaced: () => void;
 };
 
-function LoadedSale({ database, isResumed, onTabReplaced }: LoadedSaleProps) {
+function LoadedSale({ database, sellerId, isResumed, onTabReplaced }: LoadedSaleProps) {
   const [state, setState] = useState<State>({ name: 'loading' });
   const [attempt, setAttempt] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: กดลองใหม่คือเริ่มอ่านใหม่ทั้งหมด
@@ -113,7 +131,9 @@ function LoadedSale({ database, isResumed, onTabReplaced }: LoadedSaleProps) {
       setState((now) => {
         if (now.name !== 'ready') return loaded;
         // ขายอยู่แล้วรับสินค้าและภาษีชุดใหม่ ส่วนบิลที่ทำอยู่คงราคาเดิม
-        return loaded.name === 'ready' ? { ...loaded, savedCart: now.savedCart } : now;
+        if (loaded.name !== 'ready') return now;
+        // การอ่านที่เริ่มก่อนเปิดกะยังไม่เห็นกะที่เพิ่งเปิด
+        return { ...loaded, savedCart: now.savedCart, shift: loaded.shift ?? now.shift };
       });
     };
     const stop = watchShopData(database, reload, fail);
@@ -128,7 +148,20 @@ function LoadedSale({ database, isResumed, onTabReplaced }: LoadedSaleProps) {
   };
 
   if (state.name === 'ready') {
-    const { name: _name, ...shop } = state;
+    const { name: _name, shift, ...shop } = state;
+    if (!shift) {
+      return (
+        <OpenShiftPage
+          database={database}
+          sellerId={sellerId}
+          hasCart={shop.savedCart.lines.length > 0}
+          onOpened={(opened) =>
+            setState((now) => (now.name === 'ready' ? { ...now, shift: opened } : now))
+          }
+          onTabReplaced={onTabReplaced}
+        />
+      );
+    }
     return <SalePage {...shop} database={database} onTabReplaced={onTabReplaced} />;
   }
   if (state.name === 'loading') return <Opening />;

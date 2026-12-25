@@ -1,0 +1,99 @@
+import { type MouseEvent, useRef, useState } from 'react';
+import {
+  Button,
+  Card,
+  formatBaht,
+  ignoreRepeatTap,
+  Keypad,
+  type KeypadKey,
+  Notice,
+} from '../platform/index.ts';
+import {
+  type DeviceDatabase,
+  LocalError,
+  type OpenShift,
+  openShift,
+  useSyncStatus,
+} from '../sync/index.ts';
+import { OfflineLock } from './offline-limit.tsx';
+import styles from './sale.module.css';
+import { useScanner } from './use-scanner.ts';
+
+/** ไม่เกิน 999,999 บาท */
+const MAX_DIGITS = 6;
+
+function applyKey(digits: string, key: KeypadKey): string {
+  if (key === 'backspace') return digits.slice(0, -1);
+  const next = (digits + key).replace(/^0+/, '');
+  return next.length > MAX_DIGITS ? digits : next;
+}
+
+const ignoreScan = { onScan: () => {}, onIncomplete: () => {} };
+
+type OpenShiftPageProps = {
+  database: DeviceDatabase;
+  sellerId: string;
+  /** บิลที่ทำค้างไว้ยังปิดได้แม้ไม่ได้ต่อเน็ตนาน จึงต้องเปิดกะได้ด้วย */
+  hasCart: boolean;
+  onOpened: (shift: OpenShift) => void;
+  onTabReplaced: () => void;
+};
+
+/** ใส่เงินทอนตั้งต้นก่อนขาย ครั้งเดียวต่อกะ */
+export function OpenShiftPage(props: OpenShiftPageProps) {
+  const { database, sellerId, hasCart, onOpened, onTabReplaced } = props;
+  const [digits, setDigits] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const isBusy = useRef(false);
+  const status = useSyncStatus(database);
+  // Enter ของเครื่องสแกนต้องไม่กดปุ่มที่เพิ่งแตะ
+  useScanner(ignoreScan);
+  const openingFloatSatang = Number(digits) * 100;
+
+  const open = async ({ nativeEvent: tap }: MouseEvent) => {
+    if (isBusy.current) return;
+    isBusy.current = true;
+    setIsSaving(true);
+    setError(null);
+    try {
+      const openedAt = new Date().toISOString();
+      const shift = await openShift(database, { openedBy: sellerId, openedAt, openingFloatSatang });
+      // หน้าขายมาแทนที่ปุ่มนี้ทันที การแตะซ้ำจึงอาจไปโดนสินค้า
+      if (tap.detail > 0) ignoreRepeatTap(tap);
+      onOpened(shift);
+    } catch (cause) {
+      const code = cause instanceof LocalError ? cause.code : null;
+      if (code === 'tab_replaced') return onTabReplaced();
+      setError(
+        code === 'storage_full'
+          ? 'ยังไม่ได้เปิดกะ เพราะพื้นที่ในเครื่องเต็ม ลบไฟล์ที่ไม่ใช้แล้วลองใหม่'
+          : 'เปิดกะไม่สำเร็จ ลองใหม่อีกครั้ง ถ้ายังไม่ได้ให้โหลดหน้านี้ใหม่',
+      );
+    } finally {
+      isBusy.current = false;
+      setIsSaving(false);
+    }
+  };
+
+  if (status?.offline.level === 'blocked' && !hasCart) return <OfflineLock status={status} />;
+  return (
+    <div className={styles.message}>
+      <Card>
+        <div className={styles.openShift}>
+          <h1>เปิดกะ</h1>
+          <p>นับเงินทอนในลิ้นชักตอนนี้แล้วใส่ยอด ถ้าไม่มีให้เปิดกะด้วยยอด 0</p>
+          <div className={styles.weight}>
+            <span>เงินทอนตั้งต้น (บาท)</span>
+            <output aria-label="เงินทอนตั้งต้น">{formatBaht(openingFloatSatang)}</output>
+          </div>
+          <Keypad onKey={(key) => setDigits((now) => applyKey(now, key))} />
+          {error && <Notice tone="error">{error}</Notice>}
+          <Button variant="next" disabled={isSaving} onClick={open}>
+            เปิดกะและเริ่มขาย
+          </Button>
+        </div>
+      </Card>
+    </div>
+  );
+}

@@ -148,6 +148,7 @@ export function AccountApp() {
           title={view.shopName}
           detail="เครื่องของเจ้าของ"
           currentDeviceId={null}
+          sellerId={null}
           onEnded={start}
           onStaffChanged={async () => {}}
           online
@@ -237,6 +238,7 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
         title={profile.shop.name}
         detail={detail}
         currentDeviceId={profile.device.id}
+        sellerId={seller.id}
         onEnded={lock}
         onStaffChanged={refresh}
         online={seller.online}
@@ -290,7 +292,11 @@ function CashierPages({ title, detail, sellerId, onExit, onRevoked }: CashierPag
         />
       }
     >
-      {tab === 'sale' ? <DeviceSale /> : <StockTab sellerId={sellerId} onRevoked={onRevoked} />}
+      {tab === 'sale' ? (
+        <DeviceSale sellerId={sellerId} />
+      ) : (
+        <StockTab sellerId={sellerId} onRevoked={onRevoked} />
+      )}
     </Page>
   );
 }
@@ -301,9 +307,9 @@ function DeviceSyncPill() {
 }
 
 /** หน้าขายบนฐานข้อมูลที่แอปเปิดไว้แล้ว */
-function DeviceSale() {
+function DeviceSale({ sellerId }: { sellerId: string }) {
   const { database, failed, retry } = useDeviceDatabase();
-  if (database) return <SaleScreen database={database} />;
+  if (database) return <SaleScreen database={database} sellerId={sellerId} />;
   return <DatabaseOpening failed={failed} onRetry={retry} what="หน้าขาย" />;
 }
 
@@ -311,6 +317,8 @@ type OwnerPagesProps = {
   title: string;
   detail: string;
   currentDeviceId: string | null;
+  /** `null` คือไม่ได้อยู่บนเครื่องขาย */
+  sellerId: string | null;
   onEnded: () => void;
   onStaffChanged: () => Promise<void>;
   /** ได้สิทธิ์เจ้าของจากเซิร์ฟเวอร์แล้ว ถ้ายังจะใช้ได้เฉพาะงานที่ทำในเครื่องได้ */
@@ -360,7 +368,7 @@ function OwnerPages(props: OwnerPagesProps) {
         </>
       }
     >
-      {tab === 'sale' && <DeviceSale />}
+      {tab === 'sale' && props.sellerId && <DeviceSale sellerId={props.sellerId} />}
       {tab === 'catalog' && (
         <CatalogTab
           signIn={props.signIn}

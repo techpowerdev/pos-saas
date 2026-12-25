@@ -560,6 +560,129 @@ describe('ขายได้ทีละแท็บ', () => {
   });
 });
 
+describe('เปิดกะ', () => {
+  const openShift = (tab = page) => tab.getByRole('button', { name: 'เปิดกะและเริ่มขาย' });
+  const floatOf = () => page.getByRole('status', { name: 'เงินทอนตั้งต้น' }).innerText();
+  const openWithoutShift = async (query = '') => {
+    await page.goto(`${web.url}?shift=none${query}`);
+    await openShift().waitFor();
+  };
+  /** กะที่เก็บไว้ และงานเปิดกะที่รอส่ง */
+  const stored = () =>
+    page.evaluate(async () => {
+      const names = (await indexedDB.databases()).map(({ name }) => name ?? '');
+      const name = names.find((value) => /^pos-(?!app)/.test(value)) ?? '';
+      const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const opening = indexedDB.open(name);
+        opening.onsuccess = () => resolve(opening.result);
+        opening.onerror = () => reject(opening.error);
+      });
+      const all = (store: string) =>
+        new Promise<{ key?: string; type?: string; value?: { openingFloatSatang: number } }[]>(
+          (resolve) => {
+            const reading = database.transaction(store).objectStore(store).getAll();
+            reading.onsuccess = () => resolve(reading.result);
+          },
+        );
+      const shift = (await all('state')).find(({ key }) => key === 'shift');
+      const operations = (await all('operations')).filter(({ type }) => type === 'shift.open');
+      database.close();
+      return {
+        openingFloatSatang: shift?.value?.openingFloatSatang ?? null,
+        operations: operations.length,
+      };
+    });
+
+  it('ใส่ยอดด้วยแป้น แตะเปิดซ้ำได้กะเดียว และเปิดแอปใหม่ไม่ถามอีก', async () => {
+    await openWithoutShift();
+    for (const key of ['0', '1', '2', '00', '5']) await button(key).click();
+    expect(await floatOf()).toBe('12,005.00');
+    await button('ลบตัวท้าย').click();
+    expect(await floatOf()).toBe('1,200.00');
+    await openShift().evaluate((element: HTMLButtonElement) => {
+      element.click();
+      element.click();
+    });
+    await search().waitFor();
+    expect(await stored()).toEqual({ openingFloatSatang: 120_000, operations: 1 });
+    await page.reload();
+    await search().waitFor();
+    expect(await stored()).toEqual({ openingFloatSatang: 120_000, operations: 1 });
+  });
+
+  it('แตะปุ่มเปิดกะรัว ๆ ไม่ไปโดนสินค้าที่ขึ้นมาแทน', async () => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await openWithoutShift();
+    const box = await openShift().boundingBox();
+    if (!box) throw new Error('ไม่เห็นปุ่มเปิดกะ');
+    const [x, y] = [box.x + 60, box.y + box.height / 2];
+    await page.mouse.click(x, y);
+    await search().waitFor();
+    const under = await page.evaluate(
+      ([left, top]) => document.elementFromPoint(left, top)?.closest('[class*="tile"]') !== null,
+      [x, y] as const,
+    );
+    expect(under, 'ใต้นิ้วเป็นสินค้า').toBe(true);
+    await page.mouse.click(x, y);
+    await button(/^ดูบิล 0 รายการ/).waitFor();
+  });
+
+  it('ยอดเกินเพดานไม่เปลี่ยน ไม่ใส่ยอดคือ 0 และเครื่องสแกนไม่กดปุ่มที่แตะไว้', async () => {
+    await openWithoutShift();
+    for (let count = 0; count < 7; count += 1) await button('9').click();
+    expect(await floatOf()).toBe('999,999.00');
+    for (let count = 0; count < 6; count += 1) await button('ลบตัวท้าย').click();
+    await openShift().focus();
+    await scan('8850000000013');
+    expect(await stored()).toEqual({ openingFloatSatang: null, operations: 0 });
+    await openShift().click();
+    await search().waitFor();
+    expect(await stored()).toEqual({ openingFloatSatang: 0, operations: 1 });
+  });
+
+  it('พื้นที่เต็ม ไม่มีส่วนใดถูกบันทึก ยอดที่ใส่ยังอยู่ และลองใหม่ได้', async () => {
+    await openWithoutShift();
+    await button('5').click();
+    await breakSaving();
+    await openShift().click();
+    await page.getByText('ยังไม่ได้เปิดกะ เพราะพื้นที่ในเครื่องเต็ม').waitFor();
+    await repairSaving();
+    expect(await stored()).toEqual({ openingFloatSatang: null, operations: 0 });
+    expect(await floatOf()).toBe('5.00');
+    await openShift().click();
+    await search().waitFor();
+    expect(await stored()).toEqual({ openingFloatSatang: 500, operations: 1 });
+  });
+
+  it('อีกแท็บเปิดกะแทนแล้ว แท็บเดิมหยุด และแย่งกลับแล้วใช้กะเดียวกัน', async () => {
+    await openWithoutShift();
+    const second = await page.context().newPage();
+    await second.goto(`${web.url}?shift=none`);
+    await second.getByRole('button', { name: 'ใช้แท็บนี้แทน' }).click();
+    await page.getByRole('heading', { name: 'แอปเปิดอยู่ในอีกแท็บ' }).waitFor();
+    await openShift(second).click();
+    await second.getByRole('textbox', { name: 'ค้นหาสินค้า' }).waitFor();
+    await button('ใช้แท็บนี้แทน').click();
+    await search().waitFor();
+    expect((await stored()).operations).toBe(1);
+  });
+
+  it.each([
+    [360, 'normal'],
+    [360, 'large'],
+    [600, 'large'],
+    [1280, 'normal'],
+    [1280, 'large'],
+  ])('จอ %i px ตัวหนังสือ %s ไม่ล้นและผ่านตัวตรวจ', async (width, size) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openWithoutShift(`&text=${size}`);
+    for (let count = 0; count < 6; count += 1) await button('9').click();
+    await page.evaluate(() => document.fonts.ready);
+    await expectAccessible(page);
+    await page.screenshot({ path: `test-results/ui/open-shift-${width}-${size}.png` });
+  });
+});
+
 describe('ร้านกาแฟ', () => {
   beforeEach(() => open('?shop=cafe'));
   const latte = () => dialog('ลาเต้เย็น');

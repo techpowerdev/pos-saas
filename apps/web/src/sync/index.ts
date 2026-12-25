@@ -11,6 +11,7 @@ export type {
   EnrolledDevice,
   IssuedDocument,
   NewOperation,
+  OpenShift,
   Operation,
   PinAttempts,
 } from './database.ts';
@@ -29,6 +30,7 @@ export type { OwnerConnection } from './quarantine-client.ts';
 export { QuarantinePage } from './quarantine-page.tsx';
 export { takeQueueNo } from './queue-no.ts';
 export { holdSaleTab, type SaleTabHold, type SaleTabState } from './sale-tab.ts';
+export { openShift, readShift } from './shift.ts';
 export {
   applyPull,
   type PullProgress,

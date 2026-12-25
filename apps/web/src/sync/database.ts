@@ -4,6 +4,7 @@ import type {
   OrderCreate,
   PullResponse,
   PushResult,
+  ShiftOpen,
   StockPull,
 } from '@pos/core';
 import { Dexie, type EntityTable, type Table } from 'dexie';
@@ -106,6 +107,9 @@ export type StockSnapshot = Pick<StockPull, 'serverTime' | 'lastSeq'> & {
   onHand: Record<string, number>;
 };
 
+/** กะที่เปิดอยู่ของเครื่องนี้ (ADR B5-01) */
+export type OpenShift = ShiftOpen & { id: string };
+
 type State = {
   device: EnrolledDevice;
   /** เบราว์เซอร์นี้เปลี่ยนไปใช้เครื่องอื่นแล้ว ฐานนี้จึงรับงานใหม่ไม่ได้ */
@@ -125,6 +129,8 @@ type State = {
   saleTab: string;
   /** ของบิลใน `cart` ต้องล้างพร้อมกัน */
   cartChannel: CartChannel;
+  /** ไม่มีคือยังไม่เปิดกะ */
+  shift: OpenShift;
   /** เลขคิวล่าสุดของแต่ละวันที่ขาย วันที่ใช้ล่าสุดอยู่ก่อน */
   queue: readonly { businessDate: string; last: number }[];
 };
