@@ -1,10 +1,8 @@
 import { type Discount, sumModifiers } from '@pos/core';
-import type { Cart, CartLine, CartModifier } from '../sync/index.ts';
+import { type Cart, type CartLine, type CartModifier, EMPTY_CART } from '../sync/index.ts';
 import type { Product } from './catalog.ts';
 
 type Modifiers = readonly CartModifier[];
-
-export const EMPTY_CART: Cart = { lines: [], channel: 'takeaway', discount: null, approval: null };
 
 const isSameModifiers = (a: Modifiers, b: Modifiers) =>
   a.length === b.length &&

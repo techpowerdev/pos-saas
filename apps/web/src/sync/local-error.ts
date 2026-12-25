@@ -5,6 +5,7 @@ export type LocalErrorCode =
   | 'operation_conflict'
   | 'no_doc_series'
   | 'tab_replaced'
+  | 'too_many_held_bills'
   | 'invalid_data'
   | 'wrong_shop'
   | 'wrong_device'

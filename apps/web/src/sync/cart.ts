@@ -1,18 +1,38 @@
 import type { Cart, DeviceDatabase } from './database.ts';
 import { withLocalErrors } from './local-error.ts';
 
+export const EMPTY_CART: Cart = { lines: [], channel: 'takeaway', discount: null, approval: null };
+
+/** เรียกใน transaction ที่ตรวจ `requireSaleTab` แล้ว */
+export async function writeCart(database: DeviceDatabase, cart: Cart): Promise<void> {
+  const { lines, channel, discount, approval } = cart;
+  await database.writeState('cart', lines);
+  await database.writeState('cartChannel', channel);
+  await database.writeState('cartDiscount', { discount, approval });
+}
+
+/** เรียกใน transaction ที่ตรวจเครื่องแล้ว */
+export async function readCartRows(database: DeviceDatabase): Promise<Cart> {
+  const saved = await database.readState('cartDiscount');
+  const lines = (await database.readState('cart')) ?? [];
+  return {
+    lines,
+    channel: (await database.readState('cartChannel')) ?? 'takeaway',
+    // แอปรุ่นก่อนล้างบิลโดยไม่ล้างส่วนลด บิลถัดไปต้องไม่ถูกลดตาม
+    discount: (lines.length > 0 && saved?.discount) || null,
+    approval: saved?.approval ?? null,
+  };
+}
+
 /**
  * บันทึกบิลที่ทำอยู่ทับของเดิม อยู่ในเครื่องเท่านั้น ไม่ส่งขึ้นเซิร์ฟเวอร์
  * สั่งซ้อนกันโดยไม่รอได้ เบราว์เซอร์เขียนตามลำดับที่สั่ง แท็บที่ไม่มีสิทธิ์ขายได้ `tab_replaced`
  */
 export function saveCart(database: DeviceDatabase, cart: Cart): Promise<void> {
-  const { lines, channel, discount, approval } = cart;
   return withLocalErrors(() =>
     database.transaction('rw', database.state, async () => {
       await database.requireSaleTab();
-      await database.writeState('cart', lines);
-      await database.writeState('cartChannel', channel);
-      await database.writeState('cartDiscount', { discount, approval });
+      await writeCart(database, cart);
     }),
   );
 }
@@ -22,15 +42,7 @@ export function readCart(database: DeviceDatabase): Promise<Cart> {
   return withLocalErrors(() =>
     database.transaction('r', database.state, async () => {
       await database.requireDevice();
-      const saved = await database.readState('cartDiscount');
-      const lines = (await database.readState('cart')) ?? [];
-      return {
-        lines,
-        channel: (await database.readState('cartChannel')) ?? 'takeaway',
-        // แอปรุ่นก่อนล้างบิลโดยไม่ล้างส่วนลด บิลถัดไปต้องไม่ถูกลดตาม
-        discount: (lines.length > 0 && saved?.discount) || null,
-        approval: saved?.approval ?? null,
-      };
+      return readCartRows(database);
     }),
   );
 }

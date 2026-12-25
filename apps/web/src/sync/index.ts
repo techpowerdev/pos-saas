@@ -1,5 +1,5 @@
 export { isBrowserSafe } from './browser.ts';
-export { readCart, saveCart } from './cart.ts';
+export { EMPTY_CART, readCart, saveCart } from './cart.ts';
 export { type OfflineState, readSyncStatus, type SyncStatus } from './contact.ts';
 export type {
   Cart,
@@ -9,6 +9,7 @@ export type {
   DeviceAccess,
   DeviceDatabase,
   EnrolledDevice,
+  HeldBill,
   IssuedDocument,
   NewOperation,
   OpenShift,
@@ -23,7 +24,15 @@ export {
   readDeviceAccess,
   saveDeviceProfile,
 } from './device-access.ts';
+export { newDiscard } from './discard-operation.ts';
 export { recordWithDocument } from './document-number.ts';
+export {
+  discardHeldBill,
+  holdBill,
+  MAX_HELD_BILLS,
+  readHeldBills,
+  recallBill,
+} from './held-bills.ts';
 export { LocalError, type LocalErrorCode } from './local-error.ts';
 export { countPending, readPending, recordOperations } from './operations.ts';
 export type { OwnerConnection } from './quarantine-client.ts';
@@ -49,5 +58,6 @@ export {
 } from './stock.ts';
 export { startSync, syncNow } from './sync-loop.ts';
 export { SyncPill } from './sync-pill.tsx';
+export { useHeldBills } from './use-held-bills.ts';
 export { useSaleTab } from './use-sale-tab.ts';
 export { useSyncStatus } from './use-sync-status.ts';

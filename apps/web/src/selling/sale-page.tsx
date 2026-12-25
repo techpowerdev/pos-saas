@@ -15,7 +15,15 @@ import {
   type CartLine,
   type CartModifier,
   type DeviceDatabase,
+  discardHeldBill,
+  type HeldBill,
+  holdBill,
   type LocalErrorCode,
+  MAX_HELD_BILLS,
+  type NewOperation,
+  newDiscard,
+  recallBill,
+  useHeldBills,
   useLocalStock,
   useSyncStatus,
 } from '../sync/index.ts';
@@ -38,13 +46,16 @@ import {
 } from './catalog.ts';
 import { type AskOwner, calculateCart, needsApproval, type Seller } from './discount.ts';
 import { DiscountDialog } from './discount-dialog.tsx';
+import { heldTotal, newHeldBill } from './held-bill.ts';
+import { DiscardDialog, HeldBar, HeldBillsDialog, SwitchFailedDialog } from './held-bills.tsx';
 import { OfflineLock, OfflineNotice } from './offline-limit.tsx';
 import { OptionsDialog } from './options-dialog.tsx';
 import { ProductGrid } from './product-grid.tsx';
 import styles from './sale.module.css';
 import type { CameraMode } from './scan.ts';
 import { lowOnHand, type OnHandByProduct, oversoldOnHand, oversoldText } from './stock.ts';
-import { useSavedCart } from './use-saved-cart.ts';
+import { useBillSwitch } from './use-bill-switch.ts';
+import { replaceCart, useSavedCart } from './use-saved-cart.ts';
 import { useScanner } from './use-scanner.ts';
 import { WeightDialog } from './weight-dialog.tsx';
 
@@ -75,6 +86,9 @@ type Popup =
   | { name: 'discount'; lineId: number | null; scanRejected: boolean }
   /** หน้าใส่ PIN เจ้าของเปิดอยู่ก่อนรับเงิน */
   | { name: 'approval' }
+  | { name: 'held' }
+  /** `operation` สร้างตอนเปิดหน้าต่าง ลองลบซ้ำจึงได้ประวัติเดียว */
+  | { name: 'discard'; bill: HeldBill; totalSatang: number; operation: NewOperation }
   | { name: 'unknown-code'; code: string }
   | { name: 'payment' };
 
@@ -85,6 +99,8 @@ type Sale = {
   beforeRemove: Cart | null;
   /** สินค้าที่เพิ่งใส่บิล แถวของมันอาจอยู่นอกจอ จึงเตือนขายเกินในแถบข้อความด้วย */
   lastAdded: Product | null;
+  /** บิลที่เพิ่งพัก ย้อนกลับคือเรียกบิลนี้กลับมา หายเมื่อเริ่มบิลใหม่ */
+  justHeld?: string;
 };
 
 const NO_PRODUCTS: OnHandByProduct = new Map();
@@ -124,6 +140,17 @@ export function SalePage(props: SalePageProps) {
   const [category, setCategory] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const search = useRef<HTMLInputElement>(null);
+
+  const billSwitch = useBillSwitch(database, onTabReplaced);
+  const { isRunningNow } = billSwitch;
+  const heldBills = useHeldBills(database);
+  /** ระหว่างพักหรือเรียกบิล บิลบนจอกำลังจะถูกแทน การแก้ตอนนี้จะหาย จึงไม่รับ */
+  const updateSale = useCallback(
+    (update: Sale | ((now: Sale) => Sale)) => {
+      if (!isRunningNow()) setSale(update);
+    },
+    [isRunningNow],
+  );
 
   const { cart } = sale;
   const { lines, channel, discount } = cart;
@@ -173,13 +200,13 @@ export function SalePage(props: SalePageProps) {
   /** ข้อความเดิมหายเมื่อบิลเปลี่ยน การย้อนกลับจึงคืนบิลก่อนลบได้ตรง ๆ โดยไม่ทับของที่เพิ่มทีหลัง */
   const change = useCallback(
     (update: (lines: Lines) => Lines) =>
-      setSale((now) => ({
+      updateSale((now) => ({
         cart: replaceLines(now.cart, update(now.cart.lines)),
         message: null,
         beforeRemove: null,
         lastAdded: null,
       })),
-    [],
+    [updateSale],
   );
   const add = useCallback(
     (
@@ -187,18 +214,18 @@ export function SalePage(props: SalePageProps) {
       qtyMilli: number,
       { modifiers, message = null }: { modifiers?: CartModifier[]; message?: string | null } = {},
     ) =>
-      setSale(({ cart }) => ({
+      updateSale(({ cart }) => ({
         cart: replaceLines(cart, addToCart(cart.lines, product, qtyMilli, modifiers)),
         message,
         beforeRemove: null,
         lastAdded: product,
       })),
-    [],
+    [updateSale],
   );
   const say = (message: string) =>
-    setSale((now) => ({ cart: now.cart, message, beforeRemove: null, lastAdded: null }));
+    updateSale((now) => ({ cart: now.cart, message, beforeRemove: null, lastAdded: null }));
   const undo = () =>
-    setSale((now) =>
+    updateSale((now) =>
       now.beforeRemove
         ? { cart: now.beforeRemove, message: null, beforeRemove: null, lastAdded: null }
         : now,
@@ -227,14 +254,59 @@ export function SalePage(props: SalePageProps) {
     const approved = await approve(wanted);
     if (!approved) return;
     setPopup(null);
-    setSale({ cart: approved, message: null, beforeRemove: null, lastAdded: null });
+    updateSale({ cart: approved, message: null, beforeRemove: null, lastAdded: null });
   };
   const startPayment = async () => {
     if (!isApprovalMissing) return setPopup({ name: 'payment' });
     setPopup({ name: 'approval' });
     const approved = await approve(cart);
-    if (approved) setSale((now) => ({ ...now, cart: approved }));
+    if (approved) updateSale((now) => ({ ...now, cart: approved }));
     setPopup(approved && { name: 'payment' });
+  };
+
+  const showCart = (cart: Cart, message: string | null, justHeld?: string) => {
+    setSale({ cart, message, beforeRemove: null, lastAdded: null, ...(justHeld && { justHeld }) });
+    setPopup(null);
+    setView('products');
+  };
+  const hold = () => {
+    if (heldBills && heldBills.length >= MAX_HELD_BILLS) {
+      return say(`พักได้ไม่เกิน ${MAX_HELD_BILLS} บิล ขายต่อหรือลบบิลเก่าก่อน`);
+    }
+    const bill = newHeldBill(cart);
+    const total = heldTotal(bill);
+    void billSwitch.run({
+      name: 'hold',
+      work: () => replaceCart(database, () => holdBill(database, bill)),
+      isDone: (held) => held.some(({ id }) => id === bill.id),
+      onDone: (next) =>
+        showCart(next, `พักบิล ${total === null ? '' : `${formatBaht(total)} `}แล้ว`, bill.id),
+    });
+  };
+  const recall = (id: string) => {
+    const current = lines.length > 0 ? newHeldBill(cart) : null;
+    void billSwitch.run({
+      name: 'recall',
+      work: () => replaceCart(database, () => recallBill(database, id, current)),
+      isDone: (held) => held.every((bill) => bill.id !== id),
+      onDone: (next) => showCart(next, current ? 'พักบิลที่ทำอยู่แทนแล้ว' : null),
+    });
+  };
+  const discard = ({ bill, totalSatang, operation }: Popup & { name: 'discard' }) => {
+    void billSwitch.run({
+      name: 'discard',
+      work: () => discardHeldBill(database, operation),
+      isDone: (held) => held.every(({ id }) => id !== bill.id),
+      onDone: () => {
+        setPopup(heldBills?.some(({ id }) => id !== bill.id) ? { name: 'held' } : null);
+        setSale((now) => ({
+          cart: now.cart,
+          message: `ลบบิลที่พักไว้ ${formatBaht(totalSatang)} แล้ว`,
+          beforeRemove: null,
+          lastAdded: null,
+        }));
+      },
+    });
   };
 
   const pick = useCallback(
@@ -253,13 +325,16 @@ export function SalePage(props: SalePageProps) {
   const isFilling =
     popup?.name === 'weight' || popup?.name === 'options' || popup?.name === 'discount';
   const isApproving = popup?.name === 'approval';
+  /** กำลังเปลี่ยนบิล หรือมีเรื่องที่ต้องตอบก่อน */
+  const isDeciding =
+    popup?.name === 'discard' || billSwitch.failure !== null || billSwitch.isRunning;
   /** `null` คือลดทั้งบิล `undefined` คือแถวนั้นไม่อยู่ในบิลแล้ว */
   const discountedLine =
     popup?.name === 'discount' && popup.lineId !== null
       ? lines.find(({ id }) => id === popup.lineId)
       : null;
   const scan = (code: string) => {
-    if (isLocked || isApproving) return;
+    if (isLocked || isApproving || isDeciding) return;
     if (isFilling) return setPopup({ ...popup, scanRejected: true });
     const product = findByBarcode(catalog, code);
     if (!product) return setPopup({ name: 'unknown-code', code });
@@ -269,11 +344,11 @@ export function SalePage(props: SalePageProps) {
     add(product, 1000, { message: `สแกนแล้ว: ${product.name}` });
   };
   const askToScanAgain = () => {
-    if (isLocked || isApproving) return;
+    if (isLocked || isApproving || isDeciding) return;
     if (isFilling) return setPopup({ ...popup, scanRejected: true });
     setPopup(null);
     // บิลไม่เปลี่ยน รายการที่เพิ่งลบจึงยังย้อนกลับได้
-    setSale((now) => ({
+    updateSale((now) => ({
       ...now,
       message: 'อ่านบาร์โค้ดไม่ครบ ไม่ได้ใส่บิล สแกนอีกครั้ง',
       lastAdded: null,
@@ -282,6 +357,7 @@ export function SalePage(props: SalePageProps) {
   useScanner({ onScan: scan, onIncomplete: askToScanAgain });
   let cameraMode: CameraMode = 'normal';
   if (popup) cameraMode = isFilling || isApproving ? 'paused' : 'after-current';
+  if (isDeciding) cameraMode = 'paused';
 
   const clearSearch = () => {
     setQuery('');
@@ -302,8 +378,10 @@ export function SalePage(props: SalePageProps) {
     // ตอนแตะเอาคำเตือนขึ้นก่อน เพราะมือถือแสดงบรรทัดเดียวและตัดท้ายชื่อที่ยาว
     message = message ? `${message} ${warning}` : `${warning}: ${lastAdded.name}`;
   }
-  const snack: Snack | null =
-    message === null ? null : { message, ...(sale.beforeRemove && { onUndo: undo }) };
+  const { justHeld } = sale;
+  let onUndo = sale.beforeRemove ? undo : null;
+  if (justHeld) onUndo = () => recall(justHeld);
+  const snack: Snack | null = message === null ? null : { message, ...(onUndo && { onUndo }) };
   // อยู่ตั้งแต่บิลว่าง ถ้าเพิ่งโผล่มาตอนใส่ชิ้นแรก การแตะสินค้ารัว ๆ จะไปโดนปุ่มนี้
   const openBill = (
     <div className={`${styles.wideButton} ${styles.openBill} ${styles.phoneOnly}`}>
@@ -326,7 +404,55 @@ export function SalePage(props: SalePageProps) {
     </div>
   );
 
-  if (isLocked) return <OfflineLock status={status} />;
+  const heldBar = <HeldBar bills={heldBills} onOpen={() => setPopup({ name: 'held' })} />;
+  const heldDialogs = (
+    <>
+      {popup?.name === 'held' && heldBills && (
+        <HeldBillsDialog
+          bills={heldBills}
+          hasCart={lines.length > 0}
+          isBusy={billSwitch.isRunning}
+          onRecall={({ id }) => recall(id)}
+          onDiscard={(bill, totalSatang) => {
+            const operation = newDiscard(bill.id, {
+              staffId: seller.id,
+              itemCount: piecesInCart(bill.lines),
+              totalSatang,
+            });
+            setPopup({ name: 'discard', bill, totalSatang, operation });
+          }}
+          onClose={() => setPopup(null)}
+        />
+      )}
+      {popup?.name === 'discard' && (
+        <DiscardDialog
+          bill={popup.bill}
+          totalSatang={popup.totalSatang}
+          isBusy={billSwitch.isRunning}
+          onConfirm={() => discard(popup)}
+          onClose={() => {
+            if (!isRunningNow()) setPopup({ name: 'held' });
+          }}
+        />
+      )}
+      {billSwitch.failure && (
+        <SwitchFailedDialog
+          failure={billSwitch.failure}
+          isBusy={billSwitch.isRunning}
+          onClose={billSwitch.closeFailure}
+        />
+      )}
+    </>
+  );
+
+  if (isLocked) {
+    return (
+      <>
+        <OfflineLock status={status}>{heldBar}</OfflineLock>
+        {heldDialogs}
+      </>
+    );
+  }
   return (
     <div className={styles.frame}>
       {status && status.offline.level !== 'ok' && <OfflineNotice status={status} />}
@@ -361,6 +487,7 @@ export function SalePage(props: SalePageProps) {
               </div>
               <IconButton icon="scan" label="สแกนด้วยกล้อง" onClick={() => setView('scan')} />
             </div>
+            {heldBar}
             {catalog.categories.length > 0 && (
               <fieldset className={styles.categories}>
                 <legend className={styles.srOnly}>หมวดสินค้า</legend>
@@ -401,11 +528,15 @@ export function SalePage(props: SalePageProps) {
           warning={warning}
           onBack={() => setView('products')}
           onChannel={(next) =>
-            setSale((now) => ({ ...now, cart: { ...now.cart, channel: next }, beforeRemove: null }))
+            updateSale((now) => ({
+              ...now,
+              cart: { ...now.cart, channel: next },
+              beforeRemove: null,
+            }))
           }
           onQuantity={(id, qtyMilli) => change((now) => setQuantity(now, id, qtyMilli))}
           onRemove={(line) =>
-            setSale((now) => ({
+            updateSale((now) => ({
               cart: replaceLines(now.cart, removeLine(now.cart.lines, line.id)),
               message: `ลบ ${line.name} แล้ว`,
               beforeRemove: now.cart,
@@ -418,10 +549,13 @@ export function SalePage(props: SalePageProps) {
             setPopup({ name: 'discount', lineId: line?.id ?? null, scanRejected: false })
           }
           onClearDiscount={() =>
-            setSale((now) => ({ ...now, cart: { ...now.cart, discount: null, approval: null } }))
+            updateSale((now) => ({ ...now, cart: { ...now.cart, discount: null, approval: null } }))
           }
+          onHold={hold}
+          isBusy={billSwitch.isRunning}
           onPay={startPayment}
         />
+        {heldDialogs}
         {popup?.name === 'discount' && discountedLine !== undefined && vatRateBp !== undefined && (
           <DiscountDialog
             cart={cart}

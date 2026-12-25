@@ -119,6 +119,13 @@ type CartDiscount = {
 /** บิลที่ทำอยู่ */
 export type Cart = CartDiscount & { lines: readonly CartLine[]; channel: CartChannel };
 
+/** บิลที่พักไว้ เก็บเหมือนบิลที่ทำอยู่ทุกช่อง รวมการอนุมัติส่วนลด */
+export type HeldBill = Cart & {
+  id: string;
+  /** แบบ ISO 8601 */
+  heldAt: string;
+};
+
 /** ยอดคงเหลือชุดล่าสุดจากเซิร์ฟเวอร์ รวมงานของเครื่องนี้ถึงลำดับ `lastSeq` แล้ว (ADR D1-01) */
 export type StockSnapshot = Pick<StockPull, 'serverTime' | 'lastSeq'> & {
   /** หน่วย 1/1000 ตามรหัสสินค้า ไม่มีคือ 0 */
@@ -141,6 +148,8 @@ type State = {
   stock: StockSnapshot;
   /** บิลที่ทำอยู่ งานปิดบิลต้องล้างใน transaction เดียวกับที่บันทึกบิล ไม่งั้นบิลที่จ่ายแล้วกลับมาให้ขายซ้ำ */
   cart: readonly CartLine[];
+  /** บิลที่พักเรียงจากเก่าสุด อยู่ในเครื่องนี้เท่านั้น ปิดกะไม่ได้จนกว่าจะว่าง */
+  heldBills: readonly HeldBill[];
   /** เลขล่าสุดที่ออกแล้วของแต่ละชุดเลข */
   docNumbers: Record<string, number>;
   /** แท็บที่ขายอยู่ การเขียนที่เกี่ยวกับบิลต้องตรวจด้วย `requireSaleTab` */
