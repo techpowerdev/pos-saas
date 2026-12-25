@@ -76,6 +76,10 @@ function discountSatang(discount: Discount | undefined, base: number, field: str
   return Math.min(multiplyDivide(base, discount.bp, FULL_RATE_BP), base);
 }
 
+/** VAT ที่รวมอยู่ในยอด `null` คือร้านไม่จด VAT */
+export const vatInGross = (grossSatang: number, vatRateBp: number | null): number =>
+  vatRateBp === null ? 0 : multiplyDivide(grossSatang, vatRateBp, FULL_RATE_BP + vatRateBp);
+
 /** ถอด VAT ครั้งเดียวจากยอดรวมของรายการที่มี VAT ใช้ร่วมกันทั้งบิลและยอดคืนเงิน */
 export function taxTotals(
   lines: readonly Pick<BillLine, 'netSatang' | 'taxCategory'>[],
@@ -88,7 +92,7 @@ export function taxTotals(
   return {
     vatableGrossSatang,
     exemptSatang: netOf('exempt'),
-    vatSatang: multiplyDivide(vatableGrossSatang, vatRateBp, FULL_RATE_BP + vatRateBp),
+    vatSatang: vatInGross(vatableGrossSatang, vatRateBp),
   };
 }
 

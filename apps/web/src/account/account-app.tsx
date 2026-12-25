@@ -20,6 +20,7 @@ import { useOwnerApproval } from './owner-approval.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
 import { PromptpayPage } from './promptpay-page.tsx';
 import { QuarantineTab, useQuarantineCount } from './quarantine-tab.tsx';
+import { ReportTab } from './report-tab.tsx';
 import { Screen } from './screen.tsx';
 import { StaffPage } from './staff-page.tsx';
 import { ROLE_NAMES } from './texts.ts';
@@ -393,7 +394,15 @@ type OwnerPagesProps = {
 };
 
 type Tab =
-  'sale' | 'catalog' | 'shift' | 'devices' | 'staff' | 'promptpay' | 'quarantine' | 'membership';
+  | 'sale'
+  | 'catalog'
+  | 'shift'
+  | 'report'
+  | 'devices'
+  | 'staff'
+  | 'promptpay'
+  | 'quarantine'
+  | 'membership';
 
 function OwnerPages(props: OwnerPagesProps) {
   const { title, detail, currentDeviceId, onEnded, onStaffChanged, online } = props;
@@ -407,6 +416,7 @@ function OwnerPages(props: OwnerPagesProps) {
     ...(currentDeviceId ? [['shift', 'กะ'] satisfies [Tab, string]] : []),
     ...(online
       ? ([
+          ['report', 'รายงาน'],
           ['devices', 'เครื่องขาย'],
           ['staff', 'พนักงาน'],
           ['promptpay', 'พร้อมเพย์'],
@@ -455,6 +465,7 @@ function OwnerPages(props: OwnerPagesProps) {
           leave={leave}
         />
       )}
+      {tab === 'report' && <ReportTab onEnded={onEnded} />}
       {tab === 'devices' && (
         <DevicesPage currentDeviceId={currentDeviceId} onEnded={onEnded} onEnrolled={onEnded} />
       )}

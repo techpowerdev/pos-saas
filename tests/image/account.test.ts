@@ -856,6 +856,7 @@ describe('ใครเรียก API ไหนได้', () => {
       `/v1/operator/shops/${shop.shopId}/payments/${shop.paymentId}/void`,
       { reason: 'ทดสอบ' },
     ],
+    'GET /v1/reports/sales': (shop) => [`/v1/reports/sales?period=today&shop_id=${shop.shopId}`],
     'GET /v1/audit-logs': (shop) => [
       `/v1/audit-logs?from=${today()}&shop_id=${shop.shopId}&staff_id=${shop.ownerId}`,
     ],

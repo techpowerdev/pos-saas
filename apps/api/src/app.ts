@@ -10,6 +10,7 @@ import {
   registerJsonFormat,
   registerSecurity,
 } from './platform/index.ts';
+import { registerReports } from './shift-report/index.ts';
 import { registerSync } from './sync/index.ts';
 
 type AppOptions = Omit<AccountOptions, 'sendSms'> & {
@@ -53,6 +54,7 @@ export function createApp(options: AppOptions): FastifyInstance {
   registerAccount(app, { ...account, sendSms: sendSms ?? logSms(app.log) });
   registerSync(app, account.database);
   registerCatalog(app, account.database);
+  registerReports(app, account.database);
   if (webDir) app.register(fastifyStatic, { root: webDir });
   return app;
 }
