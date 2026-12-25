@@ -17,6 +17,10 @@ export type ApprovalRequest = {
   title: string;
   /** ไม่ใส่เมื่อเรื่องนั้นไม่เกี่ยวกับเงิน */
   amountSatang?: number;
+  /** ไม่รับ PIN จากแป้นพิมพ์ ใช้ในหน้าที่มีเครื่องสแกน เพราะเครื่องสแกนพิมพ์เลขบาร์โค้ดเป็น PIN ได้ */
+  touchOnly?: boolean;
+  /** ยกเลิกแล้วหน้าต่างปิดและถือว่าไม่อนุมัติ */
+  signal?: AbortSignal;
 };
 export type Approval = { approvedBy: string; approvedAt: string };
 
@@ -46,6 +50,7 @@ export function useOwnerApproval() {
       };
       latest.current = { id, request, finish };
       setPending(latest.current);
+      request.signal?.addEventListener('abort', () => finish(null));
     });
   // ออกจากหน้าที่ขอแล้วถือว่าไม่อนุมัติ
   useEffect(() => () => latest.current?.finish(null), []);
@@ -82,6 +87,7 @@ function ApprovalDialog({ request, onFinish }: ApprovalDialogProps) {
 
   const entry = usePinEntry({
     person: owner,
+    keyboard: !request.touchOnly,
     onPin: async (pin) => {
       if (!owner) return null;
       const result = await checkOwnerPin(owner, pin);
@@ -95,7 +101,7 @@ function ApprovalDialog({ request, onFinish }: ApprovalDialogProps) {
   });
 
   return (
-    <Dialog title="ให้เจ้าของใส่ PIN" onClose={() => onFinish(null)}>
+    <Dialog title="ให้เจ้าของใส่ PIN" guardBehind onClose={() => onFinish(null)}>
       <p ref={subject} tabIndex={-1} className={styles.approval}>
         <span>{request.title}</span>
         {request.amountSatang !== undefined && (

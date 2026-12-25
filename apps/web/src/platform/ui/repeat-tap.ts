@@ -11,7 +11,7 @@ const isRepeat = (first: Tap, next: Tap) =>
   Math.hypot(next.clientX - first.clientX, next.clientY - first.clientY) < REPEAT_DISTANCE_PX;
 
 /**
- * แตะซ้ำเร็ว ๆ บนปุ่มที่เปลี่ยนจอหรือปิดหน้าต่าง ต้องไม่ไปกดสิ่งที่ขึ้นมาแทน
+ * แตะซ้ำเร็ว ๆ บนปุ่มที่เปลี่ยนจอ หรือเปิดปิดหน้าต่าง ต้องไม่ไปกดสิ่งที่ขึ้นมาแทน
  * นับใหม่ทุกครั้งที่แตะซ้ำ ที่เดิมจึงรับการแตะเมื่อหยุดแตะครบเวลาแล้ว
  */
 export function ignoreRepeatTap(tap: Tap): void {

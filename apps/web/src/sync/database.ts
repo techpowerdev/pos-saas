@@ -1,5 +1,7 @@
 import type {
   DeviceProfile,
+  Discount,
+  DiscountTotals,
   DocType,
   OrderCreate,
   PullResponse,
@@ -93,13 +95,29 @@ export type CartLine = Pick<Row<'products'>, 'name' | 'sellBy' | 'unitName' | 't
   modifiersSatang: number;
   /** หน่วย 1/1000 เช่น 1 ชิ้นคือ 1000 */
   qtyMilli: number;
+  /** สิ่งที่คนขายใส่ ไม่ใช่ยอดที่คิดแล้ว ไม่มีคือไม่ลด */
+  discount?: Discount;
 };
 
 /** กลับบ้านหรือกินที่ร้าน ใช้เฉพาะร้านที่ใช้เลขคิว */
 export type CartChannel = Extract<OrderCreate['channel'], 'takeaway' | 'dine_in'>;
 
+/** เจ้าของอนุมัติส่วนลดของบิลที่มียอดเท่านี้ */
+export type DiscountApproval = DiscountTotals & {
+  approvedBy: string;
+  /** แบบ ISO 8601 */
+  approvedAt: string;
+};
+
+type CartDiscount = {
+  /** ส่วนลดทั้งบิล */
+  discount: Discount | null;
+  /** ใช้ได้กับบิลที่เจ้าของเห็นเท่านั้น บิลเปลี่ยนแล้วต้องล้าง */
+  approval: DiscountApproval | null;
+};
+
 /** บิลที่ทำอยู่ */
-export type Cart = { lines: readonly CartLine[]; channel: CartChannel };
+export type Cart = CartDiscount & { lines: readonly CartLine[]; channel: CartChannel };
 
 /** ยอดคงเหลือชุดล่าสุดจากเซิร์ฟเวอร์ รวมงานของเครื่องนี้ถึงลำดับ `lastSeq` แล้ว (ADR D1-01) */
 export type StockSnapshot = Pick<StockPull, 'serverTime' | 'lastSeq'> & {
@@ -129,6 +147,8 @@ type State = {
   saleTab: string;
   /** ของบิลใน `cart` ต้องล้างพร้อมกัน */
   cartChannel: CartChannel;
+  /** ของบิลใน `cart` ต้องล้างพร้อมกัน */
+  cartDiscount: CartDiscount;
   /** ไม่มีคือยังไม่เปิดกะ */
   shift: OpenShift;
   /** เลขคิวล่าสุดของแต่ละวันที่ขาย วันที่ใช้ล่าสุดอยู่ก่อน */

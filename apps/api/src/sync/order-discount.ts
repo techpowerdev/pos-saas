@@ -1,4 +1,4 @@
-import { exceedsDiscountCap, formatDocumentNo, type OrderCreate } from '@pos/core';
+import { discountTotals, exceedsDiscountCap, formatDocumentNo, type OrderCreate } from '@pos/core';
 import { audit, readShopSettings } from '../account/index.ts';
 import type { ShopTransaction } from '../platform/index.ts';
 import type { Sender } from './handler.ts';
@@ -20,10 +20,7 @@ export async function auditDiscount(
   orderId: string,
   order: OrderCreate,
 ): Promise<void> {
-  const discountSatang = order.lines.reduce(
-    (total, line) => total + line.lineDiscountSatang,
-    order.billDiscountSatang,
-  );
+  const { discountSatang } = discountTotals(order);
   if (discountSatang === 0) return;
 
   const { rows } = await tx.query<Context>(

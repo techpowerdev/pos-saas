@@ -3,11 +3,14 @@ import { describe, expect, it } from 'vitest';
 import type { CartLine } from '../sync/index.ts';
 import {
   addToCart,
+  EMPTY_CART,
   formatQuantity,
   modifierNames,
   piecesInCart,
   quantityByProduct,
   removeLine,
+  replaceLines,
+  setLineDiscount,
   setQuantity,
 } from './cart.ts';
 import type { Product } from './catalog.ts';
@@ -98,6 +101,32 @@ describe('ตะกร้า', () => {
 
   it('น้ำหนักแสดงทศนิยม 3 ตำแหน่ง', () => {
     expect([850, 1000, 12_345].map(formatQuantity)).toEqual(['0.850', '1.000', '12.345']);
+  });
+
+  it('แถวที่ลดราคาไม่รวมกับชิ้นถัดไป แต่เพิ่มจำนวนในแถวแล้วยังลด', () => {
+    const discount = { type: 'percent', bp: 1000 } as const;
+    const [first] = add([water, 1000]);
+    if (!first) throw new Error('ต้องมีหนึ่งแถว');
+    let lines = setLineDiscount([first], first.id, discount);
+    lines = addToCart(addToCart(lines, water, 1000), water, 1000);
+    expect(lines.map((line) => [line.qtyMilli, line.discount])).toEqual([
+      [1000, discount],
+      [2000, undefined],
+    ]);
+    expect(setQuantity(lines, first.id, 2000)[0]?.discount).toEqual(discount);
+    expect(setLineDiscount(lines, first.id, null)[0]).toEqual(first);
+  });
+
+  it('ลบจนบิลว่างคือบิลใหม่ ไม่มีส่วนลดหรือกินที่ร้านติดมา', () => {
+    const lines = add([water, 1000]);
+    const cart = {
+      ...EMPTY_CART,
+      lines,
+      channel: 'dine_in',
+      discount: { type: 'percent', bp: 1000 },
+    } as const;
+    expect(replaceLines(cart, lines)).toEqual(cart);
+    expect(replaceLines(cart, [])).toEqual(EMPTY_CART);
   });
 
   describe('ตัวเลือก', () => {

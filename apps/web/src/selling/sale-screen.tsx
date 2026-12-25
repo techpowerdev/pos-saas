@@ -14,6 +14,7 @@ import {
   watchShopData,
 } from '../sync/index.ts';
 import { buildCatalog, type Catalog } from './catalog.ts';
+import type { AskOwner, Seller } from './discount.ts';
 import { OpenShiftPage } from './open-shift.tsx';
 import styles from './sale.module.css';
 import { SalePage, type TaxInfo } from './sale-page.tsx';
@@ -56,8 +57,9 @@ async function load(database: DeviceDatabase): Promise<State> {
 
 type SaleScreenProps = {
   database: DeviceDatabase;
-  /** คนที่กำลังขาย */
-  sellerId: string;
+  /** คนที่กำลังขาย เปลี่ยนได้ทั้งที่บิลเดิมค้างอยู่ */
+  seller: Seller;
+  askOwner: AskOwner;
 };
 
 /** หน้าขาย อ่านข้อมูลจากในเครื่องเท่านั้น จึงใช้ได้ตอนไม่มีเน็ต */
@@ -115,7 +117,8 @@ type LoadedSaleProps = SaleScreenProps & {
   onTabReplaced: () => void;
 };
 
-function LoadedSale({ database, sellerId, isResumed, onTabReplaced }: LoadedSaleProps) {
+function LoadedSale(props: LoadedSaleProps) {
+  const { database, isResumed, onTabReplaced, ...person } = props;
   const [state, setState] = useState<State>({ name: 'loading' });
   const [attempt, setAttempt] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: กดลองใหม่คือเริ่มอ่านใหม่ทั้งหมด
@@ -153,7 +156,7 @@ function LoadedSale({ database, sellerId, isResumed, onTabReplaced }: LoadedSale
       return (
         <OpenShiftPage
           database={database}
-          sellerId={sellerId}
+          sellerId={person.seller.id}
           hasCart={shop.savedCart.lines.length > 0}
           onOpened={(opened) =>
             setState((now) => (now.name === 'ready' ? { ...now, shift: opened } : now))
@@ -162,7 +165,7 @@ function LoadedSale({ database, sellerId, isResumed, onTabReplaced }: LoadedSale
         />
       );
     }
-    return <SalePage {...shop} database={database} onTabReplaced={onTabReplaced} />;
+    return <SalePage {...shop} {...person} database={database} onTabReplaced={onTabReplaced} />;
   }
   if (state.name === 'loading') return <Opening />;
   if (state.name === 'failed') return <OpenFailed onRetry={retry} />;

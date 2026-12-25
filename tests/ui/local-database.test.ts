@@ -12,6 +12,8 @@ declare global {
 }
 
 const root = fileURLToPath(new URL('../../apps/web', import.meta.url));
+const EMPTY_CART = { lines: [], channel: 'takeaway', discount: null, approval: null };
+
 let workDir: string;
 let server: PreviewServer | undefined;
 let port = 0;
@@ -370,7 +372,7 @@ describe('บันทึกงาน', () => {
         const database = await storageTest.openCurrentDevice();
         return database && storageTest.readCart(database);
       });
-    expect(await readCart()).toEqual({ lines: [], channel: 'takeaway' });
+    expect(await readCart()).toEqual(EMPTY_CART);
     const pid = await browserProcess();
     const { last, readBack } = await page.evaluate(async () => {
       const database = await storageTest.openCurrentDevice();
@@ -378,6 +380,13 @@ describe('บันทึกงาน', () => {
       const carts = Array.from({ length: 30 }, (_, index) => ({
         lines: [storageTest.testCartLine(index + 1)],
         channel: index % 2 === 0 ? ('takeaway' as const) : ('dine_in' as const),
+        discount: { type: 'amount' as const, satang: index + 1 },
+        approval: {
+          grossSatang: 100,
+          discountSatang: index + 1,
+          approvedBy: 'owner',
+          approvedAt: '2026-12-25T03:00:00.000Z',
+        },
       }));
       const saving = carts.map((cart) => storageTest.saveCart(database, cart));
       // อ่านทันทีโดยไม่รอการบันทึก เหมือนออกจากหน้าขายแล้วกลับเข้ามา
@@ -399,16 +408,17 @@ describe('บันทึกงาน', () => {
       const { enrollDevice, openCurrentDevice, readCart, saveCart, testCartLine } = storageTest;
       const old = await openCurrentDevice();
       if (!old) return null;
-      await saveCart(old, { lines: [testCartLine(1)], channel: 'dine_in' });
+      const cart = { channel: 'dine_in', discount: null, approval: null } as const;
+      await saveCart(old, { ...cart, lines: [testCartLine(1)] });
       const next = await enrollDevice(storageTest.testDevice(2));
-      const code = await saveCart(old, { lines: [testCartLine(2)], channel: 'dine_in' }).catch(
+      const code = await saveCart(old, { ...cart, lines: [testCartLine(2)] }).catch(
         (error) => error.code,
       );
       return { code, next: await readCart(next) };
     });
     expect(result).toEqual({
       code: 'device_replaced',
-      next: { lines: [], channel: 'takeaway' },
+      next: EMPTY_CART,
     });
   });
 
@@ -695,7 +705,12 @@ describe('ออกเลขบิล', () => {
       const database = await openCurrentDevice();
       if (!database) return null;
       const cartLength = async () => (await readCart(database)).lines.length;
-      await saveCart(database, { lines: [testCartLine(1)], channel: 'takeaway' });
+      await saveCart(database, {
+        lines: [testCartLine(1)],
+        channel: 'takeaway',
+        discount: null,
+        approval: null,
+      });
       const bill = { ...testBill(), alsoWrite: () => database.writeState('cart', []) };
       const issue = (request: Parameters<typeof recordWithDocument>[1]) =>
         recordWithDocument(database, request).then(
@@ -717,7 +732,12 @@ describe('ออกเลขบิล', () => {
 
       const first = await issue(bill);
       const afterClose = await cartLength();
-      await saveCart(database, { lines: [testCartLine(2)], channel: 'takeaway' });
+      await saveCart(database, {
+        lines: [testCartLine(2)],
+        channel: 'takeaway',
+        discount: null,
+        approval: null,
+      });
       const again = await issue(bill);
       const other = testBill(bill.opId);
       return {
@@ -860,7 +880,12 @@ describe('ออกเลขบิล', () => {
           const database = await openCurrentDevice();
           if (!database) return null;
           const attempts = [
-            saveCart(database, { lines: [testCartLine(line)], channel: 'takeaway' }),
+            saveCart(database, {
+              lines: [testCartLine(line)],
+              channel: 'takeaway',
+              discount: null,
+              approval: null,
+            }),
             recordWithDocument(database, testBill(id)),
             storageTest.recordOperations(database, [storageTest.testSale(crypto.randomUUID())]),
           ];
