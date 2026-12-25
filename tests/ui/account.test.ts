@@ -956,7 +956,8 @@ describe('สิทธิ์เจ้าของบนเครื่องข�
   it('สิทธิ์หมดอายุแล้วกลับไปหน้าใส่ PIN', async () => {
     await openEnrolled();
     await typePin('482915');
-    await heading('เครื่องขาย').waitFor();
+    // รอให้โหลดเสร็จ ไม่งั้นการโหลดที่ค้างอยู่เจอสิทธิ์หมดอายุก่อนกดเมนู
+    await button('ถอดเครื่อง').waitFor();
     api.me.owner = null;
     await button('พนักงาน').click();
     await heading('ใครกำลังขาย').waitFor();
