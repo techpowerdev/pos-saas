@@ -12,6 +12,8 @@ import { deviceStore } from './device-store.ts';
 import { DevicesPage } from './devices-page.tsx';
 import { ChooseDevice, PairDevice, RevokedDevice } from './enroll.tsx';
 import { LockScreen, type Seller } from './lock-screen.tsx';
+import { MembershipPage } from './membership-page.tsx';
+import { OperatorPage } from './operator-page.tsx';
 import { useOwnerApproval } from './owner-approval.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
 import { PromptpayPage } from './promptpay-page.tsx';
@@ -21,12 +23,14 @@ import { StaffPage } from './staff-page.tsx';
 import { ROLE_NAMES } from './texts.ts';
 import { useDeviceDatabase } from './use-device-database.ts';
 
+type OwnShop = { id: string; name: string };
 type View =
   | { name: 'loading' | 'sign-in' | 'create-shop' | 'revoked' }
   | { name: 'pair'; dataLost: boolean }
   | { name: 'choose-device'; usesFirstPin: boolean }
   | { name: 'failed'; message: string }
-  | { name: 'owner'; shopId: string; shopName: string }
+  | { name: 'owner'; shop: OwnShop; isOperator: boolean }
+  | { name: 'operator'; shop: OwnShop | null }
   | { name: 'device'; profile: DeviceProfile };
 
 /** ตัดสินว่าเปิดแอปแล้วต้องเจอหน้าไหน จากตัวตนที่เซิร์ฟเวอร์เห็น หรือจากที่เครื่องจำไว้ตอนไม่มีเน็ต */
@@ -48,7 +52,8 @@ async function findView(justSignedIn: boolean): Promise<View> {
       if (owner) await api.endOwner();
       return { name: 'pair', dataLost };
     }
-    if (owner?.shop) return { name: 'owner', shopId: owner.shop.id, shopName: owner.shop.name };
+    if (owner?.operator) return { name: 'operator', shop: owner.shop };
+    if (owner?.shop) return { name: 'owner', shop: owner.shop, isOperator: false };
     if (owner) return { name: 'create-shop' };
     return { name: device ? 'revoked' : 'sign-in' };
   } catch (error) {
@@ -79,6 +84,11 @@ export function AccountApp() {
   useEffect(() => {
     start();
   }, [start]);
+
+  const signOut = async () => {
+    await api.endOwner();
+    start();
+  };
 
   // เริ่มใหม่เมื่อเปลี่ยนหน้า เพราะการจับคู่ใหม่เปลี่ยนฐานข้อมูล
   const syncKey = view.name === 'device' ? view.profile.device.id : view.name;
@@ -147,7 +157,7 @@ export function AccountApp() {
     case 'owner':
       return (
         <OwnerPages
-          title={view.shopName}
+          title={view.shop.name}
           detail="เครื่องของเจ้าของ"
           currentDeviceId={null}
           discountCapBp={0}
@@ -155,14 +165,31 @@ export function AccountApp() {
           onEnded={start}
           onStaffChanged={async () => {}}
           online
-          signIn={{ method: 'otp', shopId: view.shopId }}
-          exitLabel="ออกจากระบบ"
-          onExit={async () => {
-            await api.endOwner();
-            start();
-          }}
+          signIn={{ method: 'otp', shopId: view.shop.id }}
+          exitLabel={view.isOperator ? 'กลับหน้าทีมงาน' : 'ออกจากระบบ'}
+          onExit={view.isOperator ? start : signOut}
         />
       );
+    case 'operator': {
+      const { shop } = view;
+      return (
+        <Page
+          title="ค่าสมาชิกของร้าน"
+          detail="หน้าของทีมงาน"
+          exit={<Button onClick={signOut}>ออกจากระบบ</Button>}
+        >
+          <OperatorPage onEnded={start} />
+          <Button
+            variant="plain"
+            onClick={() =>
+              setView(shop ? { name: 'owner', shop, isOperator: true } : { name: 'create-shop' })
+            }
+          >
+            {shop ? `เปิดร้าน ${shop.name}` : 'สมัครร้านของตัวเอง'}
+          </Button>
+        </Page>
+      );
+    }
     case 'device':
       return (
         <DeviceApp
@@ -342,7 +369,7 @@ type OwnerPagesProps = {
   onExit: () => void;
 };
 
-type Tab = 'sale' | 'catalog' | 'devices' | 'staff' | 'promptpay' | 'quarantine';
+type Tab = 'sale' | 'catalog' | 'devices' | 'staff' | 'promptpay' | 'quarantine' | 'membership';
 
 function OwnerPages(props: OwnerPagesProps) {
   const { title, detail, currentDeviceId, onEnded, onStaffChanged, online } = props;
@@ -359,6 +386,7 @@ function OwnerPages(props: OwnerPagesProps) {
           ['staff', 'พนักงาน'],
           ['promptpay', 'พร้อมเพย์'],
           ['quarantine', count > 0 ? `บิลที่ต้องตรวจ (${count})` : 'บิลที่ต้องตรวจ'],
+          ['membership', 'ค่าสมาชิก'],
         ] satisfies [Tab, string][])
       : []),
   ];
@@ -401,6 +429,7 @@ function OwnerPages(props: OwnerPagesProps) {
       )}
       {tab === 'staff' && <StaffPage onEnded={onEnded} onChanged={onStaffChanged} />}
       {tab === 'promptpay' && <PromptpayPage onEnded={onEnded} />}
+      {tab === 'membership' && <MembershipPage onEnded={onEnded} />}
       {tab === 'quarantine' && <QuarantineTab onEnded={onEnded} onCount={setCount} />}
       {leaveDialog}
     </Page>

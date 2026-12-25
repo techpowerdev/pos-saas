@@ -1,12 +1,17 @@
 import {
   type AuditQuery,
   auditPageSchema,
+  type CreateMembershipNotice,
   type CreateShop,
   deviceProfileSchema,
   enrolledSchema,
   enrollmentCodeSchema,
+  membershipSchema,
   meSchema,
+  operatorMembershipsSchema,
+  operatorShopDetailSchema,
   otpChallengeSchema,
+  type RecordMembershipPayment,
   registerListSchema,
   registerSchema,
   type ShopPromptpay,
@@ -125,6 +130,31 @@ export const api = {
   promptpay: async () => (await call(shopPromptpaySchema, 'GET', '/v1/shop/promptpay')).promptpay,
   updatePromptpay: async (promptpay: ShopPromptpay['promptpay']) =>
     (await call(shopPromptpaySchema, 'PUT', '/v1/shop/promptpay', { promptpay })).promptpay,
+  membership: () => call(membershipSchema, 'GET', '/v1/shop/membership'),
+  notifyTransfer: (notice: CreateMembershipNotice) =>
+    call(membershipSchema, 'POST', '/v1/shop/membership/notices', notice),
+  cancelNotice: (id: string) =>
+    call(membershipSchema, 'POST', `/v1/shop/membership/notices/${id}/cancel`),
+  operatorMemberships: (search: string) =>
+    call(
+      operatorMembershipsSchema,
+      'GET',
+      `/v1/operator/memberships?${new URLSearchParams({ search })}`,
+    ),
+  operatorShop: (shopId: string) =>
+    call(operatorShopDetailSchema, 'GET', `/v1/operator/shops/${shopId}`),
+  confirmNotice: (shopId: string, id: string) =>
+    call(operatorShopDetailSchema, 'POST', `/v1/operator/shops/${shopId}/notices/${id}/confirm`),
+  rejectNotice: (shopId: string, id: string, reason: string) =>
+    call(operatorShopDetailSchema, 'POST', `/v1/operator/shops/${shopId}/notices/${id}/reject`, {
+      reason,
+    }),
+  recordPayment: (shopId: string, payment: RecordMembershipPayment) =>
+    call(operatorShopDetailSchema, 'POST', `/v1/operator/shops/${shopId}/payments`, payment),
+  voidPayment: (shopId: string, id: string, reason: string) =>
+    call(operatorShopDetailSchema, 'POST', `/v1/operator/shops/${shopId}/payments/${id}/void`, {
+      reason,
+    }),
   auditLogs: (query: AuditQuery) => {
     const filled = Object.entries(query).filter(([, value]) => value !== undefined);
     const names = toJsonNames(Object.fromEntries(filled)) as Record<string, string>;

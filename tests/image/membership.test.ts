@@ -217,6 +217,12 @@ describe('ทีมงาน', () => {
     });
     expect((await act(shopId, `notices/${notice.id}/confirm`)).body.code).toBe('notice_closed');
     expect(await paidUntil(shopId)).toBe(before);
+
+    const free = { id: randomUUID(), method: 'free', days: 3, note: 'พบเงินทีหลัง' };
+    await act(shopId, 'payments', free);
+    expect((await readMembership(owner)).notice, 'บันทึกเองแล้วไม่เตือนอีก').toBeNull();
+    await act(shopId, `payments/${free.id}/void`, { reason: 'ทดสอบ' });
+    expect((await readMembership(owner)).notice?.status).toBe('rejected');
     expect((await notify(owner, newNotice())).status).toBe(200);
   });
 
@@ -354,6 +360,8 @@ describe('ทีมงาน', () => {
     const visitor = await new Client(server.app).get('/v1/operator/memberships');
     expect(visitor.body.code, 'ให้เข้าใช้ใหม่').toBe('owner_required');
     const code = async () => (await client.get('/v1/operator/memberships')).body.code;
+    const isOperator = async () => (await client.get('/v1/me')).body.owner.operator;
+    expect(await isOperator()).toBe(false);
     expect(await code()).toBe('operator_required');
     server.operatorPhones.push(account);
     expect(await code()).toBeUndefined();
@@ -363,6 +371,7 @@ describe('ทีมงาน', () => {
       [account],
     );
     expect(await code()).toBe('otp_required');
+    expect(await isOperator(), 'แอปเปิดหน้าทีมงานแล้วขอรหัส').toBe(true);
     server.operatorPhones.splice(server.operatorPhones.indexOf(account), 1);
     expect(await code()).toBe('operator_required');
   });

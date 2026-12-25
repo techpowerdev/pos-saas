@@ -127,6 +127,8 @@ export const meSchema = z.object({
       method: z.enum(['otp', 'pin']),
       expiresAt: z.iso.datetime(),
       shop: z.object({ id, name: z.string() }).nullable(),
+      /** เปิดหน้าทีมงานได้ ถ้ายืนยันไว้นานแล้วต้องยืนยันด้วย SMS ใหม่ก่อน */
+      operator: z.boolean(),
     })
     .nullable(),
 });
