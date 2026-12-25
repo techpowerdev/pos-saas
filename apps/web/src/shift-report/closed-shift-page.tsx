@@ -1,7 +1,7 @@
 import type { PaymentAmount } from '@pos/core';
-import { Button, Card, formatBaht } from '../platform/index.ts';
+import { Button, Card, formatBaht, formatQuantity } from '../platform/index.ts';
 import { METHOD_NAMES } from '../selling/index.ts';
-import { type ClosedShift, timeText } from '../sync/index.ts';
+import { type ClosedShift, type OwnerApproval, timeText } from '../sync/index.ts';
 import { CashLines, differenceOf, Line, REASON_LABELS } from './cash-lines.tsx';
 import styles from './shift.module.css';
 
@@ -10,6 +10,18 @@ const OTHER_METHODS = [
   'transfer',
   'card',
 ] as const satisfies PaymentAmount['method'][];
+
+function approvalText(approval: OwnerApproval): { what: string; value: string } {
+  if (approval.type === 'discount') {
+    const { documentNo, discountSatang } = approval;
+    return { what: `ส่วนลดบิล ${documentNo ?? ''}`.trim(), value: formatBaht(discountSatang) };
+  }
+  const { product, qtyMilli } = approval;
+  return {
+    what: `นับสต๊อกใหม่ ${product?.name ?? 'สินค้าที่เลิกขายแล้ว'}`,
+    value: `${formatQuantity(qtyMilli)} ${product?.unitName ?? ''}`.trim(),
+  };
+}
 
 type ClosedShiftPageProps = { closed: ClosedShift; onOpenNew: () => void };
 
@@ -70,13 +82,16 @@ export function ClosedShiftPage({ closed, onOpenNew }: ClosedShiftPageProps) {
         </h2>
         {approvals.length > 0 && (
           <dl className={styles.lines}>
-            {approvals.map(({ opId, at, documentNo, approverName, discountSatang }) => (
-              <Line
-                key={opId}
-                label={`${timeText(at, now)} ส่วนลดบิล ${documentNo ?? ''} อนุมัติโดย ${approverName ?? 'เจ้าของ'}`}
-                value={formatBaht(discountSatang)}
-              />
-            ))}
+            {approvals.map((approval) => {
+              const { what, value } = approvalText(approval);
+              return (
+                <Line
+                  key={approval.opId}
+                  label={`${timeText(approval.at, now)} ${what} อนุมัติโดย ${approval.approverName ?? 'เจ้าของ'}`}
+                  value={value}
+                />
+              );
+            })}
           </dl>
         )}
       </Card>

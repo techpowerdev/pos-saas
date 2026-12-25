@@ -7,6 +7,7 @@ import { expectAccessible, startWeb } from './web.ts';
 
 const CASHIER_ID = '00000000-0000-4000-8000-000000000012';
 const CASHIER_PIN = '7316';
+const OWNER_PIN = '482915';
 const DAY_MS = 86_400_000;
 
 let web: Awaited<ReturnType<typeof startWeb>>;
@@ -201,6 +202,43 @@ describe.each([true, false])('ปิดกะ (มีเน็ต: %s)', (online
     expect(orders.at(-1)?.payload).toMatchObject({ shiftId: opened[1]?.entityId });
     expect(opened).toHaveLength(2);
   });
+});
+
+it('สรุปแสดง PIN เจ้าของที่ใช้ตอนนับสต๊อกใหม่จากหน้าสินค้า ไม่นับการปรับที่ไม่ใช้ PIN', async () => {
+  await openShop();
+  await setOnline(false);
+  await button('สินค้า').click();
+  await button(/^โซดา/).click();
+  const adjust = async (kind: string, quantity: string) => {
+    await button('รับเข้าหรือปรับยอด').click();
+    await button(kind).click();
+    await page
+      .getByRole('dialog', { name: /^ปรับสต๊อก/ })
+      .getByRole('textbox')
+      .fill(quantity);
+    await button(/^บันทึก/).click();
+  };
+  await adjust('รับเข้า', '5');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await pauseTaps();
+  await adjust('นับใหม่', '1200');
+  const approval = page.getByRole('dialog', { name: 'ให้เจ้าของใส่ PIN' });
+  await approval.waitFor();
+  await pauseTaps();
+  for (const digit of OWNER_PIN) {
+    await approval.getByRole('button', { name: digit, exact: true }).click();
+  }
+  await expect.poll(async () => (await operations('stock.move')).length).toBe(2);
+  await pauseTaps();
+  await goToShift();
+  await count({ 'ธนบัตร 1,000': 1 });
+  await page.getByText('ครบพอดี').waitFor();
+  await pauseTaps();
+  await closeButton().click();
+  await heading('ปิดกะแล้ว').waitFor();
+  const text = await main();
+  expect(text).toContain('ใช้ PIN เจ้าของ 1 ครั้ง');
+  expect(text).toMatch(/นับสต๊อกใหม่ โซดา อนุมัติโดย เจ้าของสมมติ\s+1,200 ชิ้น/);
 });
 
 it('เครื่องที่ไม่ได้ต่อเน็ตเกิน 14 วันยังปิดกะได้', async () => {

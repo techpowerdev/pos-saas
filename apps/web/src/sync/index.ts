@@ -49,6 +49,7 @@ export {
   type CountResult,
   closeShift,
   confirmCount,
+  type OwnerApproval,
   readClosedShift,
   readLatestClosedShift,
   type ShiftReport,

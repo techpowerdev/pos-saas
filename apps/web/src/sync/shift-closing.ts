@@ -8,6 +8,7 @@ import {
   type ShiftSales,
   shiftCloseSchema,
   shiftOpenSchema,
+  stockMoveSchema,
   sumShiftSales,
 } from '@pos/core';
 import { readPaymentRows } from './cart.ts';
@@ -17,17 +18,27 @@ import { addOperations } from './operations.ts';
 import { lastShiftClose, openShiftSeq } from './shift.ts';
 import { newShiftClose, type ShiftClosing } from './shift-close.ts';
 
-/** การใช้ PIN เจ้าของหนึ่งครั้ง ตอนนี้มีเรื่องเดียวคือส่วนลดเกินเพดาน */
+/** การใช้ PIN เจ้าของหนึ่งครั้ง งานใหม่ที่ให้เจ้าของอนุมัติต้องเพิ่มที่นี่และใน `buildReport` */
 export type OwnerApproval = {
   opId: string;
   /** แบบ ISO 8601 */
   at: string;
-  /** `null` เมื่อไม่รู้เลข */
-  documentNo: string | null;
   /** `null` เมื่อไม่มีชื่อในเครื่องแล้ว */
   approverName: string | null;
-  discountSatang: number;
-};
+} & (
+  | {
+      type: 'discount';
+      /** `null` เมื่อไม่รู้เลข */
+      documentNo: string | null;
+      discountSatang: number;
+    }
+  | {
+      type: 'stock_count';
+      /** `null` เมื่อไม่มีสินค้านี้ในเครื่องแล้ว */
+      product: { name: string; unitName: string } | null;
+      qtyMilli: number;
+    }
+);
 
 /** ยอดของกะที่คิดจากงานในเครื่อง */
 export type ShiftReport = {
@@ -49,6 +60,24 @@ async function nameOf(database: DeviceDatabase, staffId: string): Promise<string
   return (await database.staff.get(staffId))?.name ?? null;
 }
 
+/** `null` คือไม่ได้ให้เจ้าของอนุมัติ งานที่อ่านไม่ได้ก็ข้าม เพราะไม่เกี่ยวกับเงิน จึงไม่ควรกันการปิดกะ */
+async function stockApproval(
+  database: DeviceDatabase,
+  { opId, occurredAt, payload }: Operation,
+): Promise<OwnerApproval | null> {
+  const move = stockMoveSchema.safeParse(payload).data;
+  if (!move?.approvedBy) return null;
+  const product = await database.products.get(move.productId);
+  return {
+    type: 'stock_count',
+    opId,
+    at: occurredAt,
+    approverName: await nameOf(database, move.approvedBy),
+    product: product ? { name: product.name, unitName: product.unitName } : null,
+    qtyMilli: move.qtyMilli,
+  };
+}
+
 /**
  * รวมบิลทุกใบของกะ ทั้งที่ยังไม่ส่งและที่ถูกกัก เพราะเงินอยู่ในลิ้นชักแล้ว (ADR D2-01)
  * บิลที่อ่านไม่ได้แม้ใบเดียวทำให้ยอดผิด จึงหยุดแทนการเดา
@@ -61,21 +90,28 @@ async function buildReport(
   const operations = await database.operations
     .where('seq')
     .between(await openShiftSeq(database, shift.id), beforeSeq, false, false)
-    .filter(({ type }) => type === 'order.create')
+    .filter(({ type }) => type === 'order.create' || type === 'stock.move')
     .toArray();
   const orders: OrderCreate[] = [];
   const approvals: OwnerApproval[] = [];
-  for (const { opId, payload, document } of operations) {
+  for (const operation of operations) {
+    const { opId, type, payload, document } = operation;
+    if (type === 'stock.move') {
+      const approval = await stockApproval(database, operation);
+      if (approval) approvals.push(approval);
+      continue;
+    }
     const { data: order, error } = orderCreateSchema.safeParse(payload);
     if (!order) throw new LocalError('invalid_data', { cause: error });
     if (order.shiftId !== shift.id) continue;
     orders.push(order);
     if (order.discountApprovedBy === null) continue;
     approvals.push({
+      type: 'discount',
       opId,
       at: order.soldAt,
-      documentNo: document ? formatDocumentNo(document.prefix, document.docNo) : null,
       approverName: await nameOf(database, order.discountApprovedBy),
+      documentNo: document ? formatDocumentNo(document.prefix, document.docNo) : null,
       discountSatang: discountTotals(order).discountSatang,
     });
   }
@@ -111,9 +147,9 @@ export function confirmCount(
   database: DeviceDatabase,
   { id, shiftId, countedSatang }: { id: string; shiftId: string; countedSatang: number },
 ): Promise<CountResult> {
-  const { state, operations, staff } = database;
+  const { state, operations, staff, products } = database;
   return withLocalErrors(() =>
-    database.transaction('rw', state, operations, staff, async () => {
+    database.transaction('rw', [state, operations, staff, products], async () => {
       await database.requireSaleTab();
       const report = await buildReport(database, await requireReadyShift(database, shiftId));
       const before = await readCount(database, shiftId);
@@ -156,9 +192,9 @@ function readShiftOperation(
   database: DeviceDatabase,
   find: () => PromiseLike<Operation | undefined>,
 ): Promise<ClosedShift | null> {
-  const { state, operations, staff } = database;
+  const { state, operations, staff, products } = database;
   return withLocalErrors(() =>
-    database.transaction('r', state, operations, staff, async () => {
+    database.transaction('r', [state, operations, staff, products], async () => {
       await database.requireDevice();
       const operation = await find();
       return operation ? describeShift(database, operation) : null;
@@ -180,9 +216,9 @@ export const readLatestClosedShift = (database: DeviceDatabase) =>
  */
 export function closeShift(database: DeviceDatabase, closing: ShiftClosing): Promise<void> {
   const { opId, shiftId, expectedSatang } = closing;
-  const { state, operations, staff } = database;
+  const { state, operations, staff, products } = database;
   return withLocalErrors(() =>
-    database.transaction('rw', state, operations, staff, async () => {
+    database.transaction('rw', [state, operations, staff, products], async () => {
       await database.requireSaleTab();
       if (await operations.get({ opId })) return;
       const shift = await requireReadyShift(database, shiftId);
