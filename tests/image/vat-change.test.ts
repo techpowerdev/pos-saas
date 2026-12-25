@@ -21,6 +21,7 @@ afterAll(server.close);
 const profileUrl = '/v1/shop/tax-profile';
 const changeUrl = '/v1/shop/vat-change';
 const cancelUrl = `${changeUrl}/cancel`;
+const detailsUrl = '/v1/shop/vat-details';
 const day = (ahead: number) => bangkokDate(daysFromNow(ahead));
 const seller = { legalName: 'บริษัท สมมติ จำกัด', taxId: '1234567890121', address: '1 ถนนสมมติ' };
 const otherId = '0000000000001';
@@ -334,5 +335,182 @@ describe('บิลรอบวันเริ่มจด VAT', () => {
       till.shopId,
     ]);
     expect(row).toEqual({ vat: 0 });
+  });
+});
+
+describe('แก้ข้อมูลผู้เสียภาษีของร้านที่จด VAT', () => {
+  const detailLogs = (shopId: string) =>
+    admin(
+      `SELECT actor_staff_id, before, after FROM pos.audit_logs
+       WHERE shop_id = $1 AND action = 'shop.update_vat_details' ORDER BY id`,
+      [shopId],
+    );
+  async function openVatTill() {
+    const till = await openTill();
+    await till.owner.put(changeUrl, start(1));
+    await passDays(till.shopId, 1);
+    return till;
+  }
+
+  it('แก้ทีละช่องหลายครั้งในวันเดียว ช่องอื่นไม่เปลี่ยน และประวัติมีเฉพาะช่องที่แก้', async () => {
+    const till = await openVatTill();
+    const { owner, shopId, staffId } = till;
+    const expected = { ...seller };
+    for (const change of [
+      { address: '2 ถนนใหม่' },
+      { legalName: ' ชื่อใหม่ ' },
+      { taxId: '0-0000-00000-00-1' },
+      { legalName: seller.legalName, address: seller.address },
+    ]) {
+      const reply = await owner.patch(detailsUrl, change);
+      expect(reply.status).toBe(200);
+      Object.assign(expected, change);
+      expected.legalName = expected.legalName.trim();
+      expected.taxId = expected.taxId.replaceAll('-', '');
+      expect(reply.body).toMatchObject({ vatRegistered: true, scheduled: null, ...expected });
+      expect(await profileOf(owner)).toEqual(reply.body);
+      const { profile, vatRateBp } = onDevice(await pull(till), new Date());
+      expect(profile).toMatchObject({ vatRegistered: true, ...expected });
+      expect(vatRateBp).toBe(700);
+    }
+    const rows = await rowCount(shopId);
+    expect((await owner.patch(detailsUrl, expected)).status).toBe(200);
+    expect(await rowCount(shopId)).toBe(rows);
+    const entry = (before: object, after: object) => ({ actor_staff_id: staffId, before, after });
+    expect(await detailLogs(shopId)).toEqual([
+      entry({ address_changed: true }, { address_changed: true }),
+      entry({ legal_name: seller.legalName }, { legal_name: 'ชื่อใหม่' }),
+      entry({ tax_id_end: '0121' }, { tax_id_end: '0001' }),
+      entry(
+        { legal_name: 'ชื่อใหม่', address_changed: true },
+        { legal_name: seller.legalName, address_changed: true },
+      ),
+    ]);
+  });
+
+  it('ไม่รับข้อมูลที่ผิด และไม่รับเมื่อร้านไม่ได้จด VAT ในวันนั้น', async () => {
+    const { owner, shopId } = await openVatShop();
+    const wrong = [
+      ...[{}, { legalName: '' }, { address: ' ' }, { taxId: '' }, { taxId: null }],
+      ...[{ taxId: '1234567890122' }, { address: 'ก'.repeat(501) }, { legalName: 'ก'.repeat(201) }],
+      ...[
+        { address: 'ใหม่', vatRegistered: false },
+        { address: 'ใหม่', shopId },
+      ],
+    ];
+    for (const body of wrong) {
+      expect((await owner.patch(detailsUrl, body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(await rowCount(shopId)).toBe(1);
+
+    const refused = async (client: Client) => {
+      const { status, body } = await client.patch(detailsUrl, { address: 'ใหม่' });
+      expect([status, body.code]).toEqual([409, 'vat_not_registered']);
+    };
+    const plain = await openShop();
+    await refused(plain.owner);
+    await plain.owner.put(changeUrl, start(2));
+    await refused(plain.owner);
+    await owner.put(changeUrl, stop(1));
+    await passDays(shopId, 1);
+    await refused(owner);
+  });
+
+  it('เฉพาะเจ้าของที่ยืนยันด้วย SMS และไม่กระทบร้านอื่น', async () => {
+    const { owner, registerId, shopId, ownerId } = await openShop();
+    const other = await openVatShop();
+    await owner.put(changeUrl, start(1));
+    await passDays(shopId, 1);
+    const { device } = await enroll(owner, registerId);
+    const attempt = async () => (await device.patch(detailsUrl, { address: 'ใหม่' })).body.code;
+    expect(await attempt()).toBe('owner_required');
+    await device.post('/v1/auth/pin', { staffId: ownerId, pin: ownerPin });
+    expect(await attempt()).toBe('otp_required');
+    expect(await profileOf(owner)).toMatchObject(seller);
+    await owner.patch(detailsUrl, { address: 'ใหม่' });
+    expect(await profileOf(other.owner)).toMatchObject(seller);
+  });
+
+  it('วันเลิกจดที่ตั้งไว้ยังอยู่และได้เลขใหม่ วันที่ยกเลิกแล้วไม่พาข้อมูลเก่ากลับมา', async () => {
+    const till = await openVatTill();
+    const { owner, shopId } = till;
+    await owner.put(changeUrl, stop(3));
+    await owner.put(changeUrl, stop(8));
+    const { body } = await owner.patch(detailsUrl, { taxId: otherId, address: 'ใหม่' });
+    expect(body.scheduled).toMatchObject({
+      ...{ effectiveFrom: day(8), vatRegistered: false, taxId: otherId },
+      ...{ legalName: null, address: null },
+    });
+    const seen = async () => {
+      const page = await pull(till);
+      return [0, 3, 8].map((ahead) => {
+        const { vatRegistered, taxId, address } = onDevice(page, noon(ahead)).profile;
+        return [vatRegistered, taxId, address];
+      });
+    };
+    const now = [true, otherId, 'ใหม่'];
+    expect(await seen()).toEqual([now, now, [false, otherId, null]]);
+    await owner.post(cancelUrl, { effectiveFrom: day(8) });
+    expect(await seen()).toEqual([now, now, now]);
+    await passDays(shopId, 10);
+    expect(await profileOf(owner)).toMatchObject({ vatRegistered: true, address: 'ใหม่' });
+  });
+
+  it('สองเครื่องแก้คนละช่องพร้อมกัน ได้ครบทั้งสองช่อง และไม่รอกันเองกับงานอื่น', async () => {
+    const till = await openVatTill();
+    const { owner, shopId } = till;
+    const { body: person } = await owner.post('/v1/staff', { name: 'ฝน', pin: '4829' });
+    for (let round = 0; round < 6; round += 1) {
+      const change = { legalName: `ชื่อ ${round}`, address: `ที่อยู่ ${round}` };
+      const replies = await Promise.all([
+        owner.copy().patch(detailsUrl, { legalName: change.legalName }),
+        owner.copy().patch(detailsUrl, { address: change.address }),
+        owner.copy().put(changeUrl, stop(round + 1)),
+        owner.copy().patch(`/v1/staff/${person.id}`, { name: `คน${round}` }),
+      ]);
+      expect(replies.map(({ status }) => status)).toEqual(replies.map(() => 200));
+      expect(await profileOf(owner)).toMatchObject(change);
+      expect(onDevice(await pull(till), new Date()).profile).toMatchObject(change);
+    }
+    expect(await detailLogs(shopId)).toHaveLength(12);
+  });
+
+  it('บิลเก่าอ้างข้อมูลเดิม เครื่องที่ถือข้อมูลเดิมไม่ถูกกัก และรายงานไม่เปลี่ยน', async () => {
+    const till = await openVatTill();
+    const at = new Date().toISOString();
+    const held = await pull(till);
+    const old = saleWith(till, held, at);
+    expect(await sendOne(till, old)).toMatchObject({ status: 'applied' });
+    const report = async () =>
+      (await till.owner.get('/v1/reports/sales?period=today')).body as SalesReport;
+    const before = await report();
+    await till.owner.patch(detailsUrl, { address: 'ใหม่' });
+    expect(await report()).toEqual({ ...before, readAt: expect.any(String) });
+
+    const late = saleWith(till, held, at);
+    const page = await pull(till);
+    const fresh = saleWith(till, page, at);
+    for (const operation of [late, fresh]) {
+      expect(await sendOne(till, operation)).toMatchObject({ status: 'applied' });
+    }
+    expect(fresh.payload.vatRateBp).toBe(700);
+    await ready(till);
+    const refund = refunding(till, old, wholeBill(old));
+    refund.payload.document.taxProfileId = onDevice(page, new Date()).profile.id;
+    expect(await sendOne(till, refund)).toMatchObject({ status: 'applied' });
+
+    const addressOf = async (id: string) => {
+      const [row] = await admin<{ address: string }>(
+        `SELECT t.address FROM pos.documents d
+         JOIN pos.shop_tax_profiles t ON t.shop_id = d.shop_id AND t.id = d.tax_profile_id
+         WHERE d.shop_id = $1 AND d.id = $2`,
+        [till.shopId, id],
+      );
+      return row?.address;
+    };
+    const documents = [old, late, fresh, refund].map(({ payload }) => payload.document.id);
+    expect(await Promise.all(documents.map(addressOf))).toEqual([
+      ...[seller.address, seller.address, 'ใหม่', 'ใหม่'],
+    ]);
   });
 });

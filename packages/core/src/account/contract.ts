@@ -85,6 +85,12 @@ export const vatChangeSchema = z.strictObject({
 export const cancelVatChangeSchema = z.strictObject({ effectiveFrom: calendarDay });
 /** ใช้เฉพาะร้านที่ไม่จด VAT ส่ง `null` คือเอาเลขออก */
 export const updateTaxProfileSchema = z.strictObject({ taxId: taxIdSchema.nullable() });
+/** ใช้เฉพาะร้านที่จด VAT ส่งเฉพาะช่องที่แก้ จึงไม่ทับช่องที่อีกเครื่องเพิ่งแก้ */
+export const updateVatDetailsSchema = registeredVat
+  .omit({ registered: true })
+  .partial()
+  .strict()
+  .refine((change) => Object.keys(change).length > 0, 'ไม่มีข้อมูลที่แก้');
 
 export const ownerPinSchema = z.object({ staffId: id, pin: z.string().regex(/^[0-9]{6}$/) });
 
@@ -179,4 +185,5 @@ export type ListedStaff = z.infer<typeof listedStaffSchema>;
 export type ShopName = z.infer<typeof shopNameSchema>;
 export type ShopTaxProfile = z.infer<typeof taxProfileSchema>;
 export type VatChange = z.infer<typeof vatChangeSchema>;
+export type VatDetailsUpdate = z.infer<typeof updateVatDetailsSchema>;
 export type Staff = z.infer<typeof staffSchema>;

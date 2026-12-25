@@ -44,6 +44,7 @@ import {
   updateShopNameSchema,
   updateShopSettingsSchema,
   updateTaxProfileSchema,
+  updateVatDetailsSchema,
   vatChangeSchema,
   vatSchema,
 } from '@pos/core';
@@ -300,6 +301,17 @@ export class FakeApi {
   changeTaxId(taxId: string | null): void {
     this.taxProfile = { ...this.taxProfile, taxId };
     this.addTaxRow({ taxId });
+  }
+
+  /** ส่งมาเฉพาะช่องที่แก้ */
+  changeVatDetails(input: unknown): Reply {
+    const change = JSON.parse(JSON.stringify(updateVatDetailsSchema.parse(input)));
+    if (!this.taxProfile.vatRegistered) {
+      return FakeApi.refuse(409, 'vat_not_registered', 'ร้านไม่ได้จด VAT แล้ว');
+    }
+    this.taxProfile = { ...this.taxProfile, ...change };
+    this.addTaxRow(change);
+    return { json: this.taxReply() };
   }
 
   private lastTaxRowMs = 0;
@@ -773,6 +785,7 @@ export class FakeApi {
       this.changeTaxId(updateTaxProfileSchema.parse(body).taxId);
       return { json: this.taxReply() };
     }
+    if (path === 'PATCH /v1/shop/vat-details') return this.changeVatDetails(body);
     if (path === 'PUT /v1/shop/vat-change') return this.scheduleVat(body);
     if (path === 'POST /v1/shop/vat-change/cancel') {
       this.undoSchedule();

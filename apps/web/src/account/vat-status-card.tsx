@@ -1,5 +1,5 @@
 import { type Register, type ShopTaxProfile, type VatChange, vatChangeSchema } from '@pos/core';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Button,
   Card,
@@ -12,8 +12,9 @@ import {
 import styles from './account.module.css';
 import { ApiError, api } from './api.ts';
 import { useOwnerTask } from './owner-task.tsx';
-import { Form, fieldErrors } from './screen.tsx';
+import { FirstStepForm, Form, fieldErrors } from './screen.tsx';
 import { TaxIdField } from './tax-id-field.tsx';
+import { VatDetailsDialog } from './vat-details-dialog.tsx';
 
 type VatStatusCardProps = {
   profile: ShopTaxProfile;
@@ -23,11 +24,11 @@ type VatStatusCardProps = {
 };
 
 /** `start` และ `stop` จำไว้ตอนเปิด สถานะอาจเปลี่ยนระหว่างที่กรอกอยู่ */
-type Open = 'start' | 'stop' | 'cancel';
+type Open = 'start' | 'stop' | 'cancel' | 'details';
 
 const changeName = (vatRegistered: boolean) => (vatRegistered ? 'เริ่มจด VAT' : 'เลิกจด VAT');
 /** ข้อมูลบนจอเก่าแล้ว ต้องโหลดใหม่ก่อนลองอีกครั้ง */
-const STALE_CODES = ['vat_change_started', 'vat_date_out_of_range'];
+const STALE_CODES = ['vat_change_started', 'vat_date_out_of_range', 'vat_not_registered'];
 
 /** สถานะ VAT ของร้าน และการเปลี่ยนที่ตั้งวันไว้ล่วงหน้า (ADR C8-01) */
 export function VatStatusCard({ profile, onProfile, onEnded }: VatStatusCardProps) {
@@ -66,7 +67,14 @@ export function VatStatusCard({ profile, onProfile, onEnded }: VatStatusCardProp
         <div className={styles.form}>
           <h2>สถานะ VAT</h2>
           <strong>{vatRegistered ? 'จด VAT แล้ว' : 'ยังไม่จด VAT'}</strong>
-          {vatRegistered && <SellerDetails details={profile} />}
+          {vatRegistered && (
+            <>
+              <SellerDetails details={profile} />
+              <Button disabled={busy} onClick={() => show('details')}>
+                แก้ชื่อ เลข หรือที่อยู่
+              </Button>
+            </>
+          )}
           {scheduled && (
             <>
               <p className={styles.detail}>ตั้งไว้แล้ว</p>
@@ -110,6 +118,15 @@ export function VatStatusCard({ profile, onProfile, onEnded }: VatStatusCardProp
           busy={busy}
           error={error}
           onSubmit={(values) => change(() => api.scheduleVat(values))}
+          onClose={close}
+        />
+      )}
+      {open === 'details' && (
+        <VatDetailsDialog
+          profile={profile}
+          busy={busy}
+          error={error}
+          onSubmit={(details) => change(() => api.updateVatDetails(details))}
           onClose={close}
         />
       )}
@@ -204,7 +221,6 @@ function VatChangeDialog({
   const [errors, setErrors] = useState<Record<string, string>>({});
   /** ผ่านการตรวจแล้ว รอเจ้าของอ่านผลที่ตามมา */
   const [checked, setChecked] = useState<VatChange | null>(null);
-  const lastTap = useRef<MouseEvent | null>(null);
 
   const text = (name: keyof typeof values) => ({
     value: values[name],
@@ -212,7 +228,7 @@ function VatChangeDialog({
     onChange: ({ target }: { target: { value: string } }) =>
       setValues((now) => ({ ...now, [name]: target.value })),
   });
-  const check = () => {
+  const check = (): boolean => {
     const { effectiveFrom, ...seller } = values;
     const vat = isStart ? { registered: true, ...seller } : { registered: false };
     const result = vatChangeSchema.safeParse({ effectiveFrom, vat });
@@ -221,10 +237,9 @@ function VatChangeDialog({
       found.effectiveFrom = `เลือกวันที่ ${dateText(firstDate)} ถึง ${dateText(lastDate)}`;
     }
     setErrors(found);
-    if (!result.data || found.effectiveFrom) return;
-    // ปุ่มบันทึกขึ้นมาแทนที่ปุ่มไปต่อ
-    if (lastTap.current) ignoreRepeatTap(lastTap.current);
+    if (!result.data || found.effectiveFrom) return false;
     setChecked(result.data);
+    return true;
   };
 
   const title = changeName(isStart);
@@ -254,38 +269,32 @@ function VatChangeDialog({
   }
   return (
     <Dialog title={title} onClose={onClose}>
-      <div
-        onClickCapture={({ nativeEvent }) => {
-          lastTap.current = nativeEvent.detail > 0 ? nativeEvent : null;
-        }}
-      >
-        <Form submit="ไปต่อ" onSubmit={check}>
-          <TextField
-            type="date"
-            label={isStart ? 'วันเริ่มจด VAT' : 'วันเลิกจด VAT'}
-            hint={
-              isStart
-                ? 'ดูจากใบทะเบียน ภ.พ.20 เลือกได้ตั้งแต่พรุ่งนี้'
-                : 'ใช้วันที่สรรพากรสั่งขีดชื่อออกจากทะเบียน ไม่ใช่วันที่ยื่นขอ เลือกได้ตั้งแต่พรุ่งนี้'
-            }
-            min={firstDate}
-            max={lastDate}
-            {...text('effectiveFrom')}
-          />
-          {isStart && (
-            <>
-              <TextField label="ชื่อผู้เสียภาษี" {...text('legalName')} />
-              <TaxIdField {...text('taxId')} />
-              <TextField label="ที่อยู่ตามใบทะเบียน" {...text('address')} />
-            </>
-          )}
-          <p className={styles.detail}>
-            {isStart
-              ? 'ถ้าวันบนใบทะเบียนผ่านมาแล้ว ให้เลือกพรุ่งนี้ บิลก่อนหน้านั้นไม่มี VAT ในแอป ให้ใช้รายงานยอดขายช่วงนั้นคุยกับสำนักงานบัญชี'
-              : 'ถ้าวันนั้นผ่านมาแล้ว ให้เลือกพรุ่งนี้ บิลก่อนหน้านั้นยังมี VAT ในแอป ให้ใช้รายงานยอดขายช่วงนั้นคุยกับสำนักงานบัญชี'}
-          </p>
-        </Form>
-      </div>
+      <FirstStepForm onNext={check}>
+        <TextField
+          type="date"
+          label={isStart ? 'วันเริ่มจด VAT' : 'วันเลิกจด VAT'}
+          hint={
+            isStart
+              ? 'ดูจากใบทะเบียน ภ.พ.20 เลือกได้ตั้งแต่พรุ่งนี้'
+              : 'ใช้วันที่สรรพากรสั่งขีดชื่อออกจากทะเบียน ไม่ใช่วันที่ยื่นขอ เลือกได้ตั้งแต่พรุ่งนี้'
+          }
+          min={firstDate}
+          max={lastDate}
+          {...text('effectiveFrom')}
+        />
+        {isStart && (
+          <>
+            <TextField label="ชื่อผู้เสียภาษี" {...text('legalName')} />
+            <TaxIdField {...text('taxId')} />
+            <TextField label="ที่อยู่ตามใบทะเบียน" {...text('address')} />
+          </>
+        )}
+        <p className={styles.detail}>
+          {isStart
+            ? 'ถ้าวันบนใบทะเบียนผ่านมาแล้ว ให้เลือกพรุ่งนี้ บิลก่อนหน้านั้นไม่มี VAT ในแอป ให้ใช้รายงานยอดขายช่วงนั้นคุยกับสำนักงานบัญชี'
+            : 'ถ้าวันนั้นผ่านมาแล้ว ให้เลือกพรุ่งนี้ บิลก่อนหน้านั้นยังมี VAT ในแอป ให้ใช้รายงานยอดขายช่วงนั้นคุยกับสำนักงานบัญชี'}
+        </p>
+      </FirstStepForm>
     </Dialog>
   );
 }

@@ -1,5 +1,5 @@
-import { type FormEvent, type ReactNode, useState } from 'react';
-import { Button, Notice } from '../platform/index.ts';
+import { type FormEvent, type ReactNode, useRef, useState } from 'react';
+import { Button, ignoreRepeatTap, Notice } from '../platform/index.ts';
 import styles from './account.module.css';
 import { messageOf } from './api.ts';
 
@@ -99,6 +99,33 @@ export function Form({
         {busy ? 'กำลังทำ' : submit}
       </Button>
     </form>
+  );
+}
+
+type FirstStepFormProps = {
+  /** คืน true เมื่อหน้าสรุปจะขึ้นแทน */
+  onNext: () => boolean;
+  children: ReactNode;
+};
+
+/** แบบกรอกที่มีหน้าสรุปต่อ แตะ "ไปต่อ" ซ้ำเร็ว ๆ ต้องไม่ไปกดปุ่มบันทึกที่ขึ้นมาแทน */
+export function FirstStepForm({ onNext, children }: FirstStepFormProps) {
+  const lastTap = useRef<MouseEvent | null>(null);
+  return (
+    <div
+      onClickCapture={({ nativeEvent }) => {
+        lastTap.current = nativeEvent.detail > 0 ? nativeEvent : null;
+      }}
+    >
+      <Form
+        submit="ไปต่อ"
+        onSubmit={() => {
+          if (onNext() && lastTap.current) ignoreRepeatTap(lastTap.current);
+        }}
+      >
+        {children}
+      </Form>
+    </div>
   );
 }
 

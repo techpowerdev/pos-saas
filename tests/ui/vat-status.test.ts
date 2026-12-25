@@ -168,6 +168,82 @@ it('แตะไปต่อซ้ำเร็ว ๆ ไม่บันทึ�
   expect(api.calls).toContain('PUT /v1/shop/vat-change');
 });
 
+describe('แก้ข้อมูลผู้เสียภาษีของร้านที่จด VAT', () => {
+  const path = 'PATCH /v1/shop/vat-details';
+  const save = () => dialog().getByRole('button', { name: 'บันทึก' }).click();
+  beforeEach(async () => {
+    api.taxProfile = { vatRegistered: true, ...seller };
+    await openShopTab();
+    await button('แก้ชื่อ เลข หรือที่อยู่').click();
+  });
+
+  it('เห็นค่าเดิมกับค่าใหม่และคำเตือนเฉพาะช่องที่เปลี่ยน แล้วส่งเฉพาะช่องนั้น', async () => {
+    expect(await field('ชื่อผู้เสียภาษี').inputValue()).toBe(seller.legalName);
+    await field('ชื่อผู้เสียภาษี').fill(' ');
+    await dialog().getByLabel('เลขประจำตัวผู้เสียภาษี 13 หลัก').fill('1234567890122');
+    await field('ที่อยู่ตามใบทะเบียน').fill('');
+    await button('ไปต่อ').click();
+    for (const message of ['กรุณาใส่ชื่อผู้เสียภาษี', 'เลขประจำตัวผู้เสียภาษีไม่ถูกต้อง', 'กรุณาใส่ที่อยู่']) {
+      await dialog().getByText(message).waitFor();
+    }
+    await fillSeller();
+    await field('ที่อยู่ตามใบทะเบียน').fill('2 ถนนใหม่');
+    await button('ไปต่อ').click();
+    await dialog().getByText('ถ้าย้ายร้าน').waitFor();
+    const summary = await dialog().innerText();
+    expect(summary).toContain(seller.address);
+    expect(summary).toContain('2 ถนนใหม่');
+    expect(summary).not.toContain(seller.taxId);
+    expect(summary).not.toContain('พิมพ์ผิด');
+
+    // อีกเครื่องแก้ชื่อระหว่างที่กรอก ต้องไม่ถูกทับ
+    api.taxProfile.legalName = 'ชื่อจากอีกเครื่อง';
+    await pause();
+    api.loseReplyTo = path;
+    await save();
+    await page.getByRole('alert').waitFor();
+    await save();
+    await dialog().waitFor({ state: 'detached' });
+    await page.getByText('2 ถนนใหม่').waitFor();
+    await page.getByText('ชื่อจากอีกเครื่อง').waitFor();
+    expect(api.taxProfile).toMatchObject({ taxId: seller.taxId, address: '2 ถนนใหม่' });
+  });
+
+  it('แก้เลขมีคำเตือน และเจ้าของที่เข้าด้วย PIN ต้องยืนยันด้วย SMS', async () => {
+    api.signInAs('pin');
+    await dialog().getByLabel('เลขประจำตัวผู้เสียภาษี 13 หลัก').fill('0 0000 00000 00 1');
+    await button('ไปต่อ').click();
+    await dialog().getByText('แก้เลขเฉพาะเมื่อพิมพ์ผิด').waitFor();
+    await pause();
+    await save();
+    await page.getByRole('heading', { name: 'ยืนยันว่าเป็นเจ้าของ' }).waitFor();
+    await field('เบอร์โทร').fill('0812345678');
+    await button('ส่งรหัสทาง SMS').click();
+    await field('รหัสจาก SMS').fill(smsCode);
+    await button('ไปต่อ').last().click();
+    await page.getByText('เลขผู้เสียภาษี 0000000000001').waitFor();
+    expect(api.taxProfile).toEqual({ vatRegistered: true, ...seller, taxId: '0000000000001' });
+  });
+
+  it('ไม่ได้แก้อะไร ปิดโดยไม่ส่งคำขอ', async () => {
+    await button('ไปต่อ').click();
+    await dialog().waitFor({ state: 'detached' });
+    expect(api.calls).not.toContain(path);
+  });
+
+  it('ร้านเลิกจดระหว่างที่กรอก บอกและแสดงสถานะล่าสุด', async () => {
+    await field('ที่อยู่ตามใบทะเบียน').fill('2 ถนนใหม่');
+    await button('ไปต่อ').click();
+    api.taxProfile = { vatRegistered: false, taxId: seller.taxId };
+    await pause();
+    await save();
+    await page.getByRole('alert').getByText('ไม่ได้จด VAT').waitFor();
+    expect(await dialog().innerText()).toContain(seller.address);
+    await button('ปิด').click();
+    await page.getByText('ยังไม่จด VAT', { exact: true }).waitFor();
+  });
+});
+
 it('บอกชื่อเครื่องที่ยังไม่ได้ต่อเน็ตหลังตั้งวัน', async () => {
   const device = (label: string, minutesAgo: number | null) => ({
     id: '00000000-0000-4000-8000-000000000077',
@@ -238,6 +314,17 @@ describe.each([360, 600, 1280])('จอ %i px', (width) => {
     api.taxProfile = { vatRegistered: true, ...long };
     await openShopTab();
     await button('ตั้งวันเลิกจด VAT').click();
+    await check();
+    await button('ปิด').click();
+    await button('แก้ชื่อ เลข หรือที่อยู่').scrollIntoViewIfNeeded();
+    await check();
+    await button('แก้ชื่อ เลข หรือที่อยู่').click();
+    await check();
+    await field('ชื่อผู้เสียภาษี').fill('ค'.repeat(200));
+    await dialog().getByLabel('เลขประจำตัวผู้เสียภาษี 13 หลัก').fill('0000000000001');
+    await field('ที่อยู่ตามใบทะเบียน').fill('ง'.repeat(500));
+    await button('ไปต่อ').click();
+    await button('กลับไปแก้').waitFor();
     await check();
   });
 });
