@@ -91,7 +91,7 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | spec | [D3 คืนเงินและยกเลิกบิล](specs/shift-report/D3-refunds.md) | อนุมัติแผนแล้ว (25 ธ.ค. 2026) ส่วนที่ 1 และ 2 รวมแล้ว ส่วนที่ 3 เขียนใน PR นี้ |
 | spec | [D5 เงินเข้า-ออกลิ้นชัก](specs/shift-report/D5-cash-movements.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (25 ธ.ค. 2026) |
 | spec | [E1 รายงานยอดขายรายวัน](specs/shift-report/E1-daily-sales-report.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (25 ธ.ค. 2026) |
-| spec | [E1 รายงานกะ และส่งออก Excel](specs/shift-report/E1-shift-report-and-excel.md) | รอเจ้าของโปรเจกต์อนุมัติแผน |
+| spec | [E1 รายงานกะ และส่งออก Excel](specs/shift-report/E1-shift-report-and-excel.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (25 ธ.ค. 2026) |
 | ADR | [กะเป็นของเครื่อง](adr/shift-report/B5-01-shift-per-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [คิดยอดที่ควรมีในเครื่อง](adr/shift-report/D2-01-expected-cash-on-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [เซิร์ฟเวอร์คิด VAT ของใบคืน](adr/shift-report/D3-01-refund-vat-on-server.md) | ใช้อยู่ |

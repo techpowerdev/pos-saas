@@ -182,6 +182,62 @@
   font-weight: 600;
 }
 
+.heading > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.shifts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shifts > :not(:first-child) {
+  border-top: 1px solid var(--line);
+}
+
+.shifts button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  width: 100%;
+  min-height: 72px;
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.shifts button > :first-child {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ยอดยาวลงบรรทัดใหม่ทั้งก้อน ตัวเลขจึงไม่ถูกตัดกลาง */
+.shifts button > :last-child {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.shifts small {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.shifts [data-tone="bad"] {
+  color: var(--bad);
+}
+
+.shifts [data-tone="quiet"] {
+  color: var(--ink-2);
+}
+
 @media (min-width: 760px) {
   .columns {
     grid-template-columns: minmax(0, 1fr) minmax(0, 380px);

@@ -138,7 +138,7 @@ async function openReport() {
   api.signInAs('otp');
   await page.goto(web.origin);
   await button('รายงาน').click();
-  await heading('รายงานยอดขาย').waitFor();
+  await heading('รายงาน').waitFor();
 }
 
 describe('รายงานยอดขาย', () => {
@@ -162,7 +162,7 @@ describe('รายงานยอดขาย', () => {
     await shot('today');
     await bars.nth(0).hover();
     await page.getByText(/^07:00-07:59 150.00$/).waitFor();
-    await heading('รายงานยอดขาย').hover();
+    await heading('รายงาน').hover();
     await page.getByText(/^12:00-12:59 สูงสุด/).waitFor();
     expect(api.reportQueries[0]).toEqual({ period: 'today' });
   });

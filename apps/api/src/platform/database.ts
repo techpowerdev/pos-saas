@@ -11,6 +11,8 @@ export type Database = {
   ping(): Promise<void>;
   /** ทางเดียวที่เข้าถึงข้อมูลร้านได้ รหัสร้านต้องมาจากตัวตนที่ล็อกอิน ไม่ใช่จากคำขอ */
   withShop<T>(shopId: string, work: (tx: ShopTransaction) => Promise<T>): Promise<T>;
+  /** อ่านอย่างเดียว ทุกคำสั่งเห็นข้อมูล ณ เวลาเดียวกัน ใช้เมื่อยอดจากหลายคำสั่งต้องตรงกัน */
+  withShopSnapshot<T>(shopId: string, work: (tx: ShopTransaction) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 };
 
@@ -36,6 +38,7 @@ export function createDatabase(
   return {
     ping: () => ping(pool),
     withShop: (shopId, work) => withShop(pool, shopId, work),
+    withShopSnapshot: (shopId, work) => withShop(pool, shopId, work, SNAPSHOT),
     close: () => pool.end(),
   };
 }
@@ -113,22 +116,28 @@ async function requireRole(
 /** ตัวเรียกเป็นคนเปิดและปิด transaction เอง ส่วน SAVEPOINT และ ROLLBACK TO ใช้ได้ */
 const TRANSACTION_CONTROL = /^\s*(begin|start|commit|end|abort|rollback(?!\s+to))\b/i;
 
+/** ระบุระดับเอง เพราะการตรวจยอดคืนเงินต้องเห็นใบคืนที่เพิ่งบันทึกจากเครื่องอื่น */
+const LATEST = 'READ COMMITTED';
+const SNAPSHOT = 'REPEATABLE READ READ ONLY';
+
 export async function withShop<T>(
   pool: Pick<Pool, 'connect'>,
   shopId: string,
   work: (tx: ShopTransaction) => Promise<T>,
+  mode = LATEST,
 ): Promise<T> {
   if (!z.guid().safeParse(shopId).success) throw new Error('รหัสร้านไม่ใช่ UUID');
   // true = ค่าหายเมื่อจบ transaction จึงไม่ค้างไปถึงคำขอถัดไป
   const setShop = (client: PoolClient) =>
     client.query("SELECT set_config('app.shop_id', $1, true)", [shopId]);
-  return inTransaction(pool, setShop, work);
+  return inTransaction(pool, setShop, work, mode);
 }
 
 async function inTransaction<T>(
   pool: Pick<Pool, 'connect'>,
   prepare: (client: PoolClient) => Promise<unknown>,
   work: (tx: ShopTransaction) => Promise<T>,
+  mode = LATEST,
 ): Promise<T> {
   const client = await pool.connect();
   // pool รับ event นี้ให้เฉพาะการเชื่อมต่อที่ว่าง ถ้าตัวที่ใช้อยู่หลุดโดยไม่มีตัวรับ ทั้งโปรเซสจะล่ม
@@ -151,8 +160,7 @@ async function inTransaction<T>(
   };
 
   try {
-    // ระบุระดับเอง เพราะการตรวจยอดคืนเงินต้องเห็นใบคืนที่เพิ่งบันทึกจากเครื่องอื่น
-    await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+    await client.query(`BEGIN ISOLATION LEVEL ${mode}`);
     await prepare(client);
     const result = await work({ query: query as unknown as ShopTransaction['query'] });
     open = false;

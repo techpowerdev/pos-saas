@@ -1,11 +1,12 @@
-import { METHOD_NAMES, type PaymentAmount } from '@pos/core';
+import type { PaymentAmount } from '@pos/core';
 import { Button, Card, formatBaht, formatQuantity } from '../platform/index.ts';
-import { type ClosedShift, type OwnerApproval, refundText, timeText } from '../sync/index.ts';
+import { type ClosedShift, type OwnerApproval, timeText } from '../sync/index.ts';
 import { CashLines, differenceOf, Line, REASON_LABELS } from './cash-lines.tsx';
-import { MovementList } from './cash-movements.tsx';
 import styles from './shift.module.css';
+import { MovementsCard, RefundsCard, SalesCard } from './shift-cards.tsx';
 
-const OTHER_METHODS = [
+const METHODS = [
+  'cash',
   'promptpay',
   'transfer',
   'card',
@@ -35,7 +36,6 @@ export function ClosedShiftPage({ closed, onOpenNew }: ClosedShiftPageProps) {
   const { sales, approvals, movements, refunds } = report;
   const now = new Date().toISOString();
   const difference = differenceOf(closing);
-  const refundedSatang = refunds.reduce((total, { totalSatang }) => total + totalSatang, 0);
   const by = (name: string | null) => (name ? ` โดย ${name}` : '');
   return (
     <div className={styles.page}>
@@ -64,52 +64,15 @@ export function ClosedShiftPage({ closed, onOpenNew }: ClosedShiftPageProps) {
           />
         </dl>
       </Card>
-      {refunds.length > 0 && (
-        <Card>
-          <h2>
-            คืนเงิน {refunds.length.toLocaleString('en')} ใบ {formatBaht(-refundedSatang)}
-          </h2>
-          <ul className={styles.movements}>
-            {refunds.map((refund) => (
-              <li key={refund.opId} className={styles.movement}>
-                <div>
-                  <strong>
-                    {refund.documentNo} จาก {refund.billNo}
-                  </strong>
-                  <small>
-                    {timeText(refund.at, now)}
-                    {by(refund.byName)}
-                    {refund.approverName && ` อนุมัติโดย ${refund.approverName}`}
-                  </small>
-                  <small>{refundText(refund)}</small>
-                </div>
-                <strong>{formatBaht(-refund.totalSatang)}</strong>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
-      {movements.length > 0 && (
-        <Card>
-          <h2>เงินเข้า-ออก {movements.length.toLocaleString('en')} รายการ</h2>
-          <MovementList movements={movements} />
-        </Card>
-      )}
-      <Card>
-        <h2>
-          ขาย {sales.billCount.toLocaleString('en')} บิล {formatBaht(sales.totalSatang)}
-        </h2>
-        <dl className={styles.lines}>
-          <Line label={METHOD_NAMES.cash} value={formatBaht(sales.receivedSatang.cash)} />
-          {OTHER_METHODS.filter((method) => sales.receivedSatang[method] > 0).map((method) => (
-            <Line
-              key={method}
-              label={`${METHOD_NAMES[method]} (คนขายยืนยันเอง)`}
-              value={formatBaht(sales.receivedSatang[method])}
-            />
-          ))}
-        </dl>
-      </Card>
+      <RefundsCard refunds={refunds} now={now} />
+      <MovementsCard movements={movements} />
+      <SalesCard
+        billCount={sales.billCount}
+        totalSatang={sales.totalSatang}
+        payments={METHODS.filter(
+          (method) => method === 'cash' || sales.receivedSatang[method] > 0,
+        ).map((method) => ({ method, amountSatang: sales.receivedSatang[method] }))}
+      />
       <Card>
         <h2>
           {approvals.length === 0

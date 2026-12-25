@@ -1,15 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import {
-  type AuditPage,
-  type BillInput,
-  calculateRefund,
-  type OrderCreate,
-  type QuarantinePage,
-  type RefundCreate,
-  type RefundLine,
-  type RefundQuantity,
-  type SalesReport,
-  type ServerBill,
+import type {
+  AuditPage,
+  BillInput,
+  OrderCreate,
+  QuarantinePage,
+  RefundLine,
+  SalesReport,
+  ServerBill,
 } from '@pos/core';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { newShiftClose } from '../../apps/web/src/sync/shift-close.ts';
@@ -18,6 +15,7 @@ import {
   randomBillInput,
 } from '../../packages/core/src/receipt-tax/random-bill.test-helper.ts';
 import { createHelpers, startApp } from './account-client.ts';
+import { one, ready, refunding, type Sale, wholeBill } from './shift-operations.ts';
 import {
   addProduct,
   admin,
@@ -40,63 +38,6 @@ const helpers = createHelpers(running);
 const { openTill, prepareTill } = createTills(helpers);
 afterAll(running.close);
 
-type Sale = Send & { payload: OrderCreate };
-type RefundSend = Send & { payload: RefundCreate };
-const refundSeries = new Map<string, string>();
-
-/** ใบคืนที่เครื่องคิดเองจากสิ่งที่รู้ `known` คือรายการที่เครื่องรู้ว่าคืนไปแล้ว */
-function refunding(
-  till: Till,
-  { entityId: orderId, payload: order }: Sale,
-  request: RefundQuantity[],
-  { known = [], ...change }: Partial<RefundCreate> & { known?: RefundLine[] } = {},
-): RefundSend {
-  const { kind, totalSatang, lines } = calculateRefund(order, known, request);
-  const at = change.refundedAt ?? now();
-  const seq = till.nextSeq();
-  const knownOf = (lineNo: number, field: 'qtyMilli' | 'netSatang') =>
-    known.reduce((total, line) => total + (line.lineNo === lineNo ? line[field] : 0), 0);
-  return {
-    opId: randomUUID(),
-    seq,
-    type: 'refund.create',
-    entityId: randomUUID(),
-    occurredAt: at,
-    payload: {
-      orderId,
-      shiftId: till.shiftId,
-      kind,
-      reason: 'changed_mind',
-      method: 'cash',
-      staffId: till.staffId,
-      approvedBy: till.staffId,
-      refundedAt: at,
-      businessDate: bangkokDate(at),
-      totalSatang,
-      lines: lines.map((line) => ({
-        ...line,
-        restock: true,
-        refundedQtyMilli: knownOf(line.lineNo, 'qtyMilli'),
-        refundedSatang: knownOf(line.lineNo, 'netSatang'),
-      })),
-      document: {
-        id: randomUUID(),
-        seriesId: refundSeries.get(till.deviceId) ?? '',
-        docNo: seq,
-        taxProfileId: till.taxProfileId,
-        issuedAt: at,
-      },
-      ...change,
-    },
-  };
-}
-const ready = async (till: Till) => {
-  refundSeries.set(till.deviceId, await seriesOf(till.deviceId, 'refund_slip'));
-  return till;
-};
-const wholeBill = ({ payload }: Sale): RefundQuantity[] =>
-  payload.lines.map(({ qtyMilli }, index) => ({ lineNo: index + 1, qtyMilli }));
-const one: RefundQuantity = { lineNo: 1, qtyMilli: 1000 };
 const APPLIED = { status: 'applied', errorCode: null };
 const kept = (errorCode: string) => ({ status: 'quarantined', errorCode });
 
@@ -461,7 +402,7 @@ describe('ใบคืนที่ตรวจไม่ผ่าน', () => {
       refunding(till, mine, [one], { staffId: other.staffId }),
       // ชุดเลขใบเสร็จใช้ออกใบคืนไม่ได้
       wrongDocument({ seriesId: till.seriesId }),
-      wrongDocument({ seriesId: refundSeries.get(other.deviceId) }),
+      wrongDocument({ seriesId: await seriesOf(other.deviceId, 'refund_slip') }),
       wrongDocument({ taxProfileId: other.taxProfileId }),
     ]);
     expect(results.map(({ errorCode }) => errorCode)).toEqual([

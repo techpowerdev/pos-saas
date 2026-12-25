@@ -1,8 +1,17 @@
-import { type SalesReport, salesReportQuerySchema } from '@pos/core';
+import {
+  type SalesReport,
+  type ShiftDetail,
+  type ShiftList,
+  salesReportQuerySchema,
+} from '@pos/core';
 import type { FastifyInstance } from 'fastify';
-import { ownerOf, parseQuery } from '../account/index.ts';
+import { z } from 'zod';
+import { ownerOf, parse, parseQuery } from '../account/index.ts';
 import type { Database } from '../platform/index.ts';
 import { readSalesReport } from './sales-report.ts';
+import { readShiftDetail, readShiftList } from './shift-report.ts';
+
+const idParams = z.object({ id: z.guid() });
 
 export function registerReports(app: FastifyInstance, database: Database): void {
   app.get(
@@ -14,5 +23,21 @@ export function registerReports(app: FastifyInstance, database: Database): void 
         ownerOf(request).shopId,
         parseQuery(salesReportQuerySchema, request.query),
       ),
+  );
+  app.get(
+    '/v1/reports/shifts',
+    { config: { access: 'owner' } },
+    async (request): Promise<ShiftList> =>
+      readShiftList(
+        database,
+        ownerOf(request).shopId,
+        parseQuery(salesReportQuerySchema, request.query),
+      ),
+  );
+  app.get(
+    '/v1/reports/shifts/:id',
+    { config: { access: 'owner' } },
+    async (request): Promise<ShiftDetail> =>
+      readShiftDetail(database, ownerOf(request).shopId, parse(idParams, request.params).id),
   );
 }

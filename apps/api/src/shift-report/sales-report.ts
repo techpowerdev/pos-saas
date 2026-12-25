@@ -1,19 +1,18 @@
 import {
   averageBill,
-  businessDate,
   dayGrossProfit,
   daysInRange,
   fillHours,
   type HourSales,
   netSales,
-  periodRange,
   type SalesGroup,
   type SalesReport,
   type SalesReportQuery,
   sumGrossProfit,
 } from '@pos/core';
-import { AppError, type Database } from '../platform/index.ts';
+import type { Database } from '../platform/index.ts';
 import { readQuarantineTotals } from '../sync/index.ts';
+import { readReportScope } from './report-range.ts';
 
 const TOP_PRODUCT_COUNT = 10;
 
@@ -140,16 +139,7 @@ export function readSalesReport(
   query: SalesReportQuery,
 ): Promise<SalesReport> {
   return database.withShop(shopId, async (tx) => {
-    const { rows: shops } = await tx.query<{ timeZone: string; dayCutover: string }>(
-      `SELECT timezone AS "timeZone", day_cutover::text AS "dayCutover"
-       FROM pos.shops WHERE id = $1`,
-      [shopId],
-    );
-    const shop = shops[0];
-    if (!shop) throw new AppError(404, 'shop_not_found', 'ไม่พบร้านนี้');
-    const readAt = new Date();
-    const range =
-      'period' in query ? periodRange(query.period, businessDate({ at: readAt, ...shop })) : query;
+    const { range, readAt, dayCutover } = await readReportScope(tx, shopId, query);
 
     // อ่านก่อนยอดขาย บิลที่เจ้าของรับระหว่างนี้จึงไม่หายไปจากทั้งสองยอด
     const quarantined = await readQuarantineTotals(tx, shopId);
@@ -191,7 +181,7 @@ export function readSalesReport(
       ),
       uncosted,
       days,
-      hours: fillHours(hours, Number(shop.dayCutover.slice(0, 2))),
+      hours: fillHours(hours, Number(dayCutover.slice(0, 2))),
       payments,
       topProducts,
       registers: registers.map((register) => ({
