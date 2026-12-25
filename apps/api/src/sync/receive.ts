@@ -6,6 +6,7 @@ import { hashContent, toStoredPayload } from './content.ts';
 import { isTransient, toRejected } from './database-error.ts';
 import { type OperationHandler, type ReceivedOperation, Rejected, type Sender } from './handler.ts';
 import { createOrder } from './order-create.ts';
+import { createRefund } from './refund-create.ts';
 import { closeShift } from './shift-close.ts';
 import { openShift } from './shift-open.ts';
 import { moveStock } from './stock-move.ts';
@@ -16,6 +17,7 @@ const HANDLERS: ReadonlyMap<string, OperationHandler> = new Map([
   ['shift.close', closeShift],
   ['cash.move', moveCash],
   ['order.create', createOrder],
+  ['refund.create', createRefund],
   ['audit.append', appendAudit],
   ['stock.move', moveStock],
 ]);
@@ -35,7 +37,12 @@ export async function receiveOperation(
   onInternalError: OnInternalError,
 ): Promise<OperationResult> {
   const { opId, ...content } = pushed;
-  const operation: ReceivedOperation = { ...pushed, payloadHash: hashContent(content), waived: [] };
+  const operation: ReceivedOperation = {
+    ...pushed,
+    payloadHash: hashContent(content),
+    waived: [],
+    reviewedBy: null,
+  };
   return database.withShop(sender.shopId, async (tx) => {
     const reserved = await reserve(tx, sender, operation);
     if (!reserved) return repeated(tx, sender, operation);

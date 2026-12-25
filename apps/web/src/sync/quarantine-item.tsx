@@ -8,6 +8,7 @@ import {
   type QuarantineDetail,
   type QuarantinedItem,
   type ResolveQuarantine,
+  refundCreateSchema,
   shiftCloseSchema,
   shiftOpenSchema,
   waivedCodes,
@@ -26,6 +27,7 @@ import { cashMoveTitle } from './cash-move-text.ts';
 import styles from './quarantine.module.css';
 import type { OwnerConnection, QuarantineClient } from './quarantine-client.ts';
 import { dateText, itemTitle, reasonOf, timeText } from './quarantine-text.ts';
+import { refundText } from './refund-text.ts';
 
 export function BackHeading({ children, onBack }: { children: ReactNode; onBack: () => void }) {
   return (
@@ -106,7 +108,10 @@ export function QuarantineItem(props: QuarantineItemProps) {
     setError(null);
     try {
       const { status, item: left, released } = await client.resolve(id, decision);
-      if (status === 'dismissed') return onSettled(`ปิดเรื่อง ${title} แล้ว ไม่นับเป็นยอดขาย`);
+      if (status === 'dismissed')
+        return onSettled(
+          `ปิดเรื่อง ${title} แล้ว ${item.type === 'refund.create' ? 'ไม่หักจากยอดขาย' : 'ไม่นับเป็นยอดขาย'}`,
+        );
       if (status === 'applied') {
         const others = released > 0 ? ` และอีก ${released} รายการที่รอเรื่องนี้ผ่านตาม` : '';
         return onSettled(`บันทึก ${title} แล้ว${others}`);
@@ -150,7 +155,7 @@ export function QuarantineItem(props: QuarantineItemProps) {
     );
   }
 
-  const reason = reasonOf(item.errorCode);
+  const reason = reasonOf(item);
   const canAccept = waivedCodes(item.errorCode).length > 0;
   const isBill = item.type === 'order.create';
   const order = isBill ? orderCreateSchema.safeParse(payload).data : undefined;
@@ -158,7 +163,10 @@ export function QuarantineItem(props: QuarantineItemProps) {
   const closing =
     item.type === 'shift.close' ? shiftCloseSchema.safeParse(payload).data : undefined;
   const cash = item.type === 'cash.move' ? cashMoveSchema.safeParse(payload).data : undefined;
-  const claimedAt = order?.soldAt ?? shift?.openedAt ?? closing?.closedAt ?? item.occurredAt;
+  const refund =
+    item.type === 'refund.create' ? refundCreateSchema.safeParse(payload).data : undefined;
+  const claimedAt =
+    order?.soldAt ?? refund?.refundedAt ?? shift?.openedAt ?? closing?.closedAt ?? item.occurredAt;
   return (
     <div className={styles.page}>
       <BackHeading onBack={onBack}>{title}</BackHeading>
@@ -173,7 +181,11 @@ export function QuarantineItem(props: QuarantineItemProps) {
         <Card>
           <dl className={styles.lines}>
             {item.totalSatang !== null && (
-              <Line label="ยอดรวม" value={formatBaht(item.totalSatang)} isStrong />
+              <Line
+                label={refund ? 'ยอดคืน' : 'ยอดรวม'}
+                value={formatBaht(item.totalSatang)}
+                isStrong
+              />
             )}
             {item.staffName && <Line label="พนักงาน" value={item.staffName} />}
             {claimedAt && (
@@ -181,6 +193,12 @@ export function QuarantineItem(props: QuarantineItemProps) {
                 label={shift ? 'เวลาเปิดกะ' : closing ? 'เวลาปิดกะ' : 'เวลาในเครื่อง'}
                 value={timeText(claimedAt, item.receivedAt)}
               />
+            )}
+            {refund && (
+              <>
+                <Line label="วิธีและเหตุผล" value={refundText(refund)} />
+                <Line label="หักยอดวันที่" value={dateText(refund.businessDate)} />
+              </>
             )}
             {cash && (
               <Line label={cashMoveTitle(cash)} value={formatBaht(cash.amountSatang)} isStrong />

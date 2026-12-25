@@ -126,7 +126,7 @@ type Kept = {
   acceptedCode: string | null;
   receivedAfterRevoked: boolean;
   sender: Sender;
-  operation: Omit<ReceivedOperation, 'waived'>;
+  operation: Omit<ReceivedOperation, 'waived' | 'reviewedBy'>;
 };
 
 function settle(
@@ -165,7 +165,12 @@ function settle(
     const waived = isAccepted
       ? requireAcceptable(item, decision.errorCode)
       : waivedCodes(kept.acceptedCode ?? '');
-    const rejected = await recheck(tx, kept, waived, onInternalError);
+    const rejected = await recheck(
+      tx,
+      kept,
+      { waived, reviewedBy: owner.staffId },
+      onInternalError,
+    );
     if (rejected) {
       const { code, detail } = rejected;
       await tx.query(
@@ -314,13 +319,14 @@ async function readKept(tx: ShopTransaction, shopId: string, id: string): Promis
 async function recheck(
   tx: ShopTransaction,
   { errorCode, receivedAfterRevoked, sender, operation }: Kept,
-  waived: ReceivedOperation['waived'],
+  review: Pick<ReceivedOperation, 'waived' | 'reviewedBy'>,
   onInternalError: OnInternalError,
 ): Promise<Rejected | null> {
   const needsOwner =
     errorCode === 'device_revoked' || (errorCode === 'operation_conflict' && receivedAfterRevoked);
-  if (needsOwner && !waived.includes('device_revoked')) return new Rejected('device_revoked');
-  return applyOperation(tx, sender, { ...operation, waived }, onInternalError);
+  if (needsOwner && !review.waived.includes('device_revoked'))
+    return new Rejected('device_revoked');
+  return applyOperation(tx, sender, { ...operation, ...review }, onInternalError);
 }
 
 async function close(

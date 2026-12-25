@@ -127,7 +127,9 @@ async function buildReport(
   const { openingFloatSatang } = shift;
   const cash = sumCashMovements(movements);
   const cashSalesSatang = sales.receivedSatang.cash;
-  const expectedSatang = expectedCash({ openingFloatSatang, cashSalesSatang, ...cash });
+  // แอปยังไม่มีปุ่มคืนเงิน ส่วนที่ 2 ของ D3 อ่านจากงาน `refund.create`
+  const drawer = { openingFloatSatang, cashSalesSatang, cashRefundsSatang: 0 };
+  const expectedSatang = expectedCash({ ...drawer, ...cash });
   return { openingFloatSatang, sales, cash, movements, expectedSatang, approvals };
 }
 

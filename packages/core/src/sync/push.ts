@@ -52,6 +52,9 @@ export const syncErrorCodeSchema = z.enum([
   'already_exists',
   'wrong_time',
   'wrong_document_no',
+  'approval_required',
+  'refund_not_supported',
+  'refund_exceeds_order',
   'device_revoked',
   'operation_conflict',
   'internal_error',
@@ -247,3 +250,59 @@ export const orderCreateSchema = z.strictObject({
   document,
 });
 export type OrderCreate = z.infer<typeof orderCreateSchema>;
+
+export const REFUND_REASONS = ['wrong_item', 'changed_mind', 'defective', 'wrong_price'] as const;
+export type RefundReason = (typeof REFUND_REASONS)[number];
+
+/** ไม่มีพร้อมเพย์ เพราะร้านคืนด้วยการโอนเอง */
+export const REFUND_METHODS = ['cash', 'transfer', 'card'] as const;
+export type RefundMethod = (typeof REFUND_METHODS)[number];
+
+/** `refunded...` คือสิ่งที่เครื่องรู้ว่าคืนไปแล้วตอนคิดเงิน เซิร์ฟเวอร์จึงตรวจสูตรได้โดยไม่รอใบอื่น (ADR D3-01) */
+const refundLine = z
+  .strictObject({
+    lineNo: z.int().positive(),
+    qtyMilli: z.int().positive(),
+    netSatang: satang,
+    restock: z.boolean(),
+    refundedQtyMilli: z.int().nonnegative(),
+    refundedSatang: satang,
+  })
+  .refine(
+    ({ refundedQtyMilli, refundedSatang }) => refundedQtyMilli > 0 || refundedSatang === 0,
+    'มีเงินที่คืนไปแล้วแต่ไม่มีจำนวน',
+  );
+
+/** เนื้อหาของงาน `refund.create` รหัสใบคืนอยู่ใน `entityId` ไม่มี VAT เพราะเซิร์ฟเวอร์คิดเอง */
+export const refundCreateSchema = z.strictObject({
+  orderId: id,
+  /** กะที่เปิดอยู่ของเครื่องที่คืน ไม่ใช่กะที่ขาย */
+  shiftId: id,
+  /** `void` คือใบเดียวที่คืนครบทั้งบิล */
+  kind: z.enum(['void', 'refund']),
+  reason: z.enum(REFUND_REASONS),
+  method: z.enum(REFUND_METHODS),
+  staffId: id,
+  approvedBy: id,
+  refundedAt: time,
+  businessDate: z.iso.date(),
+  /** เงินที่จ่ายคืนจริง */
+  totalSatang: satang,
+  lines: z
+    .array(refundLine)
+    .min(1)
+    .max(MAX_BILL_LINES)
+    .refine(
+      (lines) => new Set(lines.map(({ lineNo }) => lineNo)).size === lines.length,
+      'มีรายการซ้ำ',
+    ),
+  /** ใบคืนเงิน เลขขึ้นต้น V */
+  document: z.strictObject({
+    id,
+    seriesId: id,
+    docNo: z.int().positive(),
+    taxProfileId: id,
+    issuedAt: time,
+  }),
+});
+export type RefundCreate = z.infer<typeof refundCreateSchema>;

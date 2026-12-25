@@ -180,6 +180,12 @@
   font-weight: 700;
 }
 
+.refund {
+  display: block;
+  font-weight: 400;
+  font-size: var(--text-sm);
+}
+
 .srOnly {
   position: absolute;
   width: 1px;

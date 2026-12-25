@@ -8,6 +8,7 @@ type Shift = {
   opening_float_satang: string;
   time_ok: boolean;
   cash_satang: string;
+  cash_refunds_satang: string;
   pay_in_satang: string;
   pay_out_satang: string;
 };
@@ -26,6 +27,9 @@ async function findShift(
        (SELECT coalesce(sum(p.amount_satang), 0)::text
         FROM pos.orders o JOIN pos.payments p ON p.shop_id = o.shop_id AND p.order_id = o.id
         WHERE o.shop_id = s.shop_id AND o.shift_id = s.id AND p.method = 'cash') AS cash_satang,
+       -- กะที่คืน ไม่ใช่กะที่ขาย
+       (SELECT coalesce(sum(total_satang), 0)::text FROM pos.refunds
+        WHERE shop_id = s.shop_id AND shift_id = s.id AND method = 'cash') AS cash_refunds_satang,
        m.pay_in_satang, m.pay_out_satang
      FROM pos.shifts s CROSS JOIN LATERAL (
        SELECT coalesce(sum(amount_satang) FILTER (WHERE kind = 'pay_in'), 0)::text AS pay_in_satang,
@@ -55,6 +59,7 @@ export const closeShift = defineHandler(shiftCloseSchema, async (tx, sender, ope
   const systemExpectedSatang = expectedCash({
     openingFloatSatang: Number(shift.opening_float_satang),
     cashSalesSatang: Number(shift.cash_satang),
+    cashRefundsSatang: Number(shift.cash_refunds_satang),
     payInSatang: Number(shift.pay_in_satang),
     payOutSatang: Number(shift.pay_out_satang),
   });

@@ -7,6 +7,7 @@ export {
   calculateBill,
   type Discount,
   type TaxCategory,
+  type TaxTotals,
   vatInGross,
 } from './bill.ts';
 export { calendarDate } from './calendar-date.ts';
@@ -28,6 +29,13 @@ export {
   type ReceiptStyle,
   receiptText,
 } from './receipt.ts';
-export { calculateRefund, type Refund, type RefundQuantity } from './refund.ts';
+export {
+  calculateRefund,
+  type Refund,
+  type RefundableBill,
+  type RefundLine,
+  type RefundQuantity,
+  refundTax,
+} from './refund.ts';
 export { findTaxProfile, findVatRate, type TaxProfile, type VatRate } from './vat-rate.ts';
 export { verifyBill } from './verify.ts';

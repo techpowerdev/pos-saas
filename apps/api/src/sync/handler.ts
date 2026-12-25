@@ -28,6 +28,8 @@ export type ReceivedOperation<Payload = unknown> = {
   payloadHash: string;
   /** เรื่องที่เจ้าของตัดสินใจรับแล้ว ตัวรับจึงไม่ต้องตรวจ */
   waived: readonly SyncErrorCode[];
+  /** เจ้าของที่สั่งตรวจงานที่ถูกกักนี้ `null` คืองานที่เพิ่งส่งมา */
+  reviewedBy: string | null;
 };
 
 /**

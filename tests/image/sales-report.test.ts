@@ -204,7 +204,9 @@ describe('ตารางตัวอย่างใน spec E1', () => {
       hours: [],
       payments: [],
       topProducts: [],
-      days: [{ date: bangkokDate(now()), billCount: 0, totalSatang: 0 }],
+      days: [{ date: bangkokDate(now()), billCount: 0, totalSatang: 0, refundSatang: 0 }],
+      netSatang: 0,
+      refunds: { count: 0, totalSatang: 0, methods: [] },
     });
     const productId = await product(till, null);
     for (const satang of [3000, 3000, 4000])
@@ -375,12 +377,29 @@ it('ร้านที่มี 500 บิลต่อวันอ่านห�
     [till.shiftId, bangkokDate(now()), productId],
   );
   await admin('ANALYZE pos.orders, pos.order_items, pos.payments');
+  // 500 นาทีต่อวันมีนาทีที่ 7 อยู่ 9 ครั้ง จึงคืนวันละ 9 บิล
+  await admin(
+    `WITH slips AS (
+       INSERT INTO pos.refunds (shop_id, id, order_id, register_id, device_id, shift_id, kind, reason,
+         staff_id, approved_by, refunded_at, business_date, line_count, total_satang, method,
+         payload_hash)
+       SELECT shop_id, gen_random_uuid(), id, register_id, device_id, shift_id, 'void', 'wrong_item',
+         staff_id, staff_id, sold_at, business_date, 3, total_satang, 'cash', ''
+       FROM pos.orders WHERE shop_id = $1 AND extract(minute FROM sold_at) = 7
+       RETURNING *
+     )
+     INSERT INTO pos.refund_items (shop_id, refund_id, order_id, line_no, qty_milli, net_satang, restock)
+     SELECT s.shop_id, s.id, s.order_id, i.line_no, i.qty_milli, i.net_satang, false
+     FROM slips s JOIN pos.order_items i ON i.shop_id = s.shop_id AND i.order_id = s.order_id`,
+    [till.shopId],
+  );
+  await admin('ANALYZE pos.refunds, pos.refund_items');
 
   const to = bangkokDate(now());
   const from = bangkokDate(daysFromNow(-91));
-  for (const [query, billCount] of [
-    ['period=today', 500],
-    [`from=${from}&to=${to}`, 46_000],
+  for (const [query, billCount, refundCount] of [
+    ['period=today', 500, 9],
+    [`from=${from}&to=${to}`, 46_000, 9 * 92],
   ] as const) {
     const start = performance.now();
     const report = await read(till.owner, query);
@@ -389,7 +408,9 @@ it('ร้านที่มี 500 บิลต่อวันอ่านห�
     expect(report).toMatchObject({
       billCount,
       totalSatang: billCount * 15_000,
-      grossProfitSatang: billCount * 9000,
+      refunds: { count: refundCount, totalSatang: refundCount * 15_000 },
+      // ของที่คืนไม่กลับเข้าสต๊อก จึงเสียทั้งยอดขาย
+      grossProfitSatang: billCount * 9000 - refundCount * 15_000,
     });
     expect(elapsedMs).toBeLessThan(1000);
   }
