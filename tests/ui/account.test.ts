@@ -302,10 +302,13 @@ describe.each([360, 1280])('จอกว้าง %i px', (width) => {
     await look('promptpay-test');
 
     // แก้เลขแล้วต้องดู QR ใหม่
+    const name = field('ชื่อบัญชีที่ขึ้นในแอปธนาคาร');
+    await name.fill('ชื่อของเลขเดิม');
     await button('แก้เลขพร้อมเพย์').click();
     await idField.fill('0812345678');
     await button('แสดง QR ทดสอบ 1 บาท').click();
-    await field('ชื่อบัญชีที่ขึ้นในแอปธนาคาร').fill('ร้านสมมติ');
+    expect(await name.inputValue()).toBe('');
+    await name.fill('ร้านสมมติ');
     await button('ชื่อถูกต้อง เริ่มใช้').click();
     await heading('ยืนยันว่าเป็นเจ้าของ').waitFor();
     expect(api.promptpay).toBeNull();
@@ -313,6 +316,17 @@ describe.each([360, 1280])('จอกว้าง %i px', (width) => {
     await button('เลิกใช้').waitFor();
     expect(api.promptpay).toEqual({ id: '0812345678', accountName: 'ร้านสมมติ' });
     await look('promptpay-saved');
+
+    // บันทึกแล้วแต่คำตอบหาย กดไม่เปลี่ยนต้องเห็นเลขที่เซิร์ฟเวอร์ใช้จริง
+    await button('เปลี่ยน').click();
+    await idField.fill('0000000000001');
+    await button('แสดง QR ทดสอบ 1 บาท').click();
+    await name.fill('ร้านสมมติ');
+    api.loseReplyTo = 'PUT /v1/shop/promptpay';
+    await button('ชื่อถูกต้อง เริ่มใช้').click();
+    await page.getByRole('alert').waitFor();
+    await button('ไม่เปลี่ยน').click();
+    await page.getByText('พร้อมเพย์ 0000000000001', { exact: true }).waitFor();
 
     await button('เลิกใช้').click();
     await page.getByRole('dialog').getByRole('button', { name: 'เลิกใช้' }).click();

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { promptpayPayload } from './promptpay.ts';
+import { MAX_PROMPTPAY_SATANG, promptpayPayload } from './promptpay.ts';
 
 /** สร้างจาก promptpay-qr 0.5.0 ซึ่งเป็นโค้ดคนละชุด */
 const REFERENCES = [
@@ -59,8 +59,12 @@ it.each(REFERENCES)('%s ยอด %i สตางค์ ตรงกับไล
   expect(promptpayPayload(id, amountSatang)).toBe(expected);
 });
 
+it('ยอดสูงสุดยังใส่ช่องยอดได้', () => {
+  expect(promptpayPayload('0812345678', MAX_PROMPTPAY_SATANG)).toContain('54139999999999.99');
+});
+
 it('ไม่สร้าง QR จากยอดหรือเลขที่ใช้ไม่ได้', () => {
-  for (const amount of [0, -1, 1.5, Number.NaN, 1_000_000_000_000]) {
+  for (const amount of [0, -1, 1.5, Number.NaN, MAX_PROMPTPAY_SATANG + 1]) {
     expect(() => promptpayPayload('0812345678', amount), String(amount)).toThrow();
   }
   for (const id of ['', '081234567', '+66812345678', '081-234-5678', '66812345678']) {

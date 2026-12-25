@@ -484,6 +484,23 @@ describe('บันทึกไม่ได้', () => {
     await closed().getByText('455.00').waitFor();
   });
 
+  it('พื้นที่เต็มหลังเงินพร้อมเพย์เข้า บอกว่าอย่ารับซ้ำและซ่อน QR จนกว่าจะเลือกใหม่', async () => {
+    await press('พร้อมเพย์');
+    await qr().waitFor();
+    await breakStorage('full');
+    await press('เห็นเงินเข้าแล้ว ปิดบิล');
+    await payment().getByText('อย่ารับเงินซ้ำ').waitFor();
+    await payment().getByText('ซ่อน QR ไว้').waitFor();
+    expect(await qr().count()).toBe(0);
+    await repair();
+    await press('พร้อมเพย์');
+    await qr().waitFor();
+    await pauseTaps();
+    await press('เห็นเงินเข้าแล้ว ปิดบิล');
+    await closed().getByText('R01A-000001').waitFor();
+    expect((await saved()).orders).toHaveLength(1);
+  });
+
   it('บันทึกแล้วแต่เบราว์เซอร์บอกว่าล้ม จอตรวจเจอเองและได้บิลเดียว', async () => {
     await press('พอดี');
     await breakStorage('lost-reply');

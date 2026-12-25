@@ -1,7 +1,7 @@
 import { MoneyError } from '../receipt-tax/index.ts';
 
 /** ยอดที่ยาวกว่านี้ใส่ช่อง 54 ของ QR ไม่ได้ (13 ตัวรวมจุดทศนิยม) */
-const MAX_AMOUNT_SATANG = 999_999_999_999;
+export const MAX_PROMPTPAY_SATANG = 999_999_999_999;
 
 /** ช่องหนึ่งช่องคือ รหัสช่อง 2 หลัก ความยาว 2 หลัก แล้วจึงข้อมูล */
 const field = (id: string, value: string) =>
@@ -28,7 +28,7 @@ export function promptpayPayload(id: string, amountSatang: number): string {
   if (
     !Number.isSafeInteger(amountSatang) ||
     amountSatang <= 0 ||
-    amountSatang > MAX_AMOUNT_SATANG
+    amountSatang > MAX_PROMPTPAY_SATANG
   ) {
     throw new MoneyError('invalid_amount', 'amountSatang');
   }
