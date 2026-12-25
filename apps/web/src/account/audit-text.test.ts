@@ -61,6 +61,16 @@ it.each<[Partial<AuditLog>, string]>([
     { action: 'shop.update_promptpay', before: { idEnd: was }, after: { idEnd: now } },
     what,
   ]),
+  ...(
+    [
+      [null, '0121', 'ใส่เลขผู้เสียภาษี เลขลงท้าย 0121'],
+      ['0121', '0001', 'เปลี่ยนเลขผู้เสียภาษี เลขลงท้ายจาก 0121 เป็น 0001'],
+      ['0121', null, 'เอาเลขผู้เสียภาษีออก เลขลงท้าย 0121'],
+    ] as const
+  ).map(([was, now, what]): [Partial<AuditLog>, string] => [
+    { action: 'shop.update_tax_id', before: { taxIdEnd: was }, after: { taxIdEnd: now } },
+    what,
+  ]),
   [{ after: { name: 'ฝน' } }, 'เพิ่มพนักงาน ฝน'],
   [
     { action: 'staff.update', before: { name: 'ฝน' }, after: { name: 'ฝน', pinChanged: true } },

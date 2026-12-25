@@ -12,6 +12,7 @@ import { registerShops } from './shops.ts';
 import { registerSignIn } from './sign-in.ts';
 import type { SendSms } from './sms.ts';
 import { registerStaff } from './staff.ts';
+import { registerTaxProfile } from './tax-profile.ts';
 
 export type AccountOptions = {
   database: Database;
@@ -42,6 +43,7 @@ export function registerAccount(app: FastifyInstance, options: AccountOptions): 
   registerStaff(app, deps);
   registerShopSettings(app, deps);
   registerPromptpay(app, deps);
+  registerTaxProfile(app, deps);
   registerAuditLogs(app, deps);
   registerMembership(app, deps);
   registerOperator(app, deps);

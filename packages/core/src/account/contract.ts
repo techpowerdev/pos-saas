@@ -31,12 +31,18 @@ export const otpVerifySchema = z.object({
 /** ร้านนั่งโต๊ะยังไม่เปิดให้สมัคร */
 export const BUSINESS_TYPES = ['cafe', 'retail', 'service', 'other'] as const;
 
+/** รับเลขที่มีขีดหรือเว้นวรรค */
+export const taxIdSchema = z
+  .string()
+  .transform((text) => text.replace(/[\s-]/g, ''))
+  .refine(isThaiTaxId, 'เลขประจำตัวผู้เสียภาษีไม่ถูกต้อง');
+
 export const vatSchema = z.discriminatedUnion('registered', [
-  z.object({ registered: z.literal(false) }),
+  z.object({ registered: z.literal(false), taxId: taxIdSchema.optional() }),
   z.object({
     registered: z.literal(true),
     legalName: textLine(200, 'กรุณาใส่ชื่อผู้เสียภาษี', 'ชื่อยาวเกินไป'),
-    taxId: z.string().trim().refine(isThaiTaxId, 'เลขประจำตัวผู้เสียภาษีไม่ถูกต้อง'),
+    taxId: taxIdSchema,
     address: textLine(500, 'กรุณาใส่ที่อยู่', 'ที่อยู่ยาวเกินไป'),
   }),
 ]);
@@ -48,6 +54,14 @@ export const createShopSchema = z.object({
   ownerName: name,
   pin: pinSchema('owner'),
 });
+
+export const taxProfileSchema = z.object({
+  vatRegistered: z.boolean(),
+  /** `null` คือยังไม่ใส่ มีได้เฉพาะร้านที่ไม่จด VAT */
+  taxId: z.string().nullable(),
+});
+/** ใช้เฉพาะร้านที่ไม่จด VAT ส่ง `null` คือเอาเลขออก */
+export const updateTaxProfileSchema = z.strictObject({ taxId: taxIdSchema.nullable() });
 
 export const ownerPinSchema = z.object({ staffId: id, pin: z.string().regex(/^[0-9]{6}$/) });
 
@@ -139,4 +153,5 @@ export type Enrolled = z.infer<typeof enrolledSchema>;
 export type Me = z.infer<typeof meSchema>;
 export type Register = z.infer<typeof registerSchema>;
 export type ListedStaff = z.infer<typeof listedStaffSchema>;
+export type ShopTaxProfile = z.infer<typeof taxProfileSchema>;
 export type Staff = z.infer<typeof staffSchema>;

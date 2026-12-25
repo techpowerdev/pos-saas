@@ -22,6 +22,7 @@ import { PromptpayPage } from './promptpay-page.tsx';
 import { QuarantineTab, useQuarantineCount } from './quarantine-tab.tsx';
 import { ReportTab } from './report-tab.tsx';
 import { Screen } from './screen.tsx';
+import { ShopPage } from './shop-page.tsx';
 import { StaffPage } from './staff-page.tsx';
 import { ROLE_NAMES } from './texts.ts';
 import { useDeviceDatabase } from './use-device-database.ts';
@@ -401,6 +402,7 @@ type Tab =
   | 'devices'
   | 'staff'
   | 'promptpay'
+  | 'shop'
   | 'quarantine'
   | 'membership';
 
@@ -420,6 +422,7 @@ function OwnerPages(props: OwnerPagesProps) {
           ['devices', 'เครื่องขาย'],
           ['staff', 'พนักงาน'],
           ['promptpay', 'พร้อมเพย์'],
+          ['shop', 'ร้าน'],
           ['quarantine', count > 0 ? `บิลที่ต้องตรวจ (${count})` : 'บิลที่ต้องตรวจ'],
         ] satisfies [Tab, string][])
       : []),
@@ -471,6 +474,7 @@ function OwnerPages(props: OwnerPagesProps) {
       )}
       {tab === 'staff' && <StaffPage onEnded={onEnded} onChanged={onStaffChanged} />}
       {tab === 'promptpay' && <PromptpayPage onEnded={onEnded} />}
+      {tab === 'shop' && <ShopPage onEnded={onEnded} />}
       {tab === 'membership' && online && <MembershipPage onEnded={onEnded} />}
       {tab === 'membership' && !online && props.onSignInToRenew && (
         <OfflineMembershipPage onSignIn={props.onSignInToRenew} />
