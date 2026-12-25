@@ -161,7 +161,10 @@ export function shopData(scenario: Scenario, deviceId: string, total: number): P
         name: 'ร้านของชำสมมติ',
         businessType: scenario === 'cafe' ? 'cafe' : 'retail',
         modules: {},
-        settings: {},
+        settings:
+          scenario === 'no-vat'
+            ? {}
+            : { promptpay: { id: '0000000000001', account_name: 'ร้านสมมติ ห้ามโอนจริง' } },
         timezone: 'Asia/Bangkok',
         dayCutover: '00:00:00',
       },

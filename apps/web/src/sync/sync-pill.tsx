@@ -16,7 +16,8 @@ function watchConnection(onChange: () => void): () => void {
     window.removeEventListener('offline', onChange);
   };
 }
-const useOffline = () => useSyncExternalStore(watchConnection, () => !navigator.onLine);
+/** เบราว์เซอร์บอกว่าไม่มีเน็ต ค่า false ยังไม่แน่ว่าใช้เน็ตได้ */
+export const useOffline = () => useSyncExternalStore(watchConnection, () => !navigator.onLine);
 
 function useStorageStatus(): StorageStatus | null {
   const [storage, setStorage] = useState<StorageStatus | null>(null);

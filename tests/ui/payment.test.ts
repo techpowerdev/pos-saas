@@ -1,7 +1,7 @@
-import { type OrderCreate, orderCreateSchema, verifyBill } from '@pos/core';
+import { type OrderCreate, orderCreateSchema, promptpayPayload, verifyBill } from '@pos/core';
 import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { expectAccessible, startSaleTest } from './web.ts';
+import { expectAccessible, readQr, startSaleTest } from './web.ts';
 
 let web: Awaited<ReturnType<typeof startSaleTest>>;
 let browser: Browser;
@@ -35,6 +35,9 @@ const search = () => page.getByRole('textbox', { name: 'ค้นหาสิน
 const payment = () => page.getByRole('region', { name: 'รับเงิน', exact: true });
 const closed = () => page.getByRole('region', { name: 'ปิดบิลแล้ว' });
 const shown = (name: string) => payment().getByRole('status', { name, exact: true }).innerText();
+const qr = () => payment().getByRole('img', { name: /^QR พร้อมเพย์/ });
+/** เลขพร้อมเพย์ของร้านสมมติในหน้าลองขาย */
+const promptpayId = '0000000000001';
 const received = () => page.getByRole('list', { name: 'ยอดที่รับแล้ว' }).getByRole('listitem');
 /** ชุดทดสอบแตะเร็วกว่าคน การแตะที่เดิมทันทีจึงถูกนับเป็นการแตะซ้ำ */
 const pauseTaps = () => page.waitForTimeout(550);
@@ -178,6 +181,59 @@ describe.each([true, false])('รับเงินและปิดบิล (
   });
 });
 
+describe.each([
+  [360, 640, true],
+  [360, 800, false],
+  [600, 960, true],
+  [1280, 800, false],
+])('พร้อมเพย์ จอ %i×%i (มีเน็ต: %s)', (width, height, online) => {
+  beforeEach(async () => {
+    await page.setViewportSize({ width, height });
+    await open();
+    await page.context().setOffline(!online);
+  });
+
+  it('QR เห็นทั้งภาพและมียอดที่เหลือ ปิดบิลเมื่อคนขายยืนยัน', async () => {
+    // 1,045 + 13.50 = 1,058.50
+    await sell('ผงซักฟอก', 'นมกล่องจืด');
+    expect(await qr().count()).toBe(0);
+    await press('พร้อมเพย์');
+    await qr().waitFor();
+    expect(await readQr(qr())).toBe(promptpayPayload(promptpayId, 105_850));
+    // ไม่มีที่ให้พิมพ์ยอดเอง
+    expect(await button('5').count()).toBe(0);
+    expect(await button('เต็มจำนวน').count()).toBe(0);
+    await payment().getByText('ร้านสมมติ ห้ามโอนจริง').waitFor();
+    await payment().getByText('ดูว่าเงินเข้าในแอปธนาคารของร้าน').waitFor();
+    expect(await payment().getByText('เครื่องนี้ไม่มีเน็ต').count()).toBe(online ? 0 : 1);
+    // ภาพ ยอด และชื่อบัญชีอยู่เหนือปุ่มปิดบิลโดยไม่ต้องเลื่อน
+    const isWhole = await qr().evaluate((image) => {
+      const box = (image.parentElement ?? image).getBoundingClientRect();
+      const area = image.closest('[class*="scroll"]')?.getBoundingClientRect();
+      return area !== undefined && box.top >= area.top - 1 && box.bottom <= area.bottom + 1;
+    });
+    expect(isWhole).toBe(true);
+
+    await press('เงินสด');
+    expect(await qr().count()).toBe(0);
+    await press('1,000', 'รับ 1,000.00');
+    await received().waitFor();
+    expect(await qr().count()).toBe(0);
+    await press('พร้อมเพย์');
+    expect(await readQr(qr())).toBe(promptpayPayload(promptpayId, 5850));
+    expect((await saved()).orders).toEqual([]);
+
+    await pauseTaps();
+    await press('เห็นเงินเข้าแล้ว ปิดบิล');
+    await closed().waitFor();
+    expect(await qr().count()).toBe(0);
+    expect(checkOrder((await saved()).orders[0]?.payload).payments).toMatchObject([
+      { method: 'cash', amountSatang: 100_000 },
+      { method: 'promptpay', amountSatang: 5850, tenderedSatang: null },
+    ]);
+  });
+});
+
 describe('ยอดที่รับไว้แล้ว', () => {
   beforeEach(async () => {
     await open();
@@ -309,6 +365,8 @@ describe('บิลแบบอื่น', () => {
     await button(/^ใส่บิล/).click();
     await pauseTaps();
     await startPaying();
+    // ร้านนี้ยังไม่ตั้งพร้อมเพย์
+    expect(await button('พร้อมเพย์').count()).toBe(0);
     await press('บัตร', 'รูดบัตรผ่านแล้ว ปิดบิล');
     await closed().waitFor();
     const order = checkOrder((await saved()).orders[0]?.payload);
@@ -426,6 +484,23 @@ describe('บันทึกไม่ได้', () => {
     await closed().getByText('455.00').waitFor();
   });
 
+  it('พื้นที่เต็มหลังเงินพร้อมเพย์เข้า บอกว่าอย่ารับซ้ำและซ่อน QR จนกว่าจะเลือกใหม่', async () => {
+    await press('พร้อมเพย์');
+    await qr().waitFor();
+    await breakStorage('full');
+    await press('เห็นเงินเข้าแล้ว ปิดบิล');
+    await payment().getByText('อย่ารับเงินซ้ำ').waitFor();
+    await payment().getByText('ซ่อน QR ไว้').waitFor();
+    expect(await qr().count()).toBe(0);
+    await repair();
+    await press('พร้อมเพย์');
+    await qr().waitFor();
+    await pauseTaps();
+    await press('เห็นเงินเข้าแล้ว ปิดบิล');
+    await closed().getByText('R01A-000001').waitFor();
+    expect((await saved()).orders).toHaveLength(1);
+  });
+
   it('บันทึกแล้วแต่เบราว์เซอร์บอกว่าล้ม จอตรวจเจอเองและได้บิลเดียว', async () => {
     await press('พอดี');
     await breakStorage('lost-reply');
@@ -483,6 +558,9 @@ describe.each([360, 600, 960, 1280])('จอกว้าง %i px', (width) => {
     await look('empty');
     await press('1,000');
     await look('short');
+    await press('พร้อมเพย์');
+    await look('promptpay');
+    await press('เงินสด', '1,000');
     await button(/^รับ 1,000/).click();
     await received().waitFor();
     await press('โอน');

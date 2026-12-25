@@ -16,7 +16,7 @@ import {
 import { isOverCap, type Seller } from './discount.ts';
 import { replaceCart, UncertainError } from './use-saved-cart.ts';
 
-const NOT_CLOSED = 'ยังไม่ได้ปิดบิล อย่าเพิ่งให้ลูกค้าไป';
+const NOT_CLOSED = 'ยังไม่ได้ปิดบิล อย่าเพิ่งให้ลูกค้าไปและอย่ารับเงินซ้ำ';
 const UNCERTAIN = 'ยังไม่แน่ใจว่าปิดบิลแล้วหรือยัง อย่าเพิ่งให้ลูกค้าไปและอย่ารับเงินซ้ำ กดตรวจอีกครั้ง';
 
 const codeOf = (error: unknown): LocalErrorCode =>

@@ -826,6 +826,11 @@ describe('ใครเรียก API ไหนได้', () => {
       `/v1/shop/settings?shop_id=${shop.shopId}`,
       { discountCapBp: 0 },
     ],
+    'GET /v1/shop/promptpay': (shop) => [`/v1/shop/promptpay?shop_id=${shop.shopId}`],
+    'PUT /v1/shop/promptpay': (shop) => [
+      `/v1/shop/promptpay?shop_id=${shop.shopId}`,
+      { promptpay: { id: '0812345678', accountName: 'ถูกแก้' } },
+    ],
     'GET /v1/shop/membership': (shop) => [`/v1/shop/membership?shop_id=${shop.shopId}`],
     'POST /v1/shop/membership/notices': (shop) => [
       '/v1/shop/membership/notices',

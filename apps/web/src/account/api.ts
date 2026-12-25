@@ -9,6 +9,8 @@ import {
   otpChallengeSchema,
   registerListSchema,
   registerSchema,
+  type ShopPromptpay,
+  shopPromptpaySchema,
   shopSettingsSchema,
   staffListSchema,
   staffSchema,
@@ -120,6 +122,9 @@ export const api = {
   shopSettings: () => call(shopSettingsSchema, 'GET', '/v1/shop/settings'),
   updateShopSettings: (change: UpdateShopSettings) =>
     call(shopSettingsSchema, 'PATCH', '/v1/shop/settings', change),
+  promptpay: async () => (await call(shopPromptpaySchema, 'GET', '/v1/shop/promptpay')).promptpay,
+  updatePromptpay: async (promptpay: ShopPromptpay['promptpay']) =>
+    (await call(shopPromptpaySchema, 'PUT', '/v1/shop/promptpay', { promptpay })).promptpay,
   auditLogs: (query: AuditQuery) => {
     const filled = Object.entries(query).filter(([, value]) => value !== undefined);
     const names = toJsonNames(Object.fromEntries(filled)) as Record<string, string>;

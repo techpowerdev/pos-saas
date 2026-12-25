@@ -10,9 +10,10 @@
     "storage-test": "vite build --mode storage-test && vite preview --mode storage-test --open /storage-test.html"
   },
   "dependencies": {
-    "@pos/core": "0.0.0",
     "@fontsource-variable/anuphan": "5.3.1",
+    "@pos/core": "0.0.0",
     "dexie": "4.4.7",
+    "lean-qr": "2.7.4",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
