@@ -1,6 +1,6 @@
 import { type Promptpay, readPromptpay, usesQueue } from '@pos/core';
 import { useEffect, useState } from 'react';
-import { Button, Card, Notice } from '../platform/index.ts';
+import { Button, Notice } from '../platform/index.ts';
 import {
   type Cart,
   type CartPayment,
@@ -12,7 +12,6 @@ import {
   readShift,
   readShop,
   syncNow,
-  useSaleTab,
   watchShopData,
 } from '../sync/index.ts';
 import { buildCatalog, type Catalog } from './catalog.ts';
@@ -20,6 +19,7 @@ import type { AskOwner, Seller } from './discount.ts';
 import { OpenShiftPage } from './open-shift.tsx';
 import styles from './sale.module.css';
 import { SalePage, type TaxInfo } from './sale-page.tsx';
+import { OpenFailed, Opening, SaleTabGate } from './sale-tab-gate.tsx';
 import { forgetUnsavedCart, loadCart } from './use-saved-cart.ts';
 
 type State =
@@ -74,51 +74,12 @@ type SaleScreenProps = {
 
 /** หน้าขาย อ่านข้อมูลจากในเครื่องเท่านั้น จึงใช้ได้ตอนไม่มีเน็ต */
 export function SaleScreen(props: SaleScreenProps) {
-  // เปลี่ยนเครื่องแล้วเริ่มหน้าใหม่ บิลของเครื่องเดิมจึงไม่ตามไปอยู่ในฐานของเครื่องใหม่
-  return <SaleTab key={props.database.name} {...props} />;
-}
-
-/** ขายได้ทีละแท็บ เพื่อไม่ให้รับเงินบิลเดียวกันสองครั้ง (ADR A5-02) */
-function SaleTab(props: SaleScreenProps) {
-  const { state, takeOver, restart } = useSaleTab(props.database);
-  switch (state.name) {
-    case 'opening':
-      return <Opening />;
-    case 'selling':
-      return <LoadedSale {...props} isResumed={state.isResumed} onTabReplaced={restart} />;
-    case 'elsewhere':
-      return (
-        <div className={styles.message}>
-          <Card>
-            <div className={styles.lock}>
-              <h1>แอปเปิดอยู่ในอีกแท็บ</h1>
-              <p>
-                ขายได้ทีละแท็บ
-                <br />
-                บิลที่ทำค้างไว้จะตามมาที่แท็บนี้
-              </p>
-              <Button variant="next" onClick={takeOver}>
-                ใช้แท็บนี้แทน
-              </Button>
-            </div>
-          </Card>
-        </div>
-      );
-    case 'failed':
-      return <OpenFailed onRetry={restart} />;
-  }
-}
-
-const Opening = () => <p className={styles.message}>กำลังเปิดหน้าขาย</p>;
-
-function OpenFailed({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className={styles.message}>
-      <Notice tone="error">
-        เปิดหน้าขายไม่สำเร็จ เพราะใช้ข้อมูลในเครื่องไม่ได้ อย่าลบแอปหรือล้างข้อมูล บิลที่ปิดแล้วยังอยู่ในเครื่อง ลองใหม่อีกครั้ง
-      </Notice>
-      <Button onClick={onRetry}>ลองใหม่</Button>
-    </div>
+    <SaleTabGate database={props.database}>
+      {({ isResumed, onTabReplaced }) => (
+        <LoadedSale {...props} isResumed={isResumed} onTabReplaced={onTabReplaced} />
+      )}
+    </SaleTabGate>
   );
 }
 

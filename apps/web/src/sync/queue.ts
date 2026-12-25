@@ -2,6 +2,7 @@ import { MAX_PUSH_OPERATIONS, type PushResult, toJsonNames } from '@pos/core';
 import { readRecord } from './contact.ts';
 import type { DeviceDatabase, Operation } from './database.ts';
 import { withLocalErrors } from './local-error.ts';
+import { reportedShiftSeq } from './shift.ts';
 
 /** เซิร์ฟเวอร์รับคำขอละไม่เกิน 2 MB เผื่อไว้ให้ส่วนหัวของคำขอ */
 const MAX_BATCH_BYTES = 1_500_000;
@@ -90,9 +91,10 @@ export function deleteOldSent(database: DeviceDatabase): Promise<void> {
     database.transaction('rw', database.state, database.operations, async () => {
       await database.requireDevice();
       const keepAfter = Date.now() - KEEP_SENT_MS;
+      const keepFrom = await reportedShiftSeq(database);
       const old = await database.operations
         .orderBy('seq')
-        .until(({ sentAt }) => sentAt !== undefined && sentAt > keepAfter)
+        .until(({ seq, sentAt }) => seq >= keepFrom || (sentAt !== undefined && sentAt > keepAfter))
         .filter(({ sentAt }) => sentAt !== undefined)
         .limit(DELETE_LIMIT)
         .primaryKeys();

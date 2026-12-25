@@ -7,6 +7,7 @@ import type {
   PaymentAmount,
   PullResponse,
   PushResult,
+  ShiftClose,
   ShiftOpen,
   StockPull,
 } from '@pos/core';
@@ -144,6 +145,16 @@ export type StockSnapshot = Pick<StockPull, 'serverTime' | 'lastSeq'> & {
 /** กะที่เปิดอยู่ของเครื่องนี้ (ADR B5-01) */
 export type OpenShift = ShiftOpen & { id: string };
 
+/** การยืนยันยอดนับของกะที่เปิดอยู่ บันทึกก่อนแสดงยอดที่ควรมี */
+export type ShiftCount = Pick<
+  ShiftClose,
+  'countTimes' | 'firstCountedSatang' | 'firstExpectedSatang'
+> & {
+  shiftId: string;
+  /** รหัสของการยืนยันครั้งล่าสุด สั่งซ้ำจึงไม่นับเพิ่ม */
+  lastId: string;
+};
+
 type State = {
   device: EnrolledDevice;
   /** เบราว์เซอร์นี้เปลี่ยนไปใช้เครื่องอื่นแล้ว ฐานนี้จึงรับงานใหม่ไม่ได้ */
@@ -171,6 +182,8 @@ type State = {
   cartPayments: readonly CartPayment[];
   /** ไม่มีคือยังไม่เปิดกะ */
   shift: OpenShift;
+  /** ของกะใน `shift` ต้องลบพร้อมกัน */
+  shiftCount: ShiftCount;
   /** เลขคิวล่าสุดของแต่ละวันที่ขาย วันที่ใช้ล่าสุดอยู่ก่อน */
   queue: readonly { businessDate: string; last: number }[];
 };

@@ -3,8 +3,9 @@ const wholeBaht = new Intl.NumberFormat('en-US');
 
 /** ยอดเงินบนจอ มีทศนิยม 2 ตำแหน่งเสมอ เช่น 1,234.50 */
 export function formatBaht(satang: number): string {
-  const baht = wholeBaht.format(Math.trunc(satang / 100));
-  return `${baht}.${String(satang % 100).padStart(2, '0')}`;
+  const size = Math.abs(satang);
+  const baht = wholeBaht.format(Math.trunc(size / 100));
+  return `${satang < 0 ? '\u2212' : ''}${baht}.${String(size % 100).padStart(2, '0')}`;
 }
 
 /** ราคาสินค้า ไม่แสดงทศนิยมถ้าเต็มบาท เช่น 65 */

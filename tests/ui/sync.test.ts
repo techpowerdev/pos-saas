@@ -105,6 +105,28 @@ describe('ส่งบิลเอง', () => {
     expect(await syncNow()).toBe(true);
   };
 
+  it('ร้านเลิกใช้พร้อมเพย์ขณะ QR เปิด เลือกซ้ำแล้วกลับไปที่เงินสด', async () => {
+    await pairWithShop();
+    await enter();
+    await page.locator('[class*="grid"] button').filter({ hasText: 'โซดา' }).click();
+    await button('รับเงิน 12.00').click();
+    await button('พร้อมเพย์').click();
+    const qr = page.getByRole('img', { name: /^QR พร้อมเพย์/ });
+    await qr.waitFor();
+    const { shopData } = api;
+    if (!shopData) throw new Error('ไม่มีข้อมูลร้าน');
+    const rev = shopData.to + 1;
+    const shops = shopData.shops.map((shop) => ({ ...shop, rev, settings: {} }));
+    api.shopData = { ...shopData, to: rev, shops };
+    expect(await syncNow()).toBe(true);
+    // รอให้หน้าขายได้ข้อมูลร้านชุดใหม่
+    await page.waitForTimeout(500);
+    await qr.waitFor();
+    await button('พร้อมเพย์').click();
+    await button('พอดี').waitFor();
+    expect(await button('พร้อมเพย์').count()).toBe(0);
+  });
+
   it('ส่งทันทีที่บันทึก และไม่ส่งงานที่ส่งแล้วซ้ำ', async () => {
     await pairWithShop();
     const [first] = await sell();
@@ -294,6 +316,8 @@ describe('ส่งบิลเอง', () => {
 
   it('ลบงานที่ส่งแล้วเกิน 30 วัน และไม่ลบงานที่ยังไม่ส่ง', async () => {
     await pairWithShop();
+    // งานของกะที่เปิดอยู่ต้องเก็บไว้คิดยอดตอนปิดกะ
+    await run(`await database.state.delete('shift');`);
     const [old] = await sell();
     await pendingBecomes(0);
     await run(`await database.operations.toCollection()

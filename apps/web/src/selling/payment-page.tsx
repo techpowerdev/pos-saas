@@ -1,5 +1,6 @@
 import {
   type Bill,
+  MAX_PROMPTPAY_SATANG,
   type PaymentAmount,
   type Promptpay,
   paymentTotals,
@@ -26,7 +27,7 @@ import sale from './sale.module.css';
 import { addCash, CASH_BAHT, exactTender, NO_TENDER, typeBaht } from './tender.ts';
 import type { CheckoutState } from './use-checkout.ts';
 
-const METHOD_NAMES = { cash: 'เงินสด', promptpay: 'พร้อมเพย์', transfer: 'โอน', card: 'บัตร' };
+export const METHOD_NAMES = { cash: 'เงินสด', promptpay: 'พร้อมเพย์', transfer: 'โอน', card: 'บัตร' };
 type Method = PaymentAmount['method'];
 const METHODS = (['cash', 'promptpay', 'transfer', 'card'] as const).map((value) => ({
   value,
@@ -70,6 +71,8 @@ export function PaymentPage(props: PaymentPageProps) {
   const [method, setMethod] = useState<Method>('cash');
   /** บัญชีตอนที่เลือกพร้อมเพย์ ข้อมูลร้านชุดใหม่จึงไม่เปลี่ยน QR ขณะลูกค้าสแกน */
   const [account, setAccount] = useState<Promptpay | null>(null);
+  /** ปิดบิลไม่สำเร็จหลังเงินเข้า ลูกค้าต้องไม่สแกนจ่ายซ้ำ */
+  const [isQrHidden, setIsQrHidden] = useState(false);
   const [tender, setTender] = useState(NO_TENDER);
   const [removing, setRemoving] = useState<CartPayment | null>(null);
   const lastTap = useRef<MouseEvent['nativeEvent'] | null>(null);
@@ -82,7 +85,11 @@ export function PaymentPage(props: PaymentPageProps) {
   const after = next ? paymentTotals(totalSatang, [...payments, next]) : null;
   const isLocked = isBusy || isUncertain;
 
-  const choose = (value: Method) => {
+  const canUsePromptpay = promptpay !== null && remainingSatang <= MAX_PROMPTPAY_SATANG;
+  const choose = (wanted: Method) => {
+    // ร้านอาจเลิกใช้พร้อมเพย์ขณะที่ QR เปิดอยู่
+    const value = wanted === 'promptpay' && !canUsePromptpay ? 'cash' : wanted;
+    setIsQrHidden(false);
     setMethod(value);
     setAccount(value === 'promptpay' ? promptpay : null);
     setTender(value === 'cash' ? NO_TENDER : exactTender(remainingSatang));
@@ -108,7 +115,9 @@ export function PaymentPage(props: PaymentPageProps) {
     ignoreRepeatTap(nativeEvent);
     if (isUncertain) return settle(await checkout.checkAgain());
     if (isPaid) return settle(await checkout.close());
-    settle(await checkout.receive(method, tender.satang));
+    const isDone = await checkout.receive(method, tender.satang);
+    if (!isDone && method === 'promptpay') setIsQrHidden(true);
+    settle(isDone);
   };
 
   return (
@@ -203,7 +212,7 @@ export function PaymentPage(props: PaymentPageProps) {
                   label="วิธีรับเงิน"
                   hideLabel
                   options={METHODS.filter(
-                    ({ value }) => value !== 'promptpay' || promptpay || account,
+                    ({ value }) => value !== 'promptpay' || canUsePromptpay || account,
                   )}
                   value={method}
                   onChange={choose}
@@ -212,13 +221,16 @@ export function PaymentPage(props: PaymentPageProps) {
               {account ? (
                 // ไม่รู้ผลการปิดบิล ลูกค้าต้องไม่สแกนจ่ายซ้ำ
                 next &&
-                !isUncertain && (
+                !isUncertain &&
+                (isQrHidden ? (
+                  <Notice>ซ่อน QR ไว้เพื่อไม่ให้ลูกค้าจ่ายซ้ำ ถ้าเงินยังไม่เข้า แตะ “พร้อมเพย์” เพื่อแสดงอีกครั้ง</Notice>
+                ) : (
                   <PromptpayQr
                     account={account}
                     amountSatang={next.amountSatang}
                     isOffline={isOffline}
                   />
-                )
+                ))
               ) : (
                 <>
                   <div className={styles.tender}>

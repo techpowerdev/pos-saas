@@ -23,6 +23,9 @@ type ScannerEvents = {
   onIncomplete: () => void;
 };
 
+/** ใช้ในหน้าที่ไม่รับสินค้า รหัสและ Enter จากเครื่องสแกนจึงไม่ไปลงช่องหรือกดปุ่ม */
+export const ignoreScan: ScannerEvents = { onScan: () => {}, onIncomplete: () => {} };
+
 /** รับรหัสจากเครื่องสแกนไม่ว่าโฟกัสอยู่ที่ไหน และคืนค่าเดิมให้ช่องที่ตัวเลขหลุดเข้าไป */
 export function useScanner(events: ScannerEvents): void {
   const latest = useRef(events);

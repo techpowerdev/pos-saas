@@ -29,6 +29,7 @@ import {
   recallBill,
   useHeldBills,
   useLocalStock,
+  useShiftProblem,
   useSyncStatus,
 } from '../sync/index.ts';
 import { BillPanel, type Snack, type Totals } from './bill-panel.tsx';
@@ -169,6 +170,7 @@ export function SalePage(props: SalePageProps) {
   const { lines, channel, discount } = cart;
   const warningText = saveWarning(useSavedCart(database, cart, savedCart, onTabReplaced));
   const status = useSyncStatus(database);
+  const hasShiftProblem = useShiftProblem(database);
   const isBlocked = status?.offline.level === 'blocked';
   // บิลที่ทำค้างปิดได้ และรายการสุดท้ายที่เพิ่งลบยังย้อนกลับได้
   const isLocked = isBlocked && lines.length === 0 && !sale.beforeRemove;
@@ -519,6 +521,14 @@ export function SalePage(props: SalePageProps) {
   return (
     <div className={styles.frame}>
       {status && status.offline.level !== 'ok' && <OfflineNotice status={status} />}
+      {hasShiftProblem && (
+        <div className={styles.offline}>
+          <Notice tone="error">
+            <strong>การเปิดกะนี้ยังตรวจไม่ผ่าน</strong> บิลในกะนี้ยังไม่นับเป็นยอดขาย ให้เจ้าของดูที่ "บิลที่ต้องตรวจ"
+            หรือปิดกะแล้วเปิดกะใหม่
+          </Notice>
+        </div>
+      )}
       <div className={styles.sale} data-view={view}>
         {view === 'scan' ? (
           <section className={styles.scan} aria-label="สแกนด้วยกล้อง">

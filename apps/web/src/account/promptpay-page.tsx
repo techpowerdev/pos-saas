@@ -35,6 +35,14 @@ export function PromptpayPage({ onEnded }: { onEnded: () => void }) {
       void syncNow();
     });
 
+  /** เซิร์ฟเวอร์อาจบันทึกแล้วแต่คำตอบหาย จึงโหลดใหม่แทนการแสดงค่าที่จำไว้ */
+  const cancel = () => {
+    setIsEditing(false);
+    setIsStopping(false);
+    setSaved(undefined);
+    load();
+  };
+
   return (
     <>
       <h1>พร้อมเพย์ของร้าน</h1>
@@ -63,9 +71,13 @@ export function PromptpayPage({ onEnded }: { onEnded: () => void }) {
           <PromptpayForm isChange={saved !== null} busy={busy} error={error} onSubmit={save} />
         </Card>
       )}
-      {isEditing && <Button onClick={() => setIsEditing(false)}>ไม่เปลี่ยน</Button>}
+      {isEditing && (
+        <Button disabled={busy} onClick={cancel}>
+          ไม่เปลี่ยน
+        </Button>
+      )}
       {isStopping && (
-        <Dialog title="เลิกใช้พร้อมเพย์" onClose={() => setIsStopping(false)}>
+        <Dialog title="เลิกใช้พร้อมเพย์" onClose={cancel}>
           <p>หน้ารับเงินจะไม่มีปุ่มพร้อมเพย์ เครื่องที่ไม่มีเน็ตจะยังแสดง QR เดิมจนกว่าจะต่อเน็ต</p>
           {error && <Notice tone="error">{error}</Notice>}
           <Button variant="danger" disabled={busy} onClick={() => save(null)}>
@@ -150,7 +162,14 @@ function PromptpayForm({ isChange, busy, error, onSubmit }: PromptpayFormProps) 
         error={errors.accountName}
         onChange={(event) => setAccountName(event.target.value)}
       />
-      <Button disabled={busy} onClick={() => setTestId(null)}>
+      <Button
+        disabled={busy}
+        onClick={() => {
+          setTestId(null);
+          // ชื่อที่เห็นเป็นของเลขเดิม เลขใหม่ต้องสแกนดูใหม่
+          setAccountName('');
+        }}
+      >
         แก้เลขพร้อมเพย์
       </Button>
     </Form>
