@@ -70,5 +70,11 @@ export function useExport(connection: OwnerConnection, scope: unknown) {
       if (mine === latest.current) setState(failed('เปิดเมนูบันทึกไม่สำเร็จ ลองส่งออกใหม่'));
     });
   }, []);
-  return { state, start, share };
+
+  /** ยอดบนจออ่านใหม่แล้ว ไฟล์ที่ทำจากยอดเก่าจึงใช้ต่อไม่ได้ */
+  const discard = useCallback(() => {
+    latest.current += 1;
+    setState(IDLE);
+  }, []);
+  return { state, start, share, discard };
 }

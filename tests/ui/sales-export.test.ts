@@ -159,7 +159,7 @@ it('ออกจากหน้ารายงานแล้วไม่มี�
   expect(stored).not.toContain('R01A-000001');
 });
 
-it('iPhone รอให้แตะบันทึก ปิดเมนูแชร์แล้วกดใหม่ได้', async () => {
+async function openOnIphone() {
   await context.close();
   await open({
     userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
@@ -177,6 +177,10 @@ it('iPhone รอให้แตะบันทึก ปิดเมนูแ�
   await openReport();
   await button('ส่งออก Excel').click();
   await text('ไฟล์พร้อมแล้ว').waitFor();
+}
+
+it('iPhone รอให้แตะบันทึก ปิดเมนูแชร์แล้วกดใหม่ได้', async () => {
+  await openOnIphone();
   await expectAccessible(page);
   await page.screenshot({ path: 'test-results/ui/sales-export-iphone.png', fullPage: true });
   const shared = () => page.evaluate(() => (window as unknown as { shared: string[] }).shared);
@@ -185,6 +189,30 @@ it('iPhone รอให้แตะบันทึก ปิดเมนูแ�
   await expect.poll(shared).toEqual([FILE]);
   await button('บันทึกไฟล์').click();
   await expect.poll(shared).toEqual([FILE, FILE]);
+});
+
+it.each(['อัปเดตยอด', 'กะ'])('iPhone กด "%s" แล้วยอดบนจอใหม่ ไฟล์เดิมจึงใช้ไม่ได้', async (name) => {
+  await openOnIphone();
+  await button(name).click();
+  await button('ส่งออก Excel').waitFor();
+  expect(await button('บันทึกไฟล์').count()).toBe(0);
+  await button('ส่งออก Excel').click();
+  await text('ไฟล์พร้อมแล้ว').waitFor();
+  expect(api.exportQueries).toHaveLength(2);
+});
+
+it('กดอัปเดตยอดระหว่างทำไฟล์ ยกเลิกไฟล์ที่ใช้ยอดเก่า', async () => {
+  await openReport();
+  const release = slowExport();
+  await button('ส่งออก Excel').click();
+  await text('กำลังทำไฟล์').waitFor();
+  await button('อัปเดตยอด').click();
+  await button('ส่งออก Excel').waitFor();
+  const late = page.waitForResponse(/reports\/export/);
+  release();
+  await late;
+  await page.waitForTimeout(300);
+  expect(await text('ดาวน์โหลดไฟล์แล้ว').count()).toBe(0);
 });
 
 describe.each([

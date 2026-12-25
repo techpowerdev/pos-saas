@@ -67,8 +67,16 @@ export function ReportPage({ connection }: { connection: OwnerConnection }) {
   });
   const shown = view === 'sales' ? sales : shifts;
   const { report, reload } = shown;
-  // ช่วงเดียวกันได้ไฟล์เดียวกัน สลับหน้าระหว่างทำไฟล์จึงไม่ต้องเริ่มใหม่
   const exporting = useExport(connection, query);
+  const refresh = () => {
+    exporting.discard();
+    reload();
+  };
+  const changeView = (next: View) => {
+    // สลับหน้าแล้วยอดโหลดใหม่ แต่ไฟล์ที่กำลังทำเพิ่งเริ่ม จึงให้ทำต่อ
+    if (next !== view && exporting.state.name !== 'working') exporting.discard();
+    setView(next);
+  };
 
   /** กลับจากกะแล้วเห็นแถวเดิม รายการยังอยู่จึงไม่ต้องโหลดใหม่ */
   const listScroll = useRef(0);
@@ -100,7 +108,7 @@ export function ReportPage({ connection }: { connection: OwnerConnection }) {
   return (
     <div className={styles.page}>
       <h1>รายงาน</h1>
-      <ChoiceGroup label="รายงาน" hideLabel options={VIEWS} value={view} onChange={setView} />
+      <ChoiceGroup label="รายงาน" hideLabel options={VIEWS} value={view} onChange={changeView} />
       <ChoiceGroup label="ช่วงเวลา" hideLabel options={CHOICES} value={choice} onChange={choose} />
       {!query && (
         <RangeForm
@@ -118,7 +126,7 @@ export function ReportPage({ connection }: { connection: OwnerConnection }) {
             <h2>{rangeText(report)}</h2>
             <p className={styles.detail}>ข้อมูลถึง {timeText(report.readAt, report.readAt)}</p>
           </div>
-          <Button onClick={reload}>อัปเดตยอด</Button>
+          <Button onClick={refresh}>อัปเดตยอด</Button>
           {choice === 'custom' && <Button onClick={() => choose('custom')}>เปลี่ยนช่วงวันที่</Button>}
         </div>
       )}
