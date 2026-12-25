@@ -2194,7 +2194,7 @@ describe('จับคู่และรุ่นของแอป', () => {
 
     const kept = await next.evaluate(async () => {
       const names = (await indexedDB.databases()).map(({ name }) => name ?? '');
-      const request = indexedDB.open(names.find((name) => name !== 'pos-app') ?? '', 20);
+      const request = indexedDB.open(names.find((name) => name !== 'pos-app') ?? '', 30);
       request.onupgradeneeded = () => request.result.createObjectStore('heldBills');
       const database = await new Promise<IDBDatabase>((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
@@ -2215,6 +2215,60 @@ describe('จับคู่และรุ่นของแอป', () => {
 
     await page.reload();
     await summary().getByText('งานรอส่ง 1 งาน').waitFor();
+    await page.getByRole('button', { name: 'บันทึก 1 งาน' }).click();
+    await summary().getByText('งานรอส่ง 2 งาน').waitFor();
+  });
+
+  it('อัปเดตจากฐานรุ่นแรกแล้วงานอยู่ครบทุกช่อง และบันทึกต่อได้', async () => {
+    await page.getByRole('button', { name: 'บันทึก 1 งาน' }).click();
+    await summary().getByText('งานรอส่ง 1 งาน').waitFor();
+    await page.close();
+    page = await context.newPage();
+    await page.route('**/blank', (route) => route.fulfill({ body: 'ว่าง' }));
+    await page.goto(`http://localhost:${port}/blank`);
+    /** สร้างฐานใหม่ด้วยโครงรุ่นแรก แล้วใส่ข้อมูลเดิมกลับ */
+    const before = await page.evaluate(async () => {
+      const wait = <T>(request: IDBRequest<T>) =>
+        new Promise<T>((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+      const names = (await indexedDB.databases()).map((item) => item.name ?? '');
+      const name = names.find((item) => item !== 'pos-app') ?? '';
+      const current = await wait(indexedDB.open(name));
+      const stores = [...current.objectStoreNames];
+      const reading = current.transaction(stores);
+      const rows = await Promise.all(
+        stores.map(async (store) => {
+          const { keyPath } = reading.objectStore(store);
+          return { store, keyPath, values: await wait(reading.objectStore(store).getAll()) };
+        }),
+      );
+      current.close();
+      await wait(indexedDB.deleteDatabase(name));
+      const opening = indexedDB.open(name, 10);
+      opening.onupgradeneeded = () => {
+        for (const { store, keyPath, values } of rows) {
+          const created = opening.result.createObjectStore(store, { keyPath });
+          if (store === 'operations') {
+            created.createIndex('opId', 'opId', { unique: true });
+            for (const index of ['entityId', 'pendingSeq']) created.createIndex(index, index);
+          }
+          for (const value of values) created.put(value);
+        }
+      };
+      (await wait(opening)).close();
+      return rows.find(({ store }) => store === 'operations')?.values;
+    });
+    expect(before).toHaveLength(1);
+
+    page = await openPage();
+    await summary().getByText('งานรอส่ง 1 งาน').waitFor();
+    const after = await page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      return { version: database?.verno, rows: await database?.operations.toArray() };
+    });
+    expect(after).toEqual({ version: 2, rows: before });
     await page.getByRole('button', { name: 'บันทึก 1 งาน' }).click();
     await summary().getByText('งานรอส่ง 2 งาน').waitFor();
   });
@@ -2244,7 +2298,7 @@ describe('จับคู่และรุ่นของแอป', () => {
       modifierGroups: 'id',
       modifiers: 'id',
       productModifierGroups: 'productId groupId',
-      operations: 'seq entityId opId pendingSeq',
+      operations: 'seq document.docNo entityId opId payload.orderId pendingSeq',
     });
   });
 });

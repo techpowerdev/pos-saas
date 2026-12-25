@@ -4,17 +4,19 @@ import {
   orderCreateSchema,
   type RefundLine,
   refundCreateSchema,
+  type ServerBill,
+  type SoldOrder,
 } from '@pos/core';
 import type { DeviceDatabase, Operation } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
-import { findBill, type LocalRefund, refundsAfter, refundsOfBill, sumRefunded } from './refund.ts';
+import { type BillRefund, findBill, refundsOf, refundsOfBill, sumRefunded } from './refund.ts';
 import { nameOf } from './shift.ts';
 
 /** คืนไปแล้วแค่ไหน */
 export type RefundState = 'none' | 'partial' | 'full';
 
 /** บิลหนึ่งใบในรายการ */
-export type LocalBill = Pick<OrderCreate, 'soldAt' | 'totalSatang' | 'payments'> & {
+export type LocalBill = Pick<SoldOrder, 'soldAt' | 'totalSatang' | 'payments'> & {
   orderId: string;
   /** เช่น `R01A-000593` */
   documentNo: string;
@@ -32,18 +34,42 @@ export type BillPage = {
 };
 
 export type BillDetail = LocalBill & {
-  /** รหัสงานในเครื่อง ใช้เปิดใบเสร็จ */
-  opId: string;
-  order: OrderCreate;
+  /** รหัสงานในเครื่อง ใช้เปิดใบเสร็จ `null` คือบิลนี้ไม่อยู่ในเครื่อง */
+  opId: string | null;
+  order: SoldOrder;
+  /** ออกใบกำกับภาษีแล้ว จึงยังคืนในระบบไม่ได้ */
+  isTaxInvoice: boolean;
   /** `null` เมื่อไม่มีชื่อในเครื่องแล้ว */
   sellerName: string | null;
   /** เรียงจากเก่าสุด */
-  refunds: LocalRefund[];
+  refunds: BillRefund[];
   /** รวมทุกใบคืนต่อรายการ */
   refunded: RefundLine[];
+  /** จุดคิดเงินที่ขาย เมื่อเป็นเครื่องอื่น */
+  otherRegister: OtherRegister | null;
+  /** สิ่งที่เซิร์ฟเวอร์ตอบล่าสุด */
+  server: ServerBill | null;
 };
 
-function refundStateOf(order: OrderCreate, refunded: readonly RefundLine[]): RefundState {
+export type OtherRegister = {
+  name: string;
+  /** ขาดการติดต่อนานจนอาจมีใบคืนที่ยังไม่ส่ง */
+  isSilent: boolean;
+  /** `null` คือไม่เคยติดต่อ */
+  lastSeenAt: string | null;
+};
+
+/** เครื่องที่เปิดอยู่ติดต่อเซิร์ฟเวอร์ถี่กว่านี้มาก */
+const SILENT_MS = 15 * 60 * 1000;
+
+function otherRegisterOf(server: ServerBill | null, deviceId: string): OtherRegister | null {
+  if (!server || server.soldBy.deviceId === deviceId) return null;
+  const { registerName: name, lastSeenAt } = server.soldBy;
+  const silentMs = Date.parse(server.serverTime) - Date.parse(lastSeenAt ?? '');
+  return { name, lastSeenAt, isSilent: !(silentMs <= SILENT_MS) };
+}
+
+function refundStateOf(order: SoldOrder, refunded: readonly RefundLine[]): RefundState {
   if (refunded.length === 0) return 'none';
   const isFull = order.lines.every(
     ({ qtyMilli }, index) =>
@@ -52,34 +78,53 @@ function refundStateOf(order: OrderCreate, refunded: readonly RefundLine[]): Ref
   return isFull ? 'full' : 'partial';
 }
 
-type ReadableBill = { operation: Operation; order: OrderCreate; documentNo: string };
+type SoldBill = { orderId: string; order: SoldOrder; documentNo: string; isPending: boolean };
+type ReadableBill = SoldBill & { opId: string; order: OrderCreate };
 
 function readableBill(operation: Operation): ReadableBill | null {
-  const { payload, document } = operation;
+  const { opId, entityId: orderId, payload, document, pendingSeq } = operation;
   const order = orderCreateSchema.safeParse(payload).data;
   if (!order || !document) return null;
-  return { operation, order, documentNo: formatDocumentNo(document.prefix, document.docNo) };
+  const documentNo = formatDocumentNo(document.prefix, document.docNo);
+  return { opId, orderId, order, documentNo, isPending: pendingSeq !== undefined };
 }
 
 function summarize(
-  { operation, order, documentNo }: ReadableBill,
-  refunds: readonly Pick<LocalRefund, 'lines' | 'isPending'>[],
+  { orderId, order, documentNo, isPending: isUnsent }: SoldBill,
+  refunds: readonly Pick<BillRefund, 'lines' | 'isPending'>[],
 ): LocalBill {
   const { soldAt, totalSatang, payments } = order;
   return {
-    ...{ soldAt, totalSatang, payments, documentNo },
-    orderId: operation.entityId,
-    refundState: refundStateOf(order, sumRefunded(refunds)),
-    isPending: operation.pendingSeq !== undefined || refunds.some(({ isPending }) => isPending),
+    ...{ orderId, soldAt, totalSatang, payments, documentNo },
+    refundState: refundStateOf(order, sumRefunded(order, refunds)),
+    isPending: isUnsent || refunds.some(({ isPending }) => isPending),
   };
 }
 
 /** ค้นได้ทั้งเลขเต็ม เช่น `R01A-000593` และเฉพาะตัวเลขท้าย เช่น `593` */
-function matches({ document }: Operation, search: string): boolean {
-  if (!document) return false;
-  if (/^\d+$/.test(search)) return document.docNo === Number(search);
-  return formatDocumentNo(document.prefix, document.docNo) === search.toUpperCase();
+async function findByNumber(database: DeviceDatabase, search: string): Promise<Operation[]> {
+  const digits = /^(?:.+-)?(\d+)$/.exec(search)?.[1];
+  if (!digits) return [];
+  const isFull = digits !== search;
+  return database.operations
+    .where('document.docNo')
+    .equals(Number(digits))
+    .filter(
+      ({ type, document }) =>
+        type === 'order.create' &&
+        document !== undefined &&
+        (!isFull || formatDocumentNo(document.prefix, document.docNo) === search.toUpperCase()),
+    )
+    .toArray();
 }
+
+const newestBills = (database: DeviceDatabase, limit: number): Promise<Operation[]> =>
+  database.operations
+    .orderBy('seq')
+    .reverse()
+    .filter(({ type }) => type === 'order.create')
+    .limit(limit)
+    .toArray();
 
 /** บิลที่ขายจากเครื่องนี้และยังอยู่ในเครื่อง ใช้ได้ตอนไม่มีเน็ต `search` ว่างคือทุกใบ */
 export function readBills(
@@ -89,23 +134,15 @@ export function readBills(
   return withLocalErrors(() =>
     database.transaction('r', database.state, database.operations, async () => {
       await database.requireDevice();
-      const found = await database.operations
-        .orderBy('seq')
-        .reverse()
-        .filter(
-          (operation) =>
-            operation.type === 'order.create' && (search === '' || matches(operation, search)),
-        )
-        // เลขไม่ซ้ำในเครื่อง เจอแล้วจึงไม่ต้องอ่านบิลเก่ากว่านั้น
-        .limit(search === '' ? limit + 1 : 1)
-        .toArray();
+      const found =
+        search === ''
+          ? await newestBills(database, limit + 1)
+          : await findByNumber(database, search);
       const shown = found.slice(0, limit);
       const readable = shown.flatMap((operation) => readableBill(operation) ?? []);
-      const oldest = shown.at(-1);
-      const refunds = new Map<string, Pick<LocalRefund, 'lines' | 'isPending'>[]>();
-      for (const { payload, pendingSeq } of oldest
-        ? await refundsAfter(database, oldest.seq)
-        : []) {
+      const refunds = new Map<string, Pick<BillRefund, 'lines' | 'isPending'>[]>();
+      const orderIds = readable.map(({ orderId }) => orderId);
+      for (const { payload, pendingSeq } of await refundsOf(database, orderIds)) {
         // ใบที่อ่านไม่ได้หยุดไว้ที่หน้ารายละเอียด ซึ่งเป็นที่ที่คืนเงินได้
         const refund = refundCreateSchema.safeParse(payload).data;
         if (!refund) continue;
@@ -114,7 +151,7 @@ export function readBills(
         refunds.set(orderId, [...(refunds.get(orderId) ?? []), { lines, isPending }]);
       }
       return {
-        bills: readable.map((bill) => summarize(bill, refunds.get(bill.operation.entityId) ?? [])),
+        bills: readable.map((bill) => summarize(bill, refunds.get(bill.orderId) ?? [])),
         hasMore: found.length > limit,
         unreadable: shown.length - readable.length,
       };
@@ -122,24 +159,40 @@ export function readBills(
   );
 }
 
-/** บิลหนึ่งใบพร้อมใบคืนทุกใบ `null` คือไม่มีบิลนี้ในเครื่องแล้ว */
-export function readBill(database: DeviceDatabase, orderId: string): Promise<BillDetail | null> {
+/**
+ * บิลหนึ่งใบพร้อมใบคืนทุกใบที่รู้ บิลในเครื่องก่อน ไม่มีจึงใช้ที่เซิร์ฟเวอร์ตอบ
+ * `null` คือไม่มีทั้งสองที่
+ */
+export function readBill(
+  database: DeviceDatabase,
+  orderId: string,
+  server: ServerBill | null = null,
+): Promise<BillDetail | null> {
   const { state, operations, staff } = database;
   return withLocalErrors(() =>
     database.transaction('r', [state, operations, staff], async () => {
-      await database.requireDevice();
+      const { deviceId } = await database.requireDevice();
       const operation = await findBill(database, orderId);
-      if (!operation) return null;
-      const bill = readableBill(operation);
-      if (!bill) throw new LocalError('invalid_data');
-      const refunds = await refundsOfBill(database, operation);
+      const local = operation && readableBill(operation);
+      if (operation && !local) throw new LocalError('invalid_data');
+      const bill = local ?? (server && { ...server, isPending: false });
+      if (!bill) return null;
+      const refunds = await refundsOfBill(database, orderId, server);
+      const { order } = bill;
       return {
         ...summarize(bill, refunds),
-        opId: operation.opId,
-        order: bill.order,
-        sellerName: await nameOf(database, bill.order.staffId),
+        opId: local?.opId ?? null,
+        order,
+        isTaxInvoice:
+          server?.isTaxInvoice === true ||
+          (local ? local.order.document.docType !== 'receipt' : false),
+        sellerName: local
+          ? await nameOf(database, local.order.staffId)
+          : (server?.sellerName ?? null),
         refunds,
-        refunded: sumRefunded(refunds),
+        refunded: sumRefunded(order, refunds),
+        otherRegister: otherRegisterOf(server, deviceId),
+        server,
       };
     }),
   );

@@ -2,6 +2,7 @@ import {
   calculateRefund,
   formatDocumentNo,
   MoneyError,
+  REFUND_CLOCK_SLACK_MS,
   type RefundCreate,
   refundCreateSchema,
   refundTax,
@@ -57,7 +58,7 @@ async function requireContext(
     shift_time_ok: boolean | null;
     approver_ok: boolean;
     prefix: string | null;
-    order_ok: boolean;
+    sale_time_ok: boolean | null;
     tax_profile_ok: boolean;
   }>(
     `SELECT r.branch_id,
@@ -69,7 +70,8 @@ async function requireContext(
                WHERE shop_id = s.id AND id = $7 AND role = 'owner') AS approver_ok,
        (SELECT prefix FROM pos.doc_series
         WHERE shop_id = s.id AND id = $8 AND device_id = $6 AND doc_type = 'refund_slip') AS prefix,
-       EXISTS (SELECT 1 FROM pos.orders WHERE shop_id = s.id AND id = $9) AS order_ok,
+       (SELECT $4::timestamptz >= sold_at - $11 * interval '1 millisecond' FROM pos.orders
+        WHERE shop_id = s.id AND id = $9) AS sale_time_ok,
        EXISTS (SELECT 1 FROM pos.shop_tax_profiles
                WHERE shop_id = s.id AND id = $10) AS tax_profile_ok
      FROM pos.shops s JOIN pos.registers r ON r.shop_id = s.id AND r.id = $2
@@ -85,6 +87,7 @@ async function requireContext(
       refund.document.seriesId,
       refund.orderId,
       refund.document.taxProfileId,
+      REFUND_CLOCK_SLACK_MS,
     ],
   );
   const context = rows[0];
@@ -94,6 +97,8 @@ async function requireContext(
   // เรื่องเวลาของกะต้องให้เจ้าของเห็นก่อนเรื่องผู้อนุมัติ จึงต้องรู้ก่อนว่ามีกะนี้
   if (context.shift_time_ok === null) throw new Rejected('missing_reference', 'shiftId');
   if (!context.shift_time_ok && !skipsTime) throw new Rejected('wrong_time', 'shiftId');
+  // บิลที่ยังไม่มีตรวจเวลาอีกครั้งเมื่อบิลมาถึง
+  if (context.sale_time_ok === false && !skipsTime) throw new Rejected('wrong_time', 'orderId');
   // เจ้าของที่กดรับคือผู้อนุมัติแทน
   const approvedBy = context.approver_ok
     ? refund.approvedBy
@@ -101,7 +106,7 @@ async function requireContext(
       ? reviewedBy
       : null;
   if (!approvedBy) throw new Rejected('approval_required', 'approvedBy');
-  if (!context.order_ok) throw new Rejected('missing_reference', 'orderId');
+  if (context.sale_time_ok === null) throw new Rejected('missing_reference', 'orderId');
   if (!context.prefix) throw new Rejected('missing_reference', 'document.seriesId');
   if (!context.tax_profile_ok) throw new Rejected('missing_reference', 'document.taxProfileId');
   return { branchId: context.branch_id, prefix: context.prefix, approvedBy };

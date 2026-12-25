@@ -9,6 +9,7 @@ import {
   type RefundLine,
   type RefundQuantity,
   type SalesReport,
+  type ServerBill,
 } from '@pos/core';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { newShiftClose } from '../../apps/web/src/sync/shift-close.ts';
@@ -391,15 +392,45 @@ describe('ใบคืนที่ตรวจไม่ผ่าน', () => {
   });
 
   it('บิลเดิมถูกกักอยู่ ใบคืนรอ แล้วผ่านตามเมื่อเจ้าของรับบิล', async () => {
-    const bill = sale(till, { soldAt: daysFromNow(3) });
+    const bill = sale(till);
+    bill.payload.document.docNo = 5000;
     const refund = refunding(till, bill, wholeBill(bill));
     const { results } = await send(till, [bill, refund]);
-    expect(results).toMatchObject([kept('wrong_time'), kept('missing_reference')]);
-    expect(await resolve(till, bill, { action: 'accept', errorCode: 'wrong_time' })).toMatchObject({
-      status: 'applied',
-      released: 1,
-    });
+    expect(results).toMatchObject([kept('wrong_document_no'), kept('missing_reference')]);
+    expect(
+      await resolve(till, bill, { action: 'accept', errorCode: 'wrong_document_no' }),
+    ).toMatchObject({ status: 'applied', released: 1 });
     expect(await count('refunds', till.shopId)).toBe(1);
+  });
+
+  it('เวลาที่คืนก่อนเวลาขายเกิน 1 ชั่วโมงถูกกัก เจ้าของรับได้ ต่างกันน้อยกว่านั้นรับเลย', async () => {
+    const minutesAgo = (minutes: number) => daysFromNow(-minutes / 1440);
+    const bill = sale(till);
+    const near = refunding(till, bill, [one], { refundedAt: minutesAgo(59) });
+    const early = refunding(till, bill, [{ lineNo: 2, qtyMilli: 1255 }], {
+      refundedAt: minutesAgo(62),
+    });
+    const { results } = await send(till, [bill, near, early]);
+    expect(results).toMatchObject([APPLIED, APPLIED, kept('wrong_time')]);
+    expect((await quarantined(till)).items[0]).toMatchObject({ errorDetail: 'orderId' });
+    expect(await resolve(till, early, { action: 'accept', errorCode: 'wrong_time' })).toMatchObject(
+      { status: 'applied' },
+    );
+  });
+
+  it('เจ้าของรับบิลแล้ว ใบคืนที่รออยู่แต่เวลาผิดยังถูกกักเพราะเวลา', async () => {
+    const bill = sale(till);
+    bill.payload.document.docNo = 5000;
+    const refund = refunding(till, bill, [one], { refundedAt: daysFromNow(-0.5) });
+    const { results } = await send(till, [bill, refund]);
+    expect(results).toMatchObject([kept('wrong_document_no'), kept('missing_reference')]);
+    expect(
+      await resolve(till, bill, { action: 'accept', errorCode: 'wrong_document_no' }),
+    ).toMatchObject({ status: 'applied', released: 0 });
+    expect((await quarantined(till)).items).toMatchObject([
+      { errorCode: 'wrong_time', errorDetail: 'orderId' },
+    ]);
+    expect(await count('refunds', till.shopId)).toBe(0);
   });
 
   it('เลขใบคืนซ้ำบอกเวลาของใบคืนที่ใช้เลขไปแล้ว', async () => {
@@ -602,5 +633,97 @@ describe('ยอดกะและรายงาน', () => {
       grossProfitSatang: -8000,
       refunds: { methods: [{ method: 'transfer', amountSatang: 8000 }] },
     });
+  });
+});
+
+describe('ค้นบิลจากเครื่องอื่น', () => {
+  const noOf = ({ payload }: Sale) => `R01A-${String(payload.document.docNo).padStart(6, '0')}`;
+  const find = async (till: Till, documentNo: string) =>
+    till.client.get(`/v1/orders?document_no=${encodeURIComponent(documentNo)}`);
+
+  it('ได้บิลพอคืนเงินต่อ ใบคืนที่รับแล้ว และเวลาที่เครื่องที่ขายติดต่อ ไม่มีต้นทุน', async () => {
+    const till = await ready(await openTill());
+    await registerVat(till);
+    const bill = sale(till, {}, { vatRateBp: 700, discount: { type: 'amount', satang: 501 } });
+    expect(await sendOne(till, bill)).toMatchObject(APPLIED);
+    const first = refunding(till, bill, [one], { reason: 'defective', method: 'transfer' });
+    expect(await sendOne(till, first)).toMatchObject(APPLIED);
+
+    const { status, body } = await find(till, ` ${noOf(bill).toLowerCase()} `);
+    expect(status, JSON.stringify(body)).toBe(200);
+    const found = body as ServerBill;
+    const { soldAt, lines, payments, totalSatang, calcVersion } = bill.payload;
+    expect(found).toMatchObject({
+      orderId: bill.entityId,
+      documentNo: noOf(bill),
+      isTaxInvoice: false,
+      soldBy: { deviceId: till.deviceId, lastSeenAt: expect.any(String) },
+      order: {
+        ...{ lines, totalSatang, calcVersion, queueNo: 'Q1' },
+        payments: payments.map(({ method, amountSatang }) => ({ method, amountSatang })),
+      },
+      refunds: [
+        {
+          id: first.entityId,
+          ...{ method: 'transfer', reason: 'defective' },
+          totalSatang: first.payload.totalSatang,
+          lines: first.payload.lines.map(({ lineNo, qtyMilli, netSatang }) => {
+            return { lineNo, qtyMilli, netSatang };
+          }),
+        },
+      ],
+    });
+    expect(Date.parse(found.order.soldAt)).toBe(Date.parse(soldAt));
+    expect(JSON.stringify(body)).not.toMatch(/cost/i);
+    // ศูนย์นำเกินเป็นบิลเดียวกัน แต่ใบคืนต้องอ้างเลขตามใบเสร็จ
+    const padded = await find(till, noOf(bill).replace('-', '-0'));
+    expect(padded.body).toMatchObject({ orderId: bill.entityId, documentNo: noOf(bill) });
+
+    // เครื่องที่รู้ใบแรกจากเซิร์ฟเวอร์คืนส่วนที่เหลือได้พอดี
+    const known = found.refunds.flatMap((refund) => refund.lines);
+    const rest = refunding(
+      till,
+      { ...bill, payload: { ...bill.payload, ...found.order } as OrderCreate },
+      [one, { lineNo: 2, qtyMilli: 1255 }],
+      { known },
+    );
+    expect(await sendOne(till, rest)).toMatchObject(APPLIED);
+    expect(first.payload.totalSatang + rest.payload.totalSatang).toBe(totalSatang);
+  });
+
+  it('ร้านอื่นค้นไม่เจอแม้เลขเดียวกันมีจริง บิลที่ยังไม่มาถึงและเลขไม่ครบก็ไม่เจอ', async () => {
+    const mine = await ready(await openTill());
+    const other = await ready(await openTill());
+    const bill = sale(mine);
+    await sendOne(mine, bill);
+    expect(await find(other, noOf(bill))).toMatchObject({
+      status: 404,
+      body: { code: 'bill_not_found' },
+    });
+    expect(await find(mine, 'R01A-009999')).toMatchObject({ status: 404 });
+    for (const documentNo of ['2', 'R01A-', "R01A-000001' OR 1=1", 'R01A-0000000000000001']) {
+      expect(await find(mine, documentNo), documentNo).toMatchObject({ status: 400 });
+    }
+    expect(await find({ ...mine, client: mine.owner }, noOf(bill))).toMatchObject({ status: 401 });
+  });
+
+  it('อีกเครื่องของร้านคืนบิลที่ค้นเจอได้ และเงินออกจากกะของเครื่องนั้น', async () => {
+    const seller = await ready(await openTill());
+    const { body } = await seller.owner.post('/v1/registers', { name: 'จุดคิดเงิน 2' });
+    const registerId = (body as { id: string }).id;
+    const { shopId, staffId: ownerId, owner, productId } = seller;
+    const other = await ready(
+      await prepareTill({ phone: '', shopId, ownerId, owner, registerId }, productId),
+    );
+    const bill = sale(seller);
+    await sendOne(seller, bill);
+    const { body: found } = await find(other, noOf(bill));
+    expect(found).toMatchObject({ orderId: bill.entityId, soldBy: { deviceId: seller.deviceId } });
+    const refund = refunding(other, bill, wholeBill(bill));
+    expect(await sendOne(other, refund)).toMatchObject(APPLIED);
+    const { body: after } = await find(seller, noOf(bill));
+    expect((after as ServerBill).refunds).toMatchObject([
+      { id: refund.entityId, documentNo: expect.stringMatching(/^V02A-/) },
+    ]);
   });
 });

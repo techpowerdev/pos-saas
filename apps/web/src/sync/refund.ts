@@ -4,7 +4,6 @@ import {
   findTaxProfile,
   formatDocumentNo,
   MoneyError,
-  type OrderCreate,
   orderCreateSchema,
   type PullResponse,
   type RefundCreate,
@@ -12,6 +11,8 @@ import {
   type RefundLine,
   type RefundQuantity,
   refundCreateSchema,
+  type ServerBill,
+  type SoldOrder,
 } from '@pos/core';
 import type { DeviceDatabase, IssuedDocument, Operation } from './database.ts';
 import { recordWithDocument } from './document-number.ts';
@@ -31,6 +32,8 @@ export type RefundRequest = Pick<
   restock: boolean;
   /** ยอดที่เจ้าของเห็นตอนใส่ PIN */
   totalSatang: number;
+  /** บิลตามที่เซิร์ฟเวอร์เพิ่งตอบ `null` คือถามไม่ได้ ใช้ได้เฉพาะบิลที่อยู่ในเครื่อง */
+  server: ServerBill | null;
 };
 
 /** ใบคืนเงินที่บันทึกในเครื่องแล้ว */
@@ -39,6 +42,7 @@ export type LocalRefund = Pick<
   'orderId' | 'shiftId' | 'kind' | 'method' | 'reason' | 'totalSatang' | 'lines'
 > & {
   opId: string;
+  refundId: string;
   /** แบบ ISO 8601 */
   at: string;
   /** `null` เมื่อไม่รู้เลข */
@@ -55,13 +59,14 @@ export type LocalRefund = Pick<
 /** ใบที่อ่านไม่ได้ทำให้ยอดที่คืนไปแล้วผิด จึงหยุดแทนการเดา */
 export async function describeRefund(
   database: DeviceDatabase,
-  { opId, payload, document, refundedBill, pendingSeq }: Operation,
+  { opId, entityId, payload, document, refundedBill, pendingSeq }: Operation,
 ): Promise<LocalRefund> {
   const { data: refund, error } = refundCreateSchema.safeParse(payload);
   if (!refund) throw new LocalError('invalid_data', { cause: error });
   const { orderId, shiftId, kind, method, reason, totalSatang, lines } = refund;
   return {
     ...{ opId, orderId, shiftId, kind, method, reason, totalSatang, lines },
+    refundId: entityId,
     at: refund.refundedAt,
     documentNo: document ? formatDocumentNo(document.prefix, document.docNo) : null,
     billNo: refundedBill?.documentNo ?? null,
@@ -71,28 +76,67 @@ export async function describeRefund(
   };
 }
 
-/** ใบคืนทุกใบหลังลำดับ `seq` เรียงจากเก่าสุด ใบคืนมาหลังบิลเสมอ จึงเริ่มจากลำดับของบิลได้ */
-export const refundsAfter = (database: DeviceDatabase, seq: number): Promise<Operation[]> =>
-  database.operations
-    .where('seq')
-    .above(seq)
+/** ใบคืนในเครื่องของบิลเหล่านี้ เรียงตามลำดับงาน */
+export async function refundsOf(
+  database: DeviceDatabase,
+  orderIds: readonly string[],
+): Promise<Operation[]> {
+  const found = await database.operations
+    .where('payload.orderId')
+    .anyOf(orderIds)
     .filter(({ type }) => type === 'refund.create')
     .toArray();
-
-export async function refundsOfBill(
-  database: DeviceDatabase,
-  { seq, entityId }: Operation,
-): Promise<LocalRefund[]> {
-  const refunds: LocalRefund[] = [];
-  for (const operation of await refundsAfter(database, seq)) {
-    const refund = await describeRefund(database, operation);
-    if (refund.orderId === entityId) refunds.push(refund);
-  }
-  return refunds;
+  return found.sort((a, b) => a.seq - b.seq);
 }
 
-/** จำนวนและเงินที่คืนไปแล้ว รวมต่อรายการ */
-export function sumRefunded(refunds: readonly Pick<LocalRefund, 'lines'>[]): RefundLine[] {
+/** ใบคืนหนึ่งใบของบิล จากเครื่องไหนก็ได้ */
+export type BillRefund = Pick<
+  LocalRefund,
+  | 'refundId'
+  | 'at'
+  | 'documentNo'
+  | 'byName'
+  | 'approverName'
+  | 'method'
+  | 'reason'
+  | 'totalSatang'
+  | 'isPending'
+> & {
+  /** รหัสงานในเครื่อง ใช้เปิดใบคืน `null` คือใบของเครื่องอื่นหรือที่ล้างจากเครื่องแล้ว */
+  opId: string | null;
+  lines: readonly RefundLine[];
+};
+
+/**
+ * ใบคืนทุกใบที่เครื่องนี้รู้ เรียงจากเก่าสุด
+ * ใบของเครื่องนี้ที่เซิร์ฟเวอร์ยังไม่รับก็นับด้วย เพราะจ่ายเงินไปแล้ว
+ */
+export async function refundsOfBill(
+  database: DeviceDatabase,
+  orderId: string,
+  server: ServerBill | null,
+): Promise<BillRefund[]> {
+  const refunds: BillRefund[] = [];
+  for (const operation of await refundsOf(database, [orderId])) {
+    refunds.push(await describeRefund(database, operation));
+  }
+  const known = new Set(refunds.map(({ refundId }) => refundId));
+  for (const { id, refundedAt, staffName, ...refund } of server?.refunds ?? []) {
+    if (known.has(id)) continue;
+    const source = { opId: null, refundId: id, at: refundedAt, byName: staffName };
+    refunds.push({ ...refund, ...source, isPending: false });
+  }
+  return refunds.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+/**
+ * จำนวนและเงินที่คืนไปแล้ว รวมต่อรายการ
+ * สองเครื่องที่คืนชิ้นเดียวกันโดยไม่รู้กันทำให้รวมเกินบิล ถือว่ารายการนั้นคืนครบ รายการอื่นจึงยังคืนได้
+ */
+export function sumRefunded(
+  { lines: sold }: Pick<SoldOrder, 'lines'>,
+  refunds: readonly { lines: readonly RefundLine[] }[],
+): RefundLine[] {
   const totals = new Map<number, RefundLine>();
   for (const { lineNo, qtyMilli, netSatang } of refunds.flatMap(({ lines }) => lines)) {
     const before = totals.get(lineNo) ?? { lineNo, qtyMilli: 0, netSatang: 0 };
@@ -102,7 +146,11 @@ export function sumRefunded(refunds: readonly Pick<LocalRefund, 'lines'>[]): Ref
       netSatang: before.netSatang + netSatang,
     });
   }
-  return [...totals.values()];
+  return [...totals.values()].map((total) => {
+    const line = sold[total.lineNo - 1];
+    if (!line || total.qtyMilli < line.qtyMilli) return total;
+    return { ...total, qtyMilli: line.qtyMilli, netSatang: line.netSatang };
+  });
 }
 
 export const findBill = (database: DeviceDatabase, orderId: string) =>
@@ -112,8 +160,32 @@ export const findBill = (database: DeviceDatabase, orderId: string) =>
     .filter(({ type }) => type === 'order.create')
     .first();
 
+type SoldBill = { order: SoldOrder; documentNo: string };
+
+/** บิลในเครื่องก่อน ไม่มีจึงใช้ที่เซิร์ฟเวอร์ตอบ */
+async function readSoldBill(
+  database: DeviceDatabase,
+  { orderId, server }: RefundRequest,
+): Promise<SoldBill> {
+  // ยังไม่รู้ว่าคืนบิลที่ออกเป็นใบกำกับภาษีต้องใช้เอกสารใด (spec D3)
+  if (server && (server.orderId !== orderId || server.isTaxInvoice)) {
+    throw new LocalError('invalid_data');
+  }
+  const operation = await findBill(database, orderId);
+  if (!operation) {
+    if (!server) throw new LocalError('invalid_data');
+    return server;
+  }
+  const { data: order, error } = orderCreateSchema.safeParse(operation.payload);
+  if (!operation.document || order?.document.docType !== 'receipt') {
+    throw new LocalError('invalid_data', { cause: error });
+  }
+  const { prefix, docNo } = operation.document;
+  return { order, documentNo: formatDocumentNo(prefix, docNo) };
+}
+
 type RefundFacts = {
-  order: OrderCreate;
+  order: SoldOrder;
   refunded: readonly RefundLine[];
   taxProfileId: string;
   businessDate: string;
@@ -157,7 +229,7 @@ function moneyProblem(error: unknown): unknown {
   return new LocalError(isChanged ? 'amount_changed' : 'invalid_data', { cause: error });
 }
 
-const refundedBillOf = (order: OrderCreate, documentNo: string): RefundedBill => ({
+const refundedBillOf = ({ order, documentNo }: SoldBill): RefundedBill => ({
   documentNo,
   lines: order.lines.map(({ productId, name, sellBy, unitName, trackStock, modifiers }, index) => ({
     lineNo: index + 1,
@@ -196,14 +268,12 @@ export function recordRefund(
       if ((await database.readState('shift'))?.id !== request.shiftId) {
         throw new LocalError('no_shift');
       }
-      const bill = await findBill(database, orderId);
-      const { data: order, error } = orderCreateSchema.safeParse(bill?.payload);
+      const bill = await readSoldBill(database, request);
       const shop = await shops.toCollection().first();
-      // ยังไม่รู้ว่าคืนบิลที่ออกเป็นใบกำกับภาษีต้องใช้เอกสารใด (spec D3)
-      if (!bill?.document || order?.document.docType !== 'receipt' || !shop) {
-        throw new LocalError('invalid_data', { cause: error });
-      }
-      const refunded = sumRefunded(await refundsOfBill(database, bill));
+      if (!shop) throw new LocalError('invalid_data');
+      const { order } = bill;
+      const refunds = await refundsOfBill(database, orderId, request.server);
+      const refunded = sumRefunded(order, refunds);
       const at = new Date(refundedAt);
       const facts = {
         order,
@@ -218,10 +288,7 @@ export function recordRefund(
       const recorded = await recordWithDocument(database, {
         opId,
         docType: 'refund_slip',
-        refundedBill: refundedBillOf(
-          order,
-          formatDocumentNo(bill.document.prefix, bill.document.docNo),
-        ),
+        refundedBill: refundedBillOf(bill),
         build: (document) => {
           const payload = buildOrThrow(request, { ...facts, document });
           return [

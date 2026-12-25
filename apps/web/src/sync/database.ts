@@ -239,6 +239,10 @@ export class DeviceDatabase extends Dexie {
       productModifierGroups: '[productId+groupId]',
       operations: 'seq, &opId, entityId, pendingSeq',
     });
+    // หาบิลจากเลข และใบคืนจากบิล โดยไม่ต้องอ่านทุกงาน
+    this.version(2).stores({
+      operations: 'seq, &opId, entityId, pendingSeq, document.docNo, payload.orderId',
+    });
   }
 
   /** บิลในฐานนี้เป็นบิลทดสอบ ใช้ตัดสินเฉพาะสิ่งที่แสดง ห้ามใช้แยกทางคิดเงินหรือบันทึก */

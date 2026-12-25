@@ -1,3 +1,4 @@
+import type { ServerBill } from '@pos/core';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, ignoreRepeatTap, Notice } from '../platform/index.ts';
 import {
@@ -23,7 +24,7 @@ import { type RefundState, useRefund } from './use-refund.ts';
 
 type View =
   | { name: 'list' }
-  | { name: 'bill' | 'refund'; orderId: string }
+  | { name: 'bill' | 'refund'; orderId: string; server: ServerBill | null }
   | { name: 'done'; orderId: string; refund: LocalRefund };
 
 type BillsScreenProps = {
@@ -35,7 +36,7 @@ type BillsScreenProps = {
   onSell: () => void;
 };
 
-/** บิลของเครื่องนี้และการคืนเงิน ใช้ข้อมูลในเครื่องเท่านั้น จึงทำได้แม้ไม่ได้ต่อเน็ตนานหรือค่าสมาชิกหมด */
+/** บิลของเครื่องนี้คืนได้แม้ไม่มีเน็ตหรือค่าสมาชิกหมด บิลของเครื่องอื่นหรือที่ล้างจากเครื่องแล้วต้องมีเน็ต */
 export function BillsScreen(props: BillsScreenProps) {
   return (
     <SaleTabGate database={props.database}>
@@ -50,6 +51,7 @@ function LoadedBills(props: LoadedBillsProps) {
   const { database, sellerId, askOwner, onSell, isResumed, onTabReplaced } = props;
   const [view, setView] = useState<View>({ name: 'list' });
   const lastTap = useRef<MouseEvent | null>(null);
+  const openId = view.name === 'list' ? null : view.orderId;
   const shift = useOpenShift(database);
   useScanner(ignoreScan);
   // แท็บนี้ได้สิทธิ์ขายแล้ว บิลที่ทำค้างไว้ต้องเก็บหรือทิ้งแบบเดียวกับหน้าขาย เก็บไม่ได้ก็ยังดูบิลได้
@@ -66,7 +68,7 @@ function LoadedBills(props: LoadedBillsProps) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: เลื่อนทุกครั้งที่เปลี่ยนหน้า
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [view]);
+  }, [view.name, openId]);
 
   const refundState = useRefund({
     database,
@@ -74,9 +76,14 @@ function LoadedBills(props: LoadedBillsProps) {
     askOwner,
     onSaved: (refund) => show({ name: 'done', orderId: refund.orderId, refund }),
     onTabReplaced,
+    // ไม่ใช่การเปลี่ยนหน้า จึงไม่เลื่อนจอและไม่กันแตะซ้ำ
+    onServerBill: (server) =>
+      setView((current) =>
+        current.name === 'refund' && current.orderId === server.orderId
+          ? { ...current, server }
+          : current,
+      ),
   });
-  const openId = view.name === 'list' ? null : view.orderId;
-
   const page = (): ReactNode => {
     switch (view.name) {
       case 'list':
@@ -95,13 +102,14 @@ function LoadedBills(props: LoadedBillsProps) {
             key={view.orderId}
             database={database}
             orderId={view.orderId}
+            server={view.server}
             isRefunding={view.name === 'refund'}
             shift={shift}
             refundState={refundState}
             onSell={onSell}
             onShow={(name) => {
               refundState.clearError();
-              show(name === 'list' ? { name } : { name, orderId: view.orderId });
+              show(name === 'list' ? { name } : { ...view, name });
             }}
           />
         );
@@ -121,9 +129,9 @@ function LoadedBills(props: LoadedBillsProps) {
           database={database}
           openId={openId}
           isLocked={refundState.isBusy || refundState.isUncertain}
-          onOpen={(orderId) => {
+          onOpen={(orderId, server) => {
             refundState.clearError();
-            show({ name: 'bill', orderId });
+            show({ name: 'bill', orderId, server });
           }}
         />
       </section>
@@ -137,6 +145,7 @@ function LoadedBills(props: LoadedBillsProps) {
 type OpenBillProps = {
   database: DeviceDatabase;
   orderId: string;
+  server: ServerBill | null;
   isRefunding: boolean;
   /** `null` คือยังไม่เปิดกะ */
   shift: OpenShift | null;
@@ -146,8 +155,8 @@ type OpenBillProps = {
 };
 
 function OpenBill(props: OpenBillProps) {
-  const { database, orderId, isRefunding, shift, refundState, onSell, onShow } = props;
-  const { result, retry } = useBill(database, orderId);
+  const { database, orderId, server, isRefunding, shift, refundState, onSell, onShow } = props;
+  const { result, retry } = useBill(database, orderId, server);
   if (result === 'loading') return <p role="status">กำลังเปิดบิล</p>;
   if (result === 'failed') {
     return (
@@ -164,7 +173,7 @@ function OpenBill(props: OpenBillProps) {
   if (!bill) {
     return (
       <div className={styles.side}>
-        <Notice>บิลนี้ไม่อยู่ในเครื่องแล้ว เครื่องเก็บบิลที่ส่งแล้วไว้ราว 30 วัน</Notice>
+        <Notice>บิลนี้ไม่อยู่ในเครื่องแล้ว เครื่องเก็บบิลที่ส่งแล้วไว้ราว 30 วัน ค้นด้วยเลขเต็มเมื่อมีเน็ต</Notice>
         <Button onClick={() => onShow('list')}>กลับไปรายการบิล</Button>
       </div>
     );

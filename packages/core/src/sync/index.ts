@@ -1,3 +1,11 @@
+export {
+  billLookupQuerySchema,
+  REFUND_CLOCK_SLACK_MS,
+  receiptNoSchema,
+  type ServerBill,
+  type SoldOrder,
+  serverBillSchema,
+} from './bill-lookup.ts';
 export { type PullResponse, pullResponseSchema } from './pull.ts';
 export {
   CASH_REASONS,
