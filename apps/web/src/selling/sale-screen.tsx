@@ -1,4 +1,4 @@
-import { usesQueue } from '@pos/core';
+import { type Promptpay, readPromptpay, usesQueue } from '@pos/core';
 import { useEffect, useState } from 'react';
 import { Button, Card, Notice } from '../platform/index.ts';
 import {
@@ -29,6 +29,8 @@ type State =
       catalog: Catalog;
       tax: TaxInfo;
       hasChannel: boolean;
+      /** `null` คือร้านยังไม่ใช้พร้อมเพย์ */
+      promptpay: Promptpay | null;
       savedCart: Cart;
       savedPayments: readonly CartPayment[];
       /** `null` คือต้องเปิดกะก่อนขาย */
@@ -56,6 +58,7 @@ async function load(database: DeviceDatabase): Promise<State> {
     catalog: buildCatalog(rows),
     tax: { timeZone: shop.timezone, taxProfiles, vatRates: context.vatRates },
     hasChannel: usesQueue(shop),
+    promptpay: readPromptpay(shop.settings),
     savedCart,
     savedPayments,
     shift,

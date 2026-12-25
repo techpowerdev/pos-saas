@@ -20,9 +20,11 @@ import {
   type QuarantineDetail,
   type QuarantineResult,
   type Register,
+  type ShopPromptpay,
   type Staff,
   type StockHistory,
   type StockKind,
+  shopPromptpaySchema,
   stockDelta,
   stockMoveSchema,
   toJsonNames,
@@ -87,6 +89,7 @@ export class FakeApi {
     { id: id(11), name: 'เจ้าของสมมติ', role: 'owner', pin: '482915' },
   ];
   discountCapBp = 1000;
+  promptpay: ShopPromptpay['promptpay'] = null;
   auditLogs: AuditLog[] = [];
   /** ตัวกรองของคำขอประวัติล่าสุด */
   auditQuery: Record<string, string> = {};
@@ -562,6 +565,7 @@ export class FakeApi {
       this.discountCapBp = Number(body.discountCapBp);
       return { json: { discountCapBp: this.discountCapBp } };
     }
+    if (path === 'GET /v1/shop/promptpay') return { json: { promptpay: this.promptpay } };
     if (path === 'GET /v1/audit-logs') {
       this.auditQuery = Object.fromEntries(query);
       const start = this.auditLogs.findIndex((entry) => entry.id === query.get('cursor')) + 1;
@@ -578,6 +582,10 @@ export class FakeApi {
       !path.startsWith('PATCH /v1/staff/') || (find()?.role === 'owner' && 'pin' in body);
     if (needsOtp && this.me.owner.method !== 'otp') {
       return FakeApi.refuse(403, 'otp_required', 'เรื่องนี้ต้องยืนยันด้วยรหัสทาง SMS');
+    }
+    if (path === 'PUT /v1/shop/promptpay') {
+      this.promptpay = shopPromptpaySchema.parse(body).promptpay;
+      return { json: { promptpay: this.promptpay } };
     }
     const person = find();
     if (person) {

@@ -88,6 +88,11 @@
   border: 0;
 }
 
+/* สี่วิธีอยู่แถวเดียวบนมือถือ ภาพ QR จึงมีที่พอ */
+.methods button {
+  padding-inline: 8px;
+}
+
 .tender {
   padding: 10px 16px;
   border-radius: var(--radius-note);
@@ -115,6 +120,30 @@
 
 .quick > :only-child {
   grid-column: 1 / -1;
+}
+
+/* จอเตี้ยยังเห็นภาพทั้งหมดเหนือปุ่มปิดบิล */
+.promptpay {
+  --qr-size: min(100%, 290px, max(200px, 100dvh - 520px));
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.promptpay figcaption {
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.promptpay strong {
+  font-size: var(--text-2xl);
+  line-height: 1.3;
 }
 
 .closed {

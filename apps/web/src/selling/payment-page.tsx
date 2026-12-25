@@ -1,5 +1,12 @@
-import { type Bill, paymentTotals, receivePayment } from '@pos/core';
-import { type MouseEvent, type ReactNode, useRef, useState } from 'react';
+import {
+  type Bill,
+  type PaymentAmount,
+  type Promptpay,
+  paymentTotals,
+  promptpayPayload,
+  receivePayment,
+} from '@pos/core';
+import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   Button,
   ChoiceGroup,
@@ -10,8 +17,9 @@ import {
   ignoreRepeatTap,
   Keypad,
   Notice,
+  QrCode,
 } from '../platform/index.ts';
-import type { CartLine, CartPayment } from '../sync/index.ts';
+import { type CartLine, type CartPayment, useOffline } from '../sync/index.ts';
 import { formatQuantity, modifierNames } from './cart.ts';
 import styles from './payment.module.css';
 import sale from './sale.module.css';
@@ -19,8 +27,8 @@ import { addCash, CASH_BAHT, exactTender, NO_TENDER, typeBaht } from './tender.t
 import type { CheckoutState } from './use-checkout.ts';
 
 const METHOD_NAMES = { cash: 'เงินสด', promptpay: 'พร้อมเพย์', transfer: 'โอน', card: 'บัตร' };
-type Method = 'cash' | 'transfer' | 'card';
-const METHODS = (['cash', 'transfer', 'card'] as const).map((value) => ({
+type Method = PaymentAmount['method'];
+const METHODS = (['cash', 'promptpay', 'transfer', 'card'] as const).map((value) => ({
   value,
   label: METHOD_NAMES[value],
 }));
@@ -28,6 +36,10 @@ const METHODS = (['cash', 'transfer', 'card'] as const).map((value) => ({
 /** สิ่งที่คนขายต้องเห็นก่อนกด เพราะแอปไม่ได้เชื่อมกับธนาคารหรือเครื่องรูดบัตร */
 const CONFIRM = {
   cash: { prefix: '', advice: null },
+  promptpay: {
+    prefix: 'เห็นเงินเข้าแล้ว ',
+    advice: 'ดูว่าเงินเข้าในแอปธนาคารของร้านก่อนปิดบิลหรือเปลี่ยนวิธี อย่าดูจากสลิปอย่างเดียว',
+  },
   transfer: {
     prefix: 'เห็นเงินเข้าแล้ว ',
     advice: 'ดูว่าเงินเข้าในแอปธนาคารของร้าน อย่าดูจากสลิปอย่างเดียว',
@@ -43,6 +55,8 @@ type PaymentPageProps = {
   /** `null` คือคิดเงินไม่ได้ */
   bill: Bill | null;
   checkout: CheckoutState;
+  /** `null` คือร้านยังไม่ใช้พร้อมเพย์ */
+  promptpay: Promptpay | null;
   /** มีคนสแกนสินค้าระหว่างรับเงิน */
   scanRejected: boolean;
   warning: ReactNode;
@@ -50,9 +64,12 @@ type PaymentPageProps = {
 };
 
 export function PaymentPage(props: PaymentPageProps) {
-  const { lines, bill, checkout, scanRejected, warning, onBack } = props;
+  const { lines, bill, checkout, promptpay, scanRejected, warning, onBack } = props;
   const { payments, isBusy, isUncertain, error } = checkout;
+  const isOffline = useOffline();
   const [method, setMethod] = useState<Method>('cash');
+  /** บัญชีตอนที่เลือกพร้อมเพย์ ข้อมูลร้านชุดใหม่จึงไม่เปลี่ยน QR ขณะลูกค้าสแกน */
+  const [account, setAccount] = useState<Promptpay | null>(null);
   const [tender, setTender] = useState(NO_TENDER);
   const [removing, setRemoving] = useState<CartPayment | null>(null);
   const lastTap = useRef<MouseEvent['nativeEvent'] | null>(null);
@@ -67,6 +84,7 @@ export function PaymentPage(props: PaymentPageProps) {
 
   const choose = (value: Method) => {
     setMethod(value);
+    setAccount(value === 'promptpay' ? promptpay : null);
     setTender(value === 'cash' ? NO_TENDER : exactTender(remainingSatang));
   };
   /** กลับไปที่เงินสดและยอดว่าง ปุ่มเหลืองจึงกดซ้ำแล้วไม่รับยอดถัดไปเอง */
@@ -74,6 +92,7 @@ export function PaymentPage(props: PaymentPageProps) {
     if (!isDone) return;
     if (lastTap.current) ignoreRepeatTap(lastTap.current);
     setMethod('cash');
+    setAccount(null);
     setTender(NO_TENDER);
   };
 
@@ -179,43 +198,63 @@ export function PaymentPage(props: PaymentPageProps) {
           {bill && remainingSatang > 0 && (
             <fieldset className={styles.entry} disabled={isLocked}>
               <legend className={sale.srOnly}>ใส่ยอดที่รับ</legend>
-              <ChoiceGroup
-                label="วิธีรับเงิน"
-                hideLabel
-                options={METHODS}
-                value={method}
-                onChange={choose}
-              />
-              <div className={styles.tender}>
-                <div>
-                  <span>{method === 'cash' ? 'รับมา' : METHOD_NAMES[method]}</span>
-                  <output aria-label="รับมา">{formatBaht(tender.satang)}</output>
-                </div>
-                <div>
-                  <span>
-                    {method !== 'cash' || (after && after.remainingSatang > 0) ? 'ยังขาด' : 'เงินทอน'}
-                  </span>
-                  <output aria-label="ผลต่าง">
-                    {after ? formatBaht(after.remainingSatang || after.changeSatang) : '–'}
-                  </output>
-                </div>
+              <div className={styles.methods}>
+                <ChoiceGroup
+                  label="วิธีรับเงิน"
+                  hideLabel
+                  options={METHODS.filter(
+                    ({ value }) => value !== 'promptpay' || promptpay || account,
+                  )}
+                  value={method}
+                  onChange={choose}
+                />
               </div>
-              <div className={styles.quick}>
-                <Button size="small" onClick={() => setTender(exactTender(remainingSatang))}>
-                  {method === 'cash' ? 'พอดี' : 'เต็มจำนวน'}
-                </Button>
-                {method === 'cash' &&
-                  CASH_BAHT.map((baht) => (
-                    <Button
-                      key={baht}
-                      size="small"
-                      onClick={() => setTender((now) => addCash(now, baht))}
-                    >
-                      {baht.toLocaleString('en-US')}
+              {account ? (
+                // ไม่รู้ผลการปิดบิล ลูกค้าต้องไม่สแกนจ่ายซ้ำ
+                next &&
+                !isUncertain && (
+                  <PromptpayQr
+                    account={account}
+                    amountSatang={next.amountSatang}
+                    isOffline={isOffline}
+                  />
+                )
+              ) : (
+                <>
+                  <div className={styles.tender}>
+                    <div>
+                      <span>{method === 'cash' ? 'รับมา' : METHOD_NAMES[method]}</span>
+                      <output aria-label="รับมา">{formatBaht(tender.satang)}</output>
+                    </div>
+                    <div>
+                      <span>
+                        {method !== 'cash' || (after && after.remainingSatang > 0)
+                          ? 'ยังขาด'
+                          : 'เงินทอน'}
+                      </span>
+                      <output aria-label="ผลต่าง">
+                        {after ? formatBaht(after.remainingSatang || after.changeSatang) : '–'}
+                      </output>
+                    </div>
+                  </div>
+                  <div className={styles.quick}>
+                    <Button size="small" onClick={() => setTender(exactTender(remainingSatang))}>
+                      {method === 'cash' ? 'พอดี' : 'เต็มจำนวน'}
                     </Button>
-                  ))}
-              </div>
-              <Keypad onKey={(key) => setTender((now) => typeBaht(now, key))} />
+                    {method === 'cash' &&
+                      CASH_BAHT.map((baht) => (
+                        <Button
+                          key={baht}
+                          size="small"
+                          onClick={() => setTender((now) => addCash(now, baht))}
+                        >
+                          {baht.toLocaleString('en-US')}
+                        </Button>
+                      ))}
+                  </div>
+                  <Keypad onKey={(key) => setTender((now) => typeBaht(now, key))} />
+                </>
+              )}
             </fieldset>
           )}
         </div>
@@ -260,5 +299,28 @@ export function PaymentPage(props: PaymentPageProps) {
         </Dialog>
       )}
     </section>
+  );
+}
+
+type PromptpayQrProps = { account: Promptpay; amountSatang: number; isOffline: boolean };
+
+function PromptpayQr({ account, amountSatang, isOffline }: PromptpayQrProps) {
+  const figure = useRef<HTMLElement>(null);
+  // จอเตี้ยหรือมียอดที่รับแล้วหลายแถว ภาพอาจอยู่ใต้ขอบล่าง
+  useEffect(() => {
+    figure.current?.scrollIntoView({ block: 'nearest' });
+  }, []);
+  return (
+    <figure ref={figure} className={styles.promptpay}>
+      <QrCode
+        text={promptpayPayload(account.id, amountSatang)}
+        label={`QR พร้อมเพย์ ยอด ${formatBaht(amountSatang)} บาท`}
+      />
+      <figcaption>
+        <strong>{formatBaht(amountSatang)} บาท</strong>
+        <span>{account.accountName}</span>
+      </figcaption>
+      {isOffline && <Notice icon="cloud">เครื่องนี้ไม่มีเน็ต QR ยังใช้ได้ ดูเงินเข้าจากมือถือที่มีเน็ต</Notice>}
+    </figure>
   );
 }

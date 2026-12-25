@@ -3,11 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AuditLog } from '@pos/core';
+import { type AuditLog, promptpayPayload } from '@pos/core';
 import type { BrowserContext, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeApi, pairingCode, smsCode } from './fake-api.ts';
-import { expectAccessible, startBuiltWeb, startWeb } from './web.ts';
+import { expectAccessible, readQr, startBuiltWeb, startWeb } from './web.ts';
 
 type Sync = typeof import('../../apps/web/src/sync/index.ts');
 type SaleTestData = typeof import('../../apps/web/src/sale-test-data.ts');
@@ -282,6 +282,42 @@ describe.each([360, 1280])('จอกว้าง %i px', (width) => {
     expect(api.discountCapBp).toBe(500);
     await expect.poll(storedCap).toBe(500);
     await look('discount-cap');
+  });
+
+  it('ตั้งพร้อมเพย์: ต้องเห็นชื่อจาก QR ทดสอบและยืนยันด้วย SMS แล้วเลิกใช้ได้', async () => {
+    await openEnrolled();
+    await typePin('482915');
+    await button('พร้อมเพย์').click();
+    const idField = field('เบอร์มือถือหรือเลข 13 หลักที่ผูกพร้อมเพย์');
+    await idField.fill('081234567');
+    await button('แสดง QR ทดสอบ 1 บาท').click();
+    await page.getByText('ให้ถูกต้อง').waitFor();
+    await look('promptpay-id');
+    await idField.fill('0-0000-00000-00-1');
+    await button('แสดง QR ทดสอบ 1 บาท').click();
+    const qr = page.getByRole('img', { name: 'QR ทดสอบ 1 บาท ของพร้อมเพย์ 0000000000001' });
+    expect(await readQr(qr)).toBe(promptpayPayload('0000000000001', 100));
+    await button('ชื่อถูกต้อง เริ่มใช้').click();
+    await page.getByText('กรุณาใส่ชื่อบัญชี').waitFor();
+    await look('promptpay-test');
+
+    // แก้เลขแล้วต้องดู QR ใหม่
+    await button('แก้เลขพร้อมเพย์').click();
+    await idField.fill('0812345678');
+    await button('แสดง QR ทดสอบ 1 บาท').click();
+    await field('ชื่อบัญชีที่ขึ้นในแอปธนาคาร').fill('ร้านสมมติ');
+    await button('ชื่อถูกต้อง เริ่มใช้').click();
+    await heading('ยืนยันว่าเป็นเจ้าของ').waitFor();
+    expect(api.promptpay).toBeNull();
+    await signIn();
+    await button('เลิกใช้').waitFor();
+    expect(api.promptpay).toEqual({ id: '0812345678', accountName: 'ร้านสมมติ' });
+    await look('promptpay-saved');
+
+    await button('เลิกใช้').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'เลิกใช้' }).click();
+    await idField.waitFor();
+    expect(api.promptpay).toBeNull();
   });
 
   it('ดูประวัติ กรอง และดูต่อ', async () => {

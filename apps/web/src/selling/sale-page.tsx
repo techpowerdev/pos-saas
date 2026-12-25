@@ -1,4 +1,4 @@
-import { discountTotals, findVatRate, MoneyError } from '@pos/core';
+import { discountTotals, findVatRate, MoneyError, type Promptpay } from '@pos/core';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
@@ -62,6 +62,8 @@ type SalePageProps = {
   tax: TaxInfo;
   /** ร้านนี้ให้เลือกกลับบ้านหรือกินที่ร้าน */
   hasChannel: boolean;
+  /** `null` คือร้านยังไม่ใช้พร้อมเพย์ */
+  promptpay: Promptpay | null;
   /** บิลที่ทำค้างไว้ก่อนปิดแอป */
   savedCart: Cart;
   /** ยอดที่รับไว้ก่อนปิดแอป */
@@ -120,7 +122,7 @@ function saveWarning(problem: LocalErrorCode | null): string | null {
 }
 
 export function SalePage(props: SalePageProps) {
-  const { catalog, tax, hasChannel, savedCart, savedPayments } = props;
+  const { catalog, tax, hasChannel, promptpay, savedCart, savedPayments } = props;
   const { database, seller, askOwner, onTabReplaced } = props;
   const [sale, setSale] = useState<Sale>({
     cart: savedCart,
@@ -380,6 +382,7 @@ export function SalePage(props: SalePageProps) {
         lines={lines}
         bill={totals.status === 'ok' ? totals.bill : null}
         checkout={checkout}
+        promptpay={promptpay}
         scanRejected={scannedInPayment}
         warning={warning}
         onBack={() => setView('bill')}

@@ -14,6 +14,7 @@ import { ChooseDevice, PairDevice, RevokedDevice } from './enroll.tsx';
 import { LockScreen, type Seller } from './lock-screen.tsx';
 import { useOwnerApproval } from './owner-approval.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
+import { PromptpayPage } from './promptpay-page.tsx';
 import { QuarantineTab, useQuarantineCount } from './quarantine-tab.tsx';
 import { Screen } from './screen.tsx';
 import { StaffPage } from './staff-page.tsx';
@@ -341,7 +342,7 @@ type OwnerPagesProps = {
   onExit: () => void;
 };
 
-type Tab = 'sale' | 'catalog' | 'devices' | 'staff' | 'quarantine';
+type Tab = 'sale' | 'catalog' | 'devices' | 'staff' | 'promptpay' | 'quarantine';
 
 function OwnerPages(props: OwnerPagesProps) {
   const { title, detail, currentDeviceId, onEnded, onStaffChanged, online } = props;
@@ -356,6 +357,7 @@ function OwnerPages(props: OwnerPagesProps) {
       ? ([
           ['devices', 'เครื่องขาย'],
           ['staff', 'พนักงาน'],
+          ['promptpay', 'พร้อมเพย์'],
           ['quarantine', count > 0 ? `บิลที่ต้องตรวจ (${count})` : 'บิลที่ต้องตรวจ'],
         ] satisfies [Tab, string][])
       : []),
@@ -398,6 +400,7 @@ function OwnerPages(props: OwnerPagesProps) {
         <DevicesPage currentDeviceId={currentDeviceId} onEnded={onEnded} onEnrolled={onEnded} />
       )}
       {tab === 'staff' && <StaffPage onEnded={onEnded} onChanged={onStaffChanged} />}
+      {tab === 'promptpay' && <PromptpayPage onEnded={onEnded} />}
       {tab === 'quarantine' && <QuarantineTab onEnded={onEnded} onCount={setCount} />}
       {leaveDialog}
     </Page>
