@@ -84,6 +84,11 @@ it('เลิกรอเมื่อตารางถูกใช้งาน�
   await busy;
 });
 
+it('ไฟล์ที่ใช้เวลานานกว่าเพดานของ API รันจนจบ', async () => {
+  await write('0001-a.sql', 'SELECT pg_sleep(11); CREATE TABLE a (id integer);');
+  expect(await migrate(url, directory)).toEqual(['0001-a.sql']);
+});
+
 it.each(['COMMIT', 'select 1; rollback', '-- ข้อความ\nBEGIN'])(
   'ไม่รับไฟล์ที่คุม transaction เอง: %s',
   async (sql) => {
