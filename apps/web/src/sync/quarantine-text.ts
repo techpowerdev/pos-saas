@@ -9,6 +9,12 @@ const TIME_PARTS = {
 } as const;
 const timeFormat = new Intl.DateTimeFormat('th-TH', TIME_PARTS);
 const timeWithYearFormat = new Intl.DateTimeFormat('th-TH', { ...TIME_PARTS, year: 'numeric' });
+const clockFormat = new Intl.DateTimeFormat('th-TH', {
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZone: 'Asia/Bangkok',
+});
+const dayFormat = new Intl.DateTimeFormat('en', { dateStyle: 'short', timeZone: 'Asia/Bangkok' });
 const yearFormat = new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Bangkok' });
 const dateFormat = new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeZone: 'UTC' });
 
@@ -17,6 +23,13 @@ export function timeText(iso: string, comparedTo: string): string {
   const [time, other] = [new Date(iso), new Date(comparedTo)];
   const isSameYear = yearFormat.format(time) === yearFormat.format(other);
   return (isSameYear ? timeFormat : timeWithYearFormat).format(time);
+}
+
+/** เช่น "24 ธ.ค. 07:00–20:31" บอกวันสิ้นสุดเมื่อข้ามวัน */
+export function timeRangeText(from: string, to: string, comparedTo: string): string {
+  const isSameDay = dayFormat.format(new Date(from)) === dayFormat.format(new Date(to));
+  const end = isSameDay ? clockFormat.format(new Date(to)) : timeText(to, comparedTo);
+  return `${timeText(from, comparedTo)}${isSameDay ? '–' : ' – '}${end}`;
 }
 
 /** วันที่แบบ `2026-12-24` มีปีเสมอ */

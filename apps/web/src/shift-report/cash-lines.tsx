@@ -28,6 +28,27 @@ export function differenceOf(cash: { countedSatang: number; expectedSatang: numb
   return { satang, label, value: `${satang > 0 ? '+' : ''}${formatBaht(satang)}` };
 }
 
+type DrawerAmounts = {
+  openingFloatSatang: number;
+  cashSalesSatang: number;
+  cashRefundsSatang: number;
+  payInSatang: number;
+  payOutSatang: number;
+};
+
+/** ที่มาของยอดที่ควรมีในลิ้นชัก */
+export const DrawerLines = ({ amounts }: { amounts: DrawerAmounts }) => (
+  <>
+    <Line label="เงินทอนตั้งต้น" value={formatBaht(amounts.openingFloatSatang)} />
+    <Line label="ขายเงินสด" value={formatBaht(amounts.cashSalesSatang)} />
+    {amounts.cashRefundsSatang > 0 && (
+      <Line label="คืนเงินสด" value={formatBaht(-amounts.cashRefundsSatang)} />
+    )}
+    {amounts.payInSatang > 0 && <Line label="เงินเข้า" value={formatBaht(amounts.payInSatang)} />}
+    {amounts.payOutSatang > 0 && <Line label="เงินออก" value={formatBaht(-amounts.payOutSatang)} />}
+  </>
+);
+
 type CashLinesProps = {
   report: ShiftReport;
   countedSatang: number;
@@ -37,17 +58,14 @@ type CashLinesProps = {
 
 export const CashLines = ({ report, countedSatang, expectedSatang }: CashLinesProps) => (
   <dl className={styles.lines}>
-    <Line label="เงินทอนตั้งต้น" value={formatBaht(report.openingFloatSatang)} />
-    <Line label="ขายเงินสด" value={formatBaht(report.sales.receivedSatang.cash)} />
-    {report.cashRefundsSatang > 0 && (
-      <Line label="คืนเงินสด" value={formatBaht(-report.cashRefundsSatang)} />
-    )}
-    {report.cash.payInSatang > 0 && (
-      <Line label="เงินเข้า" value={formatBaht(report.cash.payInSatang)} />
-    )}
-    {report.cash.payOutSatang > 0 && (
-      <Line label="เงินออก" value={formatBaht(-report.cash.payOutSatang)} />
-    )}
+    <DrawerLines
+      amounts={{
+        openingFloatSatang: report.openingFloatSatang,
+        cashSalesSatang: report.sales.receivedSatang.cash,
+        cashRefundsSatang: report.cashRefundsSatang,
+        ...report.cash,
+      }}
+    />
     <Line label="ควรมี" value={formatBaht(expectedSatang)} tone="total" />
     <Line label="นับได้" value={formatBaht(countedSatang)} tone="total" />
   </dl>

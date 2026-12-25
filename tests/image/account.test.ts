@@ -756,6 +756,7 @@ describe('ใครเรียก API ไหนได้', () => {
     quarantineId: string;
     noticeId: string;
     paymentId: string;
+    shiftId: string;
   };
   let own: Shop;
   let other: Shop;
@@ -795,8 +796,15 @@ describe('ใครเรียก API ไหนได้', () => {
          VALUES ($1, $2, 'month', 100, '2027-01-01', '2027-01-31', 'cash', 'ทีมงานลับ', now())`,
         [shop.shopId, paymentId],
       );
+      const shiftId = randomUUID();
+      await admin(
+        `INSERT INTO pos.shifts
+           (shop_id, id, register_id, device_id, opened_by, opened_at, opening_float_satang)
+         VALUES ($1, $2, $3, $4, $5, now(), 0)`,
+        [shop.shopId, shiftId, shop.registerId, deviceId, shop.ownerId],
+      );
       const items = { categoryId, productId, modifierGroupId, quarantineId };
-      const ids = { deviceId, ...items, noticeId, paymentId };
+      const ids = { deviceId, ...items, noticeId, paymentId, shiftId };
       return { ...shop, ...ids, device, cashierId: body.id as string };
     };
     const mine = await prepare();
@@ -877,6 +885,8 @@ describe('ใครเรียก API ไหนได้', () => {
       { reason: 'ทดสอบ' },
     ],
     'GET /v1/reports/sales': (shop) => [`/v1/reports/sales?period=today&shop_id=${shop.shopId}`],
+    'GET /v1/reports/shifts': (shop) => [`/v1/reports/shifts?period=today&shop_id=${shop.shopId}`],
+    'GET /v1/reports/shifts/:id': (shop) => [`/v1/reports/shifts/${shop.shiftId}`],
     'GET /v1/audit-logs': (shop) => [
       `/v1/audit-logs?from=${today()}&shop_id=${shop.shopId}&staff_id=${shop.ownerId}`,
     ],
@@ -989,6 +999,7 @@ describe('ใครเรียก API ไหนได้', () => {
       other.categoryId,
       other.modifierGroupId,
       other.paymentId,
+      other.shiftId,
       other.quarantineId,
       'ทีมงานลับ',
     ];

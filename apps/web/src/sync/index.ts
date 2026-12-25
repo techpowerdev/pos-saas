@@ -70,7 +70,7 @@ export {
 } from './practice.ts';
 export type { OwnerConnection } from './quarantine-client.ts';
 export { QuarantinePage } from './quarantine-page.tsx';
-export { timeText } from './quarantine-text.ts';
+export { timeRangeText, timeText } from './quarantine-text.ts';
 export { takeQueueNo } from './queue-no.ts';
 export { readReceiptSource, readRefundSlipSource } from './receipt-source.ts';
 export {

@@ -1,17 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import type { AuditPage, CashMove, QuarantinePage, ShiftClose } from '@pos/core';
+import type { AuditPage, QuarantinePage } from '@pos/core';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { newCashMove } from '../../apps/web/src/sync/cash-move.ts';
-import { newShiftClose } from '../../apps/web/src/sync/shift-close.ts';
 import { createHelpers, startApp } from './account-client.ts';
+import { closing, moving } from './shift-operations.ts';
 import {
   addProduct,
   admin,
   bangkokDate,
   createTills,
   daysFromNow,
-  now,
-  type Send,
   sale,
   send,
   sendOne,
@@ -24,46 +21,6 @@ const helpers = createHelpers(running);
 const { openTill, prepareTill } = createTills(helpers);
 afterAll(running.close);
 
-/** งานที่แอปสร้างจริง เงินทอนตั้งต้นของทุกกะคือ 1,000 บาท */
-function closing(till: Till, values: Partial<ShiftClose> = {}, shiftId = till.shiftId): Send {
-  const countedSatang = values.countedSatang ?? 100_000;
-  const expectedSatang = values.expectedSatang ?? 100_000;
-  const { countTimes = 1, firstCountedSatang = countedSatang } = values;
-  const operation = newShiftClose(
-    {
-      opId: randomUUID(),
-      shiftId,
-      closedBy: values.closedBy ?? till.staffId,
-      closedAt: values.closedAt ?? now(),
-      countedSatang,
-      expectedSatang,
-      reason: values.reason ?? null,
-    },
-    {
-      countTimes,
-      firstCountedSatang,
-      firstExpectedSatang: expectedSatang,
-    },
-  );
-  return { ...operation, seq: till.nextSeq() };
-}
-/** เงินออก 200 บาทเพื่อซื้อของ ถ้าไม่บอกเป็นอย่างอื่น */
-function moving(till: Till, values: Partial<CashMove> & { occurredAt?: string } = {}): Send {
-  const { afterCount = false, occurredAt = now(), ...rest } = values;
-  const request = {
-    opId: randomUUID(),
-    movementId: randomUUID(),
-    occurredAt,
-    shiftId: till.shiftId,
-    staffId: till.staffId,
-    kind: 'pay_out' as const,
-    amountSatang: 20_000,
-    reason: 'purchase' as const,
-    note: null,
-    ...rest,
-  };
-  return { ...newCashMove(request, afterCount), seq: till.nextSeq() };
-}
 const movementsOf = (shopId: string) =>
   admin<{ kind: string; amount_satang: string; reason: string; note: string | null }>(
     `SELECT kind, amount_satang::text, reason, note FROM pos.cash_movements

@@ -306,6 +306,26 @@ it('PUBLIC ไม่ได้สิทธิ์ที่ระบบไม่ไ
 });
 
 describe('withShop', () => {
+  it('withShopSnapshot เห็นข้อมูล ณ เวลาเดียวกันทุกคำสั่ง และเขียนไม่ได้', async () => {
+    const app = open('pos_app');
+    const name = 'SELECT name FROM pos.shops';
+    const { rows: before } = await app.withShop(cafeId, (tx) => tx.query(name));
+    await app.withShopSnapshot(cafeId, async (tx) => {
+      expect((await tx.query(name)).rows).toEqual(before);
+      await queryAs('pos', 'pos', `UPDATE pos.shops SET name = name || '!' WHERE id = $1`, [
+        cafeId,
+      ]);
+      expect((await tx.query(name)).rows).toEqual(before);
+    });
+    await queryAs('pos', 'pos', 'UPDATE pos.shops SET name = $2 WHERE id = $1', [
+      cafeId,
+      before[0]?.name,
+    ]);
+    await expect(
+      app.withShopSnapshot(cafeId, (tx) => tx.query(`UPDATE pos.shops SET name = 'x'`)),
+    ).rejects.toThrow('read-only');
+  });
+
   // การเชื่อมต่อเดียวบังคับให้ทุกคำขอใช้ซ้ำกัน ถ้ารหัสร้านค้างจะเห็นทันที
   const pool = new Pool({ connectionString: databaseUrl('pos_app'), max: 1 });
   pool.on('error', () => {});

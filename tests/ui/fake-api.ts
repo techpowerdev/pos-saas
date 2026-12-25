@@ -23,6 +23,8 @@ import {
   type Register,
   type SalesReport,
   type ServerBill,
+  type ShiftDetail,
+  type ShiftList,
   type ShopPromptpay,
   type ShopSettings,
   type ShopSetup,
@@ -115,6 +117,8 @@ export class FakeApi {
   readonly reportQueries: Record<string, string>[] = [];
   /** `null` คือตอบว่าไม่พบ ใช้กับชุดทดสอบที่ไม่ได้ดูรายงาน */
   salesReport: ((query: Record<string, string>) => SalesReport) | null = null;
+  shiftList: ((query: Record<string, string>) => ShiftList) | null = null;
+  readonly shiftDetails = new Map<string, ShiftDetail>();
   /** บิลที่เครื่องค้นได้ด้วยเลขเต็ม */
   readonly bills = new Map<string, ServerBill>();
   /** เวลาเซิร์ฟเวอร์นำหน้านาฬิกาเครื่องเท่านี้ */
@@ -655,6 +659,15 @@ export class FakeApi {
       this.reportQueries.push(Object.fromEntries(query));
       const report = this.salesReport?.(Object.fromEntries(query));
       return report ? { json: report } : FakeApi.refuse(404, 'not_found', path);
+    }
+    if (path === 'GET /v1/reports/shifts') {
+      this.reportQueries.push(Object.fromEntries(query));
+      const list = this.shiftList?.(Object.fromEntries(query));
+      return list ? { json: list } : FakeApi.refuse(404, 'not_found', path);
+    }
+    if (path.startsWith('GET /v1/reports/shifts/')) {
+      const detail = this.shiftDetails.get(path.slice('GET /v1/reports/shifts/'.length));
+      return detail ? { json: detail } : FakeApi.refuse(404, 'shift_not_found', 'ไม่พบกะนี้');
     }
     if (path === 'GET /v1/audit-logs') {
       this.auditQuery = Object.fromEntries(query);
