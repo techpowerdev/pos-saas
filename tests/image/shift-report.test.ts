@@ -206,6 +206,8 @@ it('สองจุดคิดเงินแยกกะกัน และ 92
   const shop = await helpers.openShop();
   const productId = await addProduct(shop.shopId);
   const big = await prepareTill(shop, productId);
+  // สถิติเก่ากว่าข้อมูลจริงมาก เป็นกรณีที่แผนของคำสั่งช้าที่สุด
+  await admin('ANALYZE');
   await admin(
     `INSERT INTO pos.shifts (shop_id, id, register_id, device_id, opened_by, opened_at, opening_float_satang)
      SELECT $1, gen_random_uuid(), $2, $3, $4, now() - n * interval '12 hours', 100000

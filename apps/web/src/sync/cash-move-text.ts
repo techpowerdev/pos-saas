@@ -16,10 +16,14 @@ export const CASH_REASON_LABELS: Record<CashReason, string> = {
 };
 const REASON_NAMES: Readonly<Record<string, string>> = CASH_REASON_LABELS;
 
-/** เช่น "เงินออก: ซื้อของ" หรือ "เงินออก: อื่น ๆ (ค่าส่งของ)" แอปรุ่นเก่าอาจเจอเหตุผลใหม่ */
-export function cashMoveTitle(move: { kind: CashMoveKind; reason: string; note: string | null }) {
-  const reason = Object.hasOwn(REASON_NAMES, move.reason) ? REASON_NAMES[move.reason] : 'อื่น ๆ';
-  return `${CASH_KIND_NAMES[move.kind]}: ${reason}${move.note ? ` (${move.note})` : ''}`;
+/** เช่น "ซื้อของ" หรือ "อื่น ๆ (ค่าส่งของ)" แอปรุ่นเก่าอาจเจอเหตุผลใหม่ */
+export function cashReasonText({ reason, note }: { reason: string; note: string | null }) {
+  const name = Object.hasOwn(REASON_NAMES, reason) ? REASON_NAMES[reason] : 'อื่น ๆ';
+  return `${name}${note ? ` (${note})` : ''}`;
 }
+
+/** เช่น "เงินออก: ซื้อของ" */
+export const cashMoveTitle = (move: { kind: CashMoveKind; reason: string; note: string | null }) =>
+  `${CASH_KIND_NAMES[move.kind]}: ${cashReasonText(move)}`;
 
 export const AFTER_COUNT_TEXT = 'บันทึกหลังเห็นผลการนับ';

@@ -1,16 +1,7 @@
-import { cashDifference, type ShiftDifferenceReason } from '@pos/core';
+import { cashDifference } from '@pos/core';
 import { formatBaht } from '../platform/index.ts';
 import type { ShiftReport } from '../sync/index.ts';
 import styles from './shift.module.css';
-
-export const REASON_LABELS: Record<ShiftDifferenceReason, string> = {
-  wrong_change: 'ทอนผิด',
-  unrecorded_payout: 'ลืมบันทึกเงินออก',
-  miscount: 'นับผิด',
-  unknown: 'ไม่ทราบสาเหตุ',
-};
-/** ใช้กับข้อมูลจากเซิร์ฟเวอร์ แอปรุ่นเก่าอาจเจอสาเหตุใหม่ */
-export const SHIFT_REASON_NAMES: Readonly<Record<string, string>> = REASON_LABELS;
 
 type LineProps = { label: string; value: string; tone?: 'total' | 'bad' };
 

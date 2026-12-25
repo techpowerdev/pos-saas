@@ -10,6 +10,7 @@ export {
   type ShopTransaction,
 } from './database.ts';
 export { AppError, registerErrorHandlers } from './errors.ts';
+export { gzipReply } from './gzip.ts';
 export { registerHealthRoutes } from './health.ts';
 export { registerJsonFormat } from './json-format.ts';
 export { loggerOptions } from './logger.ts';

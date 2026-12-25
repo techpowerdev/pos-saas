@@ -18,11 +18,13 @@ import {
   TextField,
 } from '../platform/index.ts';
 import { type OwnerConnection, timeText } from '../sync/index.ts';
+import { ExportPanel } from './export-panel.tsx';
 import { ReportStatus } from './report-status.tsx';
 import styles from './sales-report.module.css';
 import { SalesReportBody } from './sales-report-body.tsx';
 import { ShiftDetailPage } from './shift-detail-page.tsx';
 import { ShiftListBody } from './shift-list-body.tsx';
+import { useExport } from './use-export.ts';
 import { useReport } from './use-report.ts';
 
 type View = 'sales' | 'shifts';
@@ -65,6 +67,16 @@ export function ReportPage({ connection }: { connection: OwnerConnection }) {
   });
   const shown = view === 'sales' ? sales : shifts;
   const { report, reload } = shown;
+  const exporting = useExport(connection, query);
+  const refresh = () => {
+    exporting.discard();
+    reload();
+  };
+  const changeView = (next: View) => {
+    // สลับหน้าแล้วยอดโหลดใหม่ แต่ไฟล์ที่กำลังทำเพิ่งเริ่ม จึงให้ทำต่อ
+    if (next !== view && exporting.state.name !== 'working') exporting.discard();
+    setView(next);
+  };
 
   /** กลับจากกะแล้วเห็นแถวเดิม รายการยังอยู่จึงไม่ต้องโหลดใหม่ */
   const listScroll = useRef(0);
@@ -96,7 +108,7 @@ export function ReportPage({ connection }: { connection: OwnerConnection }) {
   return (
     <div className={styles.page}>
       <h1>รายงาน</h1>
-      <ChoiceGroup label="รายงาน" hideLabel options={VIEWS} value={view} onChange={setView} />
+      <ChoiceGroup label="รายงาน" hideLabel options={VIEWS} value={view} onChange={changeView} />
       <ChoiceGroup label="ช่วงเวลา" hideLabel options={CHOICES} value={choice} onChange={choose} />
       {!query && (
         <RangeForm
@@ -114,9 +126,17 @@ export function ReportPage({ connection }: { connection: OwnerConnection }) {
             <h2>{rangeText(report)}</h2>
             <p className={styles.detail}>ข้อมูลถึง {timeText(report.readAt, report.readAt)}</p>
           </div>
-          <Button onClick={reload}>อัปเดตยอด</Button>
+          <Button onClick={refresh}>อัปเดตยอด</Button>
           {choice === 'custom' && <Button onClick={() => choose('custom')}>เปลี่ยนช่วงวันที่</Button>}
         </div>
+      )}
+      {report && (
+        <ExportPanel
+          state={exporting.state}
+          range={{ from: report.from, to: report.to }}
+          onStart={exporting.start}
+          onShare={exporting.share}
+        />
       )}
       {sales.report && <SalesReportBody report={sales.report} />}
       {shifts.report && <ShiftListBody list={shifts.report} onOpen={showShift} />}

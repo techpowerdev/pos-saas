@@ -1,3 +1,4 @@
+export * from './sales-export-contract.ts';
 export * from './sales-report.ts';
 export * from './sales-report-contract.ts';
 export {

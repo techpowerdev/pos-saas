@@ -21,6 +21,7 @@ import {
   type QuarantineDetail,
   type QuarantineResult,
   type Register,
+  type ReportRange,
   type SalesReport,
   type ServerBill,
   type ShiftDetail,
@@ -48,6 +49,7 @@ import {
 } from '@pos/core';
 import type { BrowserContext, Route } from 'playwright';
 import { FakeMembership } from './fake-membership.ts';
+import { salesExport } from './sales-export.ts';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 export const smsCode = '482915';
@@ -126,6 +128,7 @@ export class FakeApi {
   salesReport: ((query: Record<string, string>) => SalesReport) | null = null;
   shiftList: ((query: Record<string, string>) => ShiftList) | null = null;
   readonly shiftDetails = new Map<string, ShiftDetail>();
+  readonly exportQueries: ReportRange[] = [];
   /** บิลที่เครื่องค้นได้ด้วยเลขเต็ม */
   readonly bills = new Map<string, ServerBill>();
   /** เวลาเซิร์ฟเวอร์นำหน้านาฬิกาเครื่องเท่านี้ */
@@ -726,6 +729,11 @@ export class FakeApi {
       this.reportQueries.push(Object.fromEntries(query));
       const report = this.salesReport?.(Object.fromEntries(query));
       return report ? { json: report } : FakeApi.refuse(404, 'not_found', path);
+    }
+    if (path === 'GET /v1/reports/export') {
+      const { from = '', to = '' } = Object.fromEntries(query);
+      this.exportQueries.push({ from, to });
+      return { json: salesExport(from, to) };
     }
     if (path === 'GET /v1/reports/shifts') {
       this.reportQueries.push(Object.fromEntries(query));

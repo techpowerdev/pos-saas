@@ -1,7 +1,8 @@
 import type { PaymentAmount } from '@pos/core';
 import { Button, Card, formatBaht, formatQuantity } from '../platform/index.ts';
 import { type ClosedShift, type OwnerApproval, timeText } from '../sync/index.ts';
-import { CashLines, differenceOf, Line, REASON_LABELS } from './cash-lines.tsx';
+import { CashLines, differenceOf, Line } from './cash-lines.tsx';
+import { REASON_LABELS } from './reason-names.ts';
 import styles from './shift.module.css';
 import { MovementsCard, RefundsCard, SalesCard } from './shift-cards.tsx';
 

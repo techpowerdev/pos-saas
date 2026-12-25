@@ -1,5 +1,6 @@
 import { correction, generate } from 'lean-qr';
 import { useMemo } from 'react';
+import { saveFile } from '../save-file.ts';
 import styles from './qr-code.module.css';
 
 /** ขอบว่างรอบภาพที่มาตรฐานกำหนด หน่วยเป็นจุดของ QR ถ้าแคบกว่านี้บางแอปหาภาพไม่เจอ */
@@ -22,27 +23,11 @@ export async function saveQrImage(text: string, name: string): Promise<void> {
     pad: QUIET_ZONE,
     scale: IMAGE_DOT_PX,
   });
+  const bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (char) =>
+    char.charCodeAt(0),
+  );
   // iPhone เก็บไฟล์ที่ดาวน์โหลดไว้นอกคลังภาพ แอปธนาคารจึงหาไม่เจอ ต้องบันทึกจากเมนูแชร์
-  if (
-    /iPhone|iPad/.test(navigator.userAgent) ||
-    (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent))
-  ) {
-    const bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (char) =>
-      char.charCodeAt(0),
-    );
-    const files = [new File([bytes], name, { type: 'image/png' })];
-    if (navigator.canShare?.({ files })) {
-      await navigator.share({ files }).catch((error: unknown) => {
-        // ปิดเมนูแชร์เองไม่ใช่ข้อผิดพลาด
-        if (!(error instanceof DOMException && error.name === 'AbortError')) throw error;
-      });
-      return;
-    }
-  }
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  link.click();
+  await saveFile(new File([bytes], name, { type: 'image/png' }));
 }
 
 /** ดำบนขาวเสมอ ตั้งความกว้างด้วย `--qr-size` ที่ชิ้นส่วนที่ครอบ */

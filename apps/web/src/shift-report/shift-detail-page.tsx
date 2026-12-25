@@ -7,10 +7,11 @@ import {
 import { Card, formatBaht, IconButton, Notice } from '../platform/index.ts';
 import { type OwnerConnection, timeText } from '../sync/index.ts';
 import { DrawerLines, Line } from './cash-lines.tsx';
+import { shiftReasonText } from './reason-names.ts';
 import { ReportStatus } from './report-status.tsx';
 import styles from './shift.module.css';
 import { MovementsCard, RefundsCard, SalesCard } from './shift-cards.tsx';
-import { countedText, reasonText, resultText, shiftTimeText } from './shift-text.ts';
+import { countedText, resultText, shiftTimeText } from './shift-text.ts';
 import { useReport } from './use-report.ts';
 
 type ShiftDetailPageProps = {
@@ -119,7 +120,7 @@ function CashCard({ shift }: { shift: ShiftSummary }) {
   const { closing, serverExpectedSatang } = shift;
   const missing = missingFromServer(shift);
   const result = resultText(closing);
-  const notes = [reasonText(closing), countedText(closing)];
+  const notes = [shiftReasonText(closing?.reason ?? null), countedText(closing)];
   return (
     <Card>
       <h2>เงินสดในลิ้นชัก</h2>

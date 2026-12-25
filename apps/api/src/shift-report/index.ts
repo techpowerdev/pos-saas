@@ -1,4 +1,5 @@
 import {
+  type SalesExport,
   type SalesReport,
   type ShiftDetail,
   type ShiftList,
@@ -7,7 +8,8 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ownerOf, parse, parseQuery } from '../account/index.ts';
-import type { Database } from '../platform/index.ts';
+import { type Database, gzipReply } from '../platform/index.ts';
+import { readSalesExport } from './sales-export.ts';
 import { readSalesReport } from './sales-report.ts';
 import { readShiftDetail, readShiftList } from './shift-report.ts';
 
@@ -19,6 +21,16 @@ export function registerReports(app: FastifyInstance, database: Database): void 
     { config: { access: 'owner' } },
     async (request): Promise<SalesReport> =>
       readSalesReport(
+        database,
+        ownerOf(request).shopId,
+        parseQuery(salesReportQuerySchema, request.query),
+      ),
+  );
+  app.get(
+    '/v1/reports/export',
+    { config: { access: 'owner' }, onSend: gzipReply },
+    async (request): Promise<SalesExport> =>
+      readSalesExport(
         database,
         ownerOf(request).shopId,
         parseQuery(salesReportQuerySchema, request.query),

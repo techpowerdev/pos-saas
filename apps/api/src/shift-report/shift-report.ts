@@ -2,13 +2,14 @@ import {
   cashDifference,
   expectedCash,
   formatDocumentNo,
+  type ReportRange,
   type SalesReportQuery,
   type ShiftDetail,
   type ShiftList,
   type ShiftSummary,
 } from '@pos/core';
 import { AppError, type Database, type ShopTransaction } from '../platform/index.ts';
-import { readReportScope } from './report-range.ts';
+import { perRow, readReportScope } from './report-range.ts';
 
 /** กะเป็นของวันที่ขาย ณ เวลาเปิด ใช้กฎเดียวกับ `businessDate` ใน core */
 const OPENED_ON = '((s.opened_at - shop.day_cutover::interval) AT TIME ZONE shop.timezone)::date';
@@ -33,7 +34,7 @@ const shiftsSql = (condition: typeof IN_RANGE | typeof BY_ID) => `
     SELECT shift_id, json_agg(json_build_object('method', method, 'amountSatang', amount)
                               ORDER BY amount DESC, method) AS payments
     FROM (SELECT b.shift_id, p.method, sum(p.amount_satang) AS amount
-          FROM bills b JOIN pos.payments p ON p.shop_id = $1 AND p.order_id = b.id
+          FROM bills b ${perRow('pos.payments p WHERE p.shop_id = $1 AND p.order_id = b.id', 'p')}
           GROUP BY 1, 2) m
     GROUP BY 1
   ), refunded AS (
@@ -127,6 +128,9 @@ function summarize({ amounts, closedAt, closing, counting, ...row }: ShiftRow): 
   };
 }
 
+export const readShiftsInRange = (tx: ShopTransaction, shopId: string, range: ReportRange) =>
+  readShifts(tx, IN_RANGE, [shopId, range.from, range.to]);
+
 async function readShifts(
   tx: ShopTransaction,
   condition: typeof IN_RANGE | typeof BY_ID,
@@ -143,7 +147,7 @@ export function readShiftList(
 ): Promise<ShiftList> {
   return database.withShopSnapshot(shopId, async (tx) => {
     const { range, readAt } = await readReportScope(tx, shopId, query);
-    const shifts = await readShifts(tx, IN_RANGE, [shopId, range.from, range.to]);
+    const shifts = await readShiftsInRange(tx, shopId, range);
     const { rows } = await tx.query<{ count: number; oldest: Date | null }>(
       `SELECT count(*)::int AS count, min(s.opened_at) AS oldest
        FROM pos.shifts s JOIN pos.shops shop ON shop.id = s.shop_id
@@ -164,14 +168,20 @@ export function readShiftList(
   });
 }
 
-type RefundRow = Omit<ShiftDetail['refunds'][number], 'documentNo' | 'receiptNo' | 'refundedAt'> & {
+export type DocumentNo = { prefix: string; docNo: number };
+type RefundRow = Pick<ShiftDetail['refunds'][number], 'id' | 'staffName' | 'approverName'> & {
   refundedAt: Date;
-  slip: { prefix: string; docNo: number };
-  receipt: { prefix: string; docNo: number };
+  slip: DocumentNo;
+  receipt: DocumentNo;
+  /** อยู่ใน JSON เพราะ pg ส่ง bigint มาเป็นข้อความ */
+  detail: Pick<ShiftDetail['refunds'][number], 'method' | 'reason' | 'totalSatang'>;
 };
-type MovementRow = Omit<ShiftDetail['movements'][number], 'at'> & { at: Date };
+type MovementRow = Pick<ShiftDetail['movements'][number], 'id' | 'staffName' | 'afterCount'> & {
+  at: Date;
+  detail: Pick<ShiftDetail['movements'][number], 'kind' | 'amountSatang' | 'reason' | 'note'>;
+};
 
-const documentNo = ({ prefix, docNo }: RefundRow['slip']) => formatDocumentNo(prefix, docNo);
+export const documentNo = ({ prefix, docNo }: DocumentNo) => formatDocumentNo(prefix, docNo);
 
 export function readShiftDetail(
   database: Database,
@@ -183,8 +193,10 @@ export function readShiftDetail(
     const [shift] = await readShifts(tx, BY_ID, [shopId, shiftId]);
     if (!shift) throw new AppError(404, 'shift_not_found', 'ไม่พบกะนี้');
     const { rows: refunds } = await tx.query<RefundRow>(
-      `SELECT r.id, r.refunded_at AS "refundedAt", r.method, r.reason,
-         r.total_satang::int AS "totalSatang", st.name AS "staffName", ap.name AS "approverName",
+      `SELECT r.id, r.refunded_at AS "refundedAt",
+         json_build_object('method', r.method, 'reason', r.reason,
+                           'totalSatang', r.total_satang) AS detail,
+         st.name AS "staffName", ap.name AS "approverName",
          json_build_object('prefix', ss.prefix, 'docNo', sd.doc_no) AS slip,
          json_build_object('prefix', bs.prefix, 'docNo', bd.doc_no) AS receipt
        FROM pos.refunds r
@@ -201,8 +213,9 @@ export function readShiftDetail(
       [shopId, shiftId],
     );
     const { rows: movements } = await tx.query<MovementRow>(
-      `SELECT m.id, m.occurred_at AS at, m.kind, m.amount_satang::int AS "amountSatang", m.reason,
-         m.note, st.name AS "staffName",
+      `SELECT m.id, m.occurred_at AS at, st.name AS "staffName",
+         json_build_object('kind', m.kind, 'amountSatang', m.amount_satang,
+                           'reason', m.reason, 'note', m.note) AS detail,
          EXISTS (SELECT 1 FROM pos.audit_logs a
                  WHERE a.shop_id = $1 AND a.occurred_at = m.occurred_at AND a.entity_id = m.id
                    AND (a.after ->> 'after_count')::boolean) AS "afterCount"
@@ -214,13 +227,18 @@ export function readShiftDetail(
     return {
       readAt,
       shift,
-      refunds: refunds.map(({ slip, receipt, refundedAt, ...refund }) => ({
+      refunds: refunds.map(({ slip, receipt, refundedAt, detail, ...refund }) => ({
         ...refund,
+        ...detail,
         refundedAt: refundedAt.toISOString(),
         documentNo: documentNo(slip),
         receiptNo: documentNo(receipt),
       })),
-      movements: movements.map((movement) => ({ ...movement, at: movement.at.toISOString() })),
+      movements: movements.map(({ at, detail, ...movement }) => ({
+        ...movement,
+        ...detail,
+        at: at.toISOString(),
+      })),
     };
   });
 }
