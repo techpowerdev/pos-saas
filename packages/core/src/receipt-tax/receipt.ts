@@ -17,7 +17,11 @@ export type DocumentHeader = {
 };
 
 /** สิ่งที่ใบเสร็จต้องรู้ ยอดทุกช่องมาจากบิลที่บันทึกแล้ว */
-export type ReceiptSource = DocumentHeader & { order: OrderCreate };
+export type ReceiptSource = DocumentHeader & {
+  order: OrderCreate;
+  /** บิลทดสอบ ต้องใช้เป็นหลักฐานไม่ได้ */
+  isPractice: boolean;
+};
 
 /** บอกหน้าที่ของบรรทัด ขนาดตัวหนังสือเป็นเรื่องของตัววาด */
 export type ReceiptStyle =
@@ -64,6 +68,23 @@ export function headerLines(
     ...(register || staff
       ? [{ style: 'info' as const, text: register || '', ...(staff && { value: staff }) }]
       : []),
+    { style: 'rule' },
+  ];
+}
+
+/** ไม่มีเลขบิล ข้อมูลผู้เสียภาษี และคำว่าใบเสร็จรับเงิน */
+function practiceHeaderLines(source: ReceiptSource): ReceiptLine[] {
+  const { order, shopName, timeZone, staffName } = source;
+  return [
+    { style: 'shop', text: shopName },
+    { style: 'title', text: 'บิลทดสอบ' },
+    { style: 'note', text: 'ไม่ใช่หลักฐานรับเงิน' },
+    { style: 'rule' },
+    {
+      style: 'info',
+      text: momentText(new Date(order.soldAt), timeZone),
+      ...(staffName && { value: `โดย ${staffName}` }),
+    },
     { style: 'rule' },
   ];
 }
@@ -134,19 +155,20 @@ function totalLines(order: OrderCreate): ReceiptLine[] {
 
 /** เนื้อหาใบเสร็จตามลำดับบนกระดาษ ไม่คิดเงินใหม่ และไม่รู้ว่าจะแสดงบนจอหรือพิมพ์ */
 export function composeReceipt(source: ReceiptSource): ReceiptLine[] {
-  const { order } = source;
+  const { order, isPractice } = source;
   // ใบกำกับภาษีต้องมีรายการมากกว่านี้ ถ้าปล่อยผ่านจะได้ใบที่ชื่อไม่ตรงกับเลข
   if (order.document.docType !== 'receipt') {
     throw new RangeError(`ยังจัดหน้าเอกสารชนิด ${order.document.docType} ไม่ได้`);
   }
   return [
-    ...headerLines(source, { title: 'ใบเสร็จรับเงิน', at: order.soldAt }),
+    ...(isPractice
+      ? practiceHeaderLines(source)
+      : headerLines(source, { title: 'ใบเสร็จรับเงิน', at: order.soldAt })),
     ...queueLines(order),
     ...order.lines.flatMap(itemLines),
     { style: 'rule' },
     ...totalLines(order),
-    { style: 'rule' },
-    { style: 'note', text: FOOTER },
+    ...(isPractice ? [] : ([{ style: 'rule' }, { style: 'note', text: FOOTER }] as const)),
   ];
 }
 

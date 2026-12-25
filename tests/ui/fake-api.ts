@@ -211,6 +211,9 @@ export class FakeApi {
       categories: changed(categories),
       products: changed(products),
       productBarcodes: changed(productBarcodes),
+      modifierGroups: changed(this.shopData.modifierGroups),
+      modifiers: changed(this.shopData.modifiers),
+      productModifierGroups: changed(this.shopData.productModifierGroups),
     };
     return reply({ json: page });
   }

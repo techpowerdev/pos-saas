@@ -72,6 +72,7 @@ function sourceOf(
     taxProfile: { legalName: null, taxId: null, address: null },
     registerCode: '01',
     staffName: 'ฝน',
+    isPractice: false,
   };
 }
 const goods = (baht: number, qtyMilli = 1000) => ({
@@ -209,4 +210,25 @@ it('ไม่จัดหน้าใบกำกับภาษีเป็น�
   const source = sourceOf({ lines: [goods(10)] });
   source.order.document.docType = 'tax_abbreviated';
   expect(() => composeReceipt(source)).toThrow(RangeError);
+});
+
+it('บิลทดสอบไม่มีเลขบิล ข้อมูลผู้เสียภาษี และคำที่ทำให้ใช้เป็นหลักฐานได้', () => {
+  const source: ReceiptSource = {
+    ...sourceOf(
+      { lines: [goods(65)], vatRateBp: 700 },
+      { items: [{ name: 'ลาเต้เย็น' }], payments: [['cash', 65, 100]] },
+    ),
+    taxProfile: { legalName: 'บริษัทสมมติ', taxId: '0000000000001', address: '99/9 ถนนสมมติ' },
+    isPractice: true,
+  };
+  expect(textOf(source)).toEqual([
+    'ร้านสมมติ',
+    'บิลทดสอบ',
+    'ไม่ใช่หลักฐานรับเงิน',
+    '24/12/2569 17:34 โดย ฝน',
+    '1 ลาเต้เย็น 65.00',
+    'รวม 65.00',
+    'เงินสด 100.00',
+    'เงินทอน 35.00',
+  ]);
 });

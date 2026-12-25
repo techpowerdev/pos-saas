@@ -4,7 +4,7 @@ import type { CatalogStart } from '../catalog/index.ts';
 import { Button, Notice, useLeaveGuard } from '../platform/index.ts';
 import { SaleScreen, type Seller as SaleSeller } from '../selling/index.ts';
 import { BillsScreen, ShiftScreen } from '../shift-report/index.ts';
-import { SyncPill, startSync } from '../sync/index.ts';
+import { removeLeftPractice, SyncPill, startSync } from '../sync/index.ts';
 import styles from './account.module.css';
 import { ApiError, api, messageOf } from './api.ts';
 import { CatalogTab, type OwnerSignIn, StockTab } from './catalog-tab.tsx';
@@ -19,6 +19,7 @@ import { MembershipPage } from './membership-page.tsx';
 import { OperatorPage } from './operator-page.tsx';
 import { useOwnerApproval } from './owner-approval.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
+import { PracticePage } from './practice-page.tsx';
 import { PromptpayPage } from './promptpay-page.tsx';
 import { QuarantineTab, useQuarantineCount } from './quarantine-tab.tsx';
 import { ReportTab } from './report-tab.tsx';
@@ -90,6 +91,8 @@ export function AccountApp() {
   const start = useCallback(() => load(false), [load]);
   useEffect(() => {
     start();
+    // ค้างไว้ก็ไม่กระทบการขาย ลองลบใหม่ตอนเริ่มลองครั้งถัดไป
+    removeLeftPractice().catch(() => {});
   }, [start]);
 
   const signOut = async () => {
@@ -459,6 +462,18 @@ function OwnerPages(props: OwnerPagesProps) {
     ['membership', 'ค่าสมาชิก'],
   ];
   const renew = () => leave(() => setTab('membership'));
+  const [isPractising, setIsPractising] = useState(false);
+  if (isPractising && props.sellerId) {
+    return (
+      <PracticePage
+        title={title}
+        sellerId={props.sellerId}
+        discountCapBp={props.discountCapBp}
+        onEnd={() => setIsPractising(false)}
+      />
+    );
+  }
+  const practise = props.sellerId ? () => setIsPractising(true) : null;
   return (
     <Page
       title={title}
@@ -492,7 +507,7 @@ function OwnerPages(props: OwnerPagesProps) {
           setup={setup}
           error={error}
           onRetry={load}
-          canSell={props.sellerId !== null}
+          onPractise={practise}
           onAddProducts={(start) => {
             setCatalogStart(start);
             setTab('catalog');
@@ -531,7 +546,9 @@ function OwnerPages(props: OwnerPagesProps) {
       )}
       {tab === 'staff' && <StaffPage onEnded={onEnded} onChanged={onStaffChanged} />}
       {tab === 'promptpay' && <PromptpayPage onEnded={onEnded} />}
-      {tab === 'shop' && <ShopPage onEnded={onEnded} onChanged={onStaffChanged} />}
+      {tab === 'shop' && (
+        <ShopPage onEnded={onEnded} onChanged={onStaffChanged} onPractise={practise} />
+      )}
       {tab === 'membership' && online && <MembershipPage onEnded={onEnded} />}
       {tab === 'membership' && !online && props.onSignInToRenew && (
         <OfflineMembershipPage onSignIn={props.onSignInToRenew} />

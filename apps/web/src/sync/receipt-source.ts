@@ -49,7 +49,8 @@ export const readReceiptSource = (database: DeviceDatabase, opId: string): Promi
     if (!order) throw new LocalError('invalid_data');
     const { staffId, document } = order;
     const { taxProfileId } = document;
-    return { ...(await readHeader(database, { operation, taxProfileId, staffId })), order };
+    const header = await readHeader(database, { operation, taxProfileId, staffId });
+    return { ...header, order, isPractice: database.isPractice };
   });
 
 /** ข้อมูลบนใบคืนเงิน ใช้ได้แม้บิลเดิมถูกล้างจากเครื่องแล้ว */

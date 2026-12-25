@@ -2,7 +2,7 @@ import type { ShopSetup } from '@pos/core';
 import { STARTER_MENU } from '@pos/core';
 import { type ReactNode, useState } from 'react';
 import type { CatalogStart } from '../catalog/index.ts';
-import { Button, Card, Icon, Notice } from '../platform/index.ts';
+import { Button, Card, Icon, ignoreRepeatTap, Notice } from '../platform/index.ts';
 import styles from './account.module.css';
 import { Choice } from './choice.tsx';
 
@@ -10,8 +10,8 @@ type SetupPageProps = {
   setup: ShopSetup | null;
   error: string | null;
   onRetry: () => void;
-  /** เครื่องนี้เป็นเครื่องขาย */
-  canSell: boolean;
+  /** เปิดการลองขาย `null` คือไม่ได้อยู่บนเครื่องขาย */
+  onPractise: (() => void) | null;
   onAddProducts: (start: CatalogStart) => void;
   onOpen: (tab: 'sale' | 'devices' | 'shop' | 'promptpay' | 'staff') => void;
 };
@@ -36,7 +36,7 @@ export function SetupPage({ setup, error, onRetry, ...actions }: SetupPageProps)
   return setup.productCount === 0 ? (
     <ChooseProducts isCafe={setup.businessType === 'cafe'} onNext={actions.onAddProducts} />
   ) : (
-    <SetupList setup={setup} canSell={actions.canSell} onOpen={actions.onOpen} />
+    <SetupList setup={setup} onPractise={actions.onPractise} onOpen={actions.onOpen} />
   );
 }
 
@@ -80,22 +80,24 @@ function ChooseProducts({ isCafe, onNext }: ChooseProductsProps) {
   );
 }
 
-type SetupListProps = Pick<SetupPageProps, 'canSell' | 'onOpen'> & { setup: ShopSetup };
+type SetupListProps = Pick<SetupPageProps, 'onPractise' | 'onOpen'> & { setup: ShopSetup };
 
-function SetupList({ setup, canSell, onOpen }: SetupListProps) {
+function SetupList({ setup, onPractise, onOpen }: SetupListProps) {
   const { productCount, hasDevice, hasTaxId, hasPromptpay, staffCount } = setup;
   return (
     <>
       <h1>{hasDevice ? 'พร้อมขายแล้ว' : 'เหลือจับคู่เครื่องขาย'}</h1>
       <p className={styles.detail}>
-        {hasDevice ? 'เรื่องที่ข้ามได้ ทำทีหลังได้จากแท็บด้านบน' : 'ใช้มือถือหรือแท็บเล็ตเครื่องไหนขายก็ได้'}
+        {onPractise && 'ลองขายหนึ่งบิลก่อนได้ บิลนี้ไม่นับในยอดขาย'}
+        {!onPractise && hasDevice && 'เรื่องที่ข้ามได้ ทำทีหลังได้จากแท็บด้านบน'}
+        {!hasDevice && 'ใช้มือถือหรือแท็บเล็ตเครื่องไหนขายก็ได้'}
       </p>
       <Card>
         <ul className={styles.setup}>
           <Row title="สินค้า" detail={`${productCount.toLocaleString('en')} รายการ`} />
           <Row
             title="เครื่องขาย"
-            detail={canSell ? 'เครื่องนี้' : hasDevice ? 'จับคู่แล้ว' : 'ยังไม่ได้จับคู่'}
+            detail={onPractise ? 'เครื่องนี้' : hasDevice ? 'จับคู่แล้ว' : 'ยังไม่ได้จับคู่'}
             action={!hasDevice && <Button onClick={() => onOpen('devices')}>จับคู่</Button>}
           />
           <Row
@@ -133,12 +135,23 @@ function SetupList({ setup, canSell, onOpen }: SetupListProps) {
           />
         </ul>
       </Card>
-      {canSell && (
-        <Button variant="next" onClick={() => onOpen('sale')}>
-          เริ่มขาย
-        </Button>
+      {onPractise && (
+        <>
+          <Button
+            variant="next"
+            onClick={({ nativeEvent }) => {
+              ignoreRepeatTap(nativeEvent);
+              onPractise();
+            }}
+          >
+            ลองขายบิลทดสอบ
+          </Button>
+          <Button onClick={() => onOpen('sale')}>เริ่มขายจริง</Button>
+        </>
       )}
-      {!canSell && hasDevice && <Notice icon="sale">เปิดแอปที่เครื่องขายแล้วใส่ PIN เพื่อเริ่มขาย</Notice>}
+      {!onPractise && hasDevice && (
+        <Notice icon="sale">เปิดแอปที่เครื่องขายแล้วใส่ PIN เจ้าของ เพื่อลองขายหรือเริ่มขาย</Notice>
+      )}
     </>
   );
 }

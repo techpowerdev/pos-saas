@@ -53,7 +53,8 @@ type ReceiptDialogProps = {
 /** ดูเอกสารที่บันทึกแล้ว เปิดไม่ได้ก็ไม่กระทบบิลหรือการคืนเงิน */
 export function ReceiptDialog(props: ReceiptDialogProps) {
   const { database, kind = 'receipt', opId, wasScanned = false, onClose } = props;
-  const { title, failed } = DOCUMENTS[kind];
+  const { failed } = DOCUMENTS[kind];
+  const title = database.isPractice ? 'บิลทดสอบ' : DOCUMENTS[kind].title;
   const [paper, setPaper] = useState<Paper>('58');
   const [drawn, setDrawn] = useState<Drawn | 'failed' | null>(null);
   const [attempt, setAttempt] = useState(0);
