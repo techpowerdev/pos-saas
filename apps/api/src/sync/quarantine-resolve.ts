@@ -86,7 +86,8 @@ async function releaseWaiting(
       `SELECT o.op_id, EXISTS (
          SELECT 1 FROM regexp_matches(lower(q.payload::text),
            '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', 'g') AS found (id)
-         WHERE found.id[1]::uuid = ANY ($2::uuid[])) AS is_related
+         WHERE found.id[1]::uuid = ANY ($2::uuid[]))
+         OR q.entity_id = ANY ($2::uuid[]) AS is_related
        FROM pos.sync_quarantine q JOIN pos.sync_ops o USING (shop_id, op_id)
        WHERE q.shop_id = $1 AND q.resolved_at IS NULL AND q.error_code = 'missing_reference'
        ORDER BY is_related DESC, q.checked_at NULLS FIRST, o.received_at, o.op_id`,

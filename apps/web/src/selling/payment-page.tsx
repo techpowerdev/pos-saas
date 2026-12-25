@@ -27,7 +27,7 @@ import sale from './sale.module.css';
 import { addCash, CASH_BAHT, exactTender, NO_TENDER, typeBaht } from './tender.ts';
 import type { CheckoutState } from './use-checkout.ts';
 
-const METHOD_NAMES = { cash: 'เงินสด', promptpay: 'พร้อมเพย์', transfer: 'โอน', card: 'บัตร' };
+export const METHOD_NAMES = { cash: 'เงินสด', promptpay: 'พร้อมเพย์', transfer: 'โอน', card: 'บัตร' };
 type Method = PaymentAmount['method'];
 const METHODS = (['cash', 'promptpay', 'transfer', 'card'] as const).map((value) => ({
   value,

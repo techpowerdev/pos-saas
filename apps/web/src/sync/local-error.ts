@@ -10,6 +10,7 @@ export type LocalErrorCode =
   | 'tab_replaced'
   | 'too_many_held_bills'
   | 'cart_has_payments'
+  | 'bills_left'
   | 'invalid_data'
   | 'wrong_shop'
   | 'wrong_device'

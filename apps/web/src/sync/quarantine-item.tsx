@@ -6,6 +6,7 @@ import {
   type QuarantineDetail,
   type QuarantinedItem,
   type ResolveQuarantine,
+  shiftCloseSchema,
   shiftOpenSchema,
   waivedCodes,
 } from '@pos/core';
@@ -151,7 +152,9 @@ export function QuarantineItem(props: QuarantineItemProps) {
   const isBill = item.type === 'order.create';
   const order = isBill ? orderCreateSchema.safeParse(payload).data : undefined;
   const shift = item.type === 'shift.open' ? shiftOpenSchema.safeParse(payload).data : undefined;
-  const claimedAt = order?.soldAt ?? shift?.openedAt ?? item.occurredAt;
+  const closing =
+    item.type === 'shift.close' ? shiftCloseSchema.safeParse(payload).data : undefined;
+  const claimedAt = order?.soldAt ?? shift?.openedAt ?? closing?.closedAt ?? item.occurredAt;
   return (
     <div className={styles.page}>
       <BackHeading onBack={onBack}>{title}</BackHeading>
@@ -171,9 +174,15 @@ export function QuarantineItem(props: QuarantineItemProps) {
             {item.staffName && <Line label="พนักงาน" value={item.staffName} />}
             {claimedAt && (
               <Line
-                label={shift ? 'เวลาเปิดกะ' : 'เวลาในเครื่อง'}
+                label={shift ? 'เวลาเปิดกะ' : closing ? 'เวลาปิดกะ' : 'เวลาในเครื่อง'}
                 value={timeText(claimedAt, item.receivedAt)}
               />
+            )}
+            {closing && (
+              <>
+                <Line label="นับได้" value={formatBaht(closing.countedSatang)} />
+                <Line label="ควรมี" value={formatBaht(closing.expectedSatang)} />
+              </>
             )}
             <Line label="เครื่อง" value={item.deviceLabel} />
             <Line label="จุดคิดเงิน" value={item.registerName} />

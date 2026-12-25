@@ -316,6 +316,8 @@ describe('ส่งบิลเอง', () => {
 
   it('ลบงานที่ส่งแล้วเกิน 30 วัน และไม่ลบงานที่ยังไม่ส่ง', async () => {
     await pairWithShop();
+    // งานของกะที่เปิดอยู่ต้องเก็บไว้คิดยอดตอนปิดกะ
+    await run(`await database.state.delete('shift');`);
     const [old] = await sell();
     await pendingBecomes(0);
     await run(`await database.operations.toCollection()

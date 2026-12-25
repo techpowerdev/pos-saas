@@ -174,7 +174,8 @@ export class FakeApi {
     const { shopId, deviceId } = device;
     const changed = <Row extends { rev: number }>(rows: Row[]) =>
       rows.filter(({ rev }) => from === 0 || rev > from);
-    const { shops, taxProfiles, registers, categories, products, productBarcodes } = this.shopData;
+    const { shops, taxProfiles, registers, staff, categories, products, productBarcodes } =
+      this.shopData;
     const page: PullResponse = {
       ...this.shopData,
       shopId,
@@ -185,6 +186,7 @@ export class FakeApi {
       shops: changed(shops).map((shop) => ({ ...shop, id: shopId })),
       taxProfiles: changed(taxProfiles),
       registers: changed(registers),
+      staff: changed(staff),
       categories: changed(categories),
       products: changed(products),
       productBarcodes: changed(productBarcodes),

@@ -159,6 +159,28 @@ it.each<[Partial<AuditLog>, string]>([
     'เลิกใช้หมวด กาแฟ สินค้า 3 รายการไม่มีหมวด',
   ],
   [{ action: 'device.revoke', before: { label: 'แท็บเล็ต' } }, 'ถอดเครื่อง แท็บเล็ต'],
+  [
+    {
+      action: 'shift.close',
+      after: { countedSatang: 5000, expectedSatang: 5000, reason: null, countTimes: 1 },
+    },
+    'ปิดกะ นับได้ 50.00 บาท ควรมี 50.00 บาท ครบพอดี',
+  ],
+  [
+    {
+      action: 'shift.close',
+      after: {
+        countedSatang: 5020,
+        expectedSatang: 5000,
+        reason: 'wrong_change',
+        countTimes: 2,
+        firstCountedSatang: 3000,
+        firstExpectedSatang: 5000,
+        systemExpectedSatang: 4000,
+      },
+    },
+    'ปิดกะ นับได้ 50.20 บาท ควรมี 50.00 บาท เกิน 0.20 บาท (ทอนผิด), นับ 2 ครั้ง ครั้งแรกขาด 20.00 บาท, ระบบคิดได้ 40.00 บาท ต่างกันได้ถ้ามีบิลที่ต้องตรวจ',
+  ],
 ])('%j', (change, what) => {
   expect(describeEntry(entry(change))).toMatchObject({
     what,

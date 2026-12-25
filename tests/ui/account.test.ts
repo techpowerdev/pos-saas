@@ -252,7 +252,7 @@ describe.each([360, 1280])('จอกว้าง %i px', (width) => {
     await typePin('5082');
     await page.getByText('จุดคิดเงิน 1: นก (คนขาย)').waitFor();
     const menu = page.getByRole('navigation').getByRole('button');
-    expect(await menu.allInnerTexts()).toEqual(['ขาย', 'สินค้า']);
+    expect(await menu.allInnerTexts()).toEqual(['ขาย', 'สินค้า', 'ปิดกะ']);
     await look('cashier');
 
     await button('เปลี่ยนคนขาย').click();
