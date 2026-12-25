@@ -1,4 +1,5 @@
 import { shiftOpenSchema } from '@pos/core';
+import { audit } from '../account/index.ts';
 import { defineHandler } from './handler.ts';
 import { requireRecentTimes } from './time.ts';
 
@@ -19,4 +20,14 @@ export const openShift = defineHandler(shiftOpenSchema, async (tx, sender, opera
       payload.openingFloatSatang,
     ],
   );
+  await audit(tx, {
+    shopId: sender.shopId,
+    deviceId: sender.deviceId,
+    staffId: payload.openedBy,
+    action: 'shift.open',
+    entity: 'shift',
+    entityId: operation.entityId,
+    after: { opening_float_satang: payload.openingFloatSatang },
+    occurredAt: payload.openedAt,
+  });
 });

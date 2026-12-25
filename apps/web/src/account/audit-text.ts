@@ -1,5 +1,6 @@
-import type { AuditLog } from '@pos/core';
+import { type AuditLog, cashDifference } from '@pos/core';
 import { formatBaht, formatQuantity } from '../platform/index.ts';
+import { SHIFT_REASON_NAMES } from '../shift-report/index.ts';
 import { percentText } from './texts.ts';
 
 type Details = Exclude<AuditLog['after'], null>;
@@ -38,7 +39,8 @@ const bahtText = (details: Details, field: string) => {
 function quarantinedItem(details: Details): string {
   const type = text(details, 'type');
   if (type === 'order.create') return `บิล ${text(details, 'receiptNo')}`.trim();
-  return type === 'shift.open' ? 'รายการเปิดกะ' : 'รายการ';
+  if (type === 'shift.open') return 'รายการเปิดกะ';
+  return type === 'shift.close' ? 'รายการปิดกะ' : 'รายการ';
 }
 const QUARANTINE_REASONS: Record<string, string> = {
   sold_again: 'บันทึกใหม่แล้ว',
@@ -140,6 +142,28 @@ function stockCount(before: Details, after: Details): EntryText {
   };
 }
 
+/** เช่น "ขาด 20.00 บาท" */
+function differenceText(countedSatang: number, expectedSatang: number): string {
+  const difference = cashDifference({ countedSatang, expectedSatang });
+  if (difference === 0) return 'ครบพอดี';
+  return `${difference < 0 ? 'ขาด' : 'เกิน'} ${formatBaht(Math.abs(difference))} บาท`;
+}
+
+/** ผลครั้งแรกและยอดที่ระบบคิดขึ้นเฉพาะเมื่อมีเรื่องให้เจ้าของดู */
+function shiftClose(_: Details, after: Details): EntryText {
+  const amount = (field: string) => number(after, field) ?? 0;
+  const reason = SHIFT_REASON_NAMES[text(after, 'reason')];
+  const result = differenceText(amount('countedSatang'), amount('expectedSatang'));
+  const parts = [
+    `ปิดกะ นับได้ ${bahtText(after, 'countedSatang')} ควรมี ${bahtText(after, 'expectedSatang')} ${result}${reason ? ` (${reason})` : ''}`,
+    amount('countTimes') > 1 &&
+      `นับ ${amount('countTimes')} ครั้ง ครั้งแรก${differenceText(amount('firstCountedSatang'), amount('firstExpectedSatang'))}`,
+    'systemExpectedSatang' in after &&
+      `ระบบคิดได้ ${bahtText(after, 'systemExpectedSatang')} ต่างกันได้ถ้ามีบิลที่ต้องตรวจ`,
+  ];
+  return { what: parts.filter(Boolean).join(', ') };
+}
+
 /** งานที่เพิ่มเรื่องใหม่ในประวัติต้องเพิ่มข้อความที่นี่ด้วย */
 const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText> = {
   'shop.create': (_, after) => ({ what: `เปิดร้าน ${text(after, 'name')}` }),
@@ -186,6 +210,11 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
     amountSatang: number(after, 'discountSatang'),
     needsApproval: after.needsApproval === true,
   }),
+  'shift.open': (_, after) => ({
+    what: 'เปิดกะ เงินทอนตั้งต้น',
+    amountSatang: number(after, 'openingFloatSatang'),
+  }),
+  'shift.close': shiftClose,
   'held_bill.discard': (_, after) => ({
     what: `ลบบิลที่พักไว้ ${number(after, 'itemCount') ?? 0} รายการ`,
     amountSatang: number(after, 'totalSatang'),

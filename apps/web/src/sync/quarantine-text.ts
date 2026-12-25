@@ -25,6 +25,7 @@ export const dateText = (date: string) => dateFormat.format(new Date(date));
 const TYPE_NAMES: Record<string, string> = {
   'order.create': 'บิล',
   'shift.open': 'เปิดกะ',
+  'shift.close': 'ปิดกะ',
   'audit.append': 'ลบบิลที่พักไว้',
   'stock.move': 'ปรับสต๊อก',
 };
@@ -59,8 +60,11 @@ const REASONS: Record<string, Reason> = {
   },
   wrong_time: {
     title: 'วันที่ในเครื่องผิด',
-    explain: ({ errorDetail, receivedAt }, { claimedAt }) => {
+    explain: ({ type, errorDetail, receivedAt }, { claimedAt }) => {
       if (errorDetail === 'businessDate') return 'วันที่ของยอดขายในบิลไม่ตรงกับเวลาขาย';
+      if (errorDetail === 'shiftId' && type === 'shift.close') {
+        return 'เวลาปิดกะอยู่ก่อนเวลาเปิดกะเกิน 1 วัน นาฬิกาอาจเร็วไปตอนเปิดกะ';
+      }
       if (errorDetail === 'shiftId') return 'เวลาขายในบิลอยู่ก่อนเวลาเปิดกะเกิน 1 วัน';
       const received = `เซิร์ฟเวอร์ได้รับเมื่อ ${timeText(receivedAt, claimedAt ?? receivedAt)}`;
       // เวลาขายถูก แต่เวลาอื่นในบิลผิด

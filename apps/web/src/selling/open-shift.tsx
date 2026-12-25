@@ -17,7 +17,7 @@ import {
 } from '../sync/index.ts';
 import { OfflineLock } from './offline-limit.tsx';
 import styles from './sale.module.css';
-import { useScanner } from './use-scanner.ts';
+import { ignoreScan, useScanner } from './use-scanner.ts';
 
 /** ไม่เกิน 999,999 บาท */
 const MAX_DIGITS = 6;
@@ -27,8 +27,6 @@ function applyKey(digits: string, key: KeypadKey): string {
   const next = (digits + key).replace(/^0+/, '');
   return next.length > MAX_DIGITS ? digits : next;
 }
-
-const ignoreScan = { onScan: () => {}, onIncomplete: () => {} };
 
 type OpenShiftPageProps = {
   database: DeviceDatabase;
