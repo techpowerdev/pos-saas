@@ -293,6 +293,49 @@ describe.each([true, false])('คืนเงิน (มีเน็ต: %s)', (
   });
 });
 
+it('แก้ชื่อร้านแล้วใบใหม่ใช้ชื่อใหม่แม้ไม่มีเน็ต ส่วนใบเก่าและใบจากแอปรุ่นก่อนเป็นชื่อเดิม', async () => {
+  await openShop(['0']);
+  const first = 'ร้านของชำสมมติ';
+  const rename = async (name: string) => {
+    api.rename(name);
+    expect(await run('return sync.syncNow();')).toBe(true);
+  };
+  /** ชื่อบนใบเสร็จและใบคืนเงินทุกใบ ตามลำดับที่ออก */
+  const names = () =>
+    run<string[]>(`
+      const rows = (await database.operations.toArray()).filter((row) => row.document);
+      return Promise.all(rows.map(async ({ type, opId }) => {
+        const read = type === 'order.create' ? sync.readReceiptSource : sync.readRefundSlipSource;
+        return (await read(database, opId)).shopName;
+      }));`);
+  const bill = await sell(shopping);
+  await sell(shopping);
+  // บิลที่แอปรุ่นก่อนบันทึกไว้ไม่มีชื่อในเนื้อหา
+  await run(`await database.operations.toCollection().modify((row) => {
+    if (row.document?.docNo === 1) delete row.payload.document.shopName;
+  });`);
+  expect(await names()).toEqual([first, first]);
+  await rename('ชื่อสอง');
+  await sell(shopping);
+  await rename('ชื่อสาม');
+  await setOnline(false);
+  await sell(shopping);
+
+  await button('บิล').click();
+  await openRefund(bill);
+  await button('ทั้งบิล').click();
+  await button('ทำผิดรายการ').click();
+  await button(FRESH).click();
+  await button('คืนเงินสด 270.00').click();
+  await typeOwnerPin();
+  await payout().waitFor();
+  await button('ดูใบคืนเงิน').click();
+  const slip = page.getByRole('dialog', { name: 'ใบคืนเงิน' });
+  await slip.getByText('รวมคืน 270.00').waitFor();
+  expect((await slip.getByRole('listitem').allInnerTexts())[0]).toBe('ชื่อสาม');
+  expect(await names()).toEqual([first, first, 'ชื่อสอง', 'ชื่อสาม', 'ชื่อสาม']);
+});
+
 it('ไม่เลือกรายการ เหตุผล หรือสภาพของ หรือไม่ใส่ PIN คืนไม่ได้ และเลขไม่ถูกใช้', async () => {
   await openShop(['0']);
   const bill = await sell(shopping, { method: 'promptpay' });

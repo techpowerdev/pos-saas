@@ -174,6 +174,9 @@ export function AccountApp() {
           sellerId={null}
           onEnded={start}
           onStaffChanged={async () => {}}
+          onRenamed={async (name) =>
+            setView((now) => (now.name === 'owner' ? { ...now, shop: { ...now.shop, name } } : now))
+          }
           online
           signIn={{ method: 'otp', shopId: view.shop.id }}
           exitLabel={view.isOperator ? 'กลับหน้าทีมงาน' : 'ออกจากระบบ'}
@@ -289,6 +292,7 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
         sellerId={seller.id}
         onEnded={lock}
         onStaffChanged={refresh}
+        onRenamed={refresh}
         online={seller.online}
         signIn={{
           method: 'pin',
@@ -405,6 +409,7 @@ type OwnerPagesProps = {
   sellerId: string | null;
   onEnded: () => void;
   onStaffChanged: () => Promise<void>;
+  onRenamed: (name: string) => Promise<void>;
   /** ได้สิทธิ์เจ้าของจากเซิร์ฟเวอร์แล้ว ถ้ายังจะใช้ได้เฉพาะงานที่ทำในเครื่องได้ */
   online: boolean;
   signIn: OwnerSignIn;
@@ -547,7 +552,12 @@ function OwnerPages(props: OwnerPagesProps) {
       {tab === 'staff' && <StaffPage onEnded={onEnded} onChanged={onStaffChanged} />}
       {tab === 'promptpay' && <PromptpayPage onEnded={onEnded} />}
       {tab === 'shop' && (
-        <ShopPage onEnded={onEnded} onChanged={onStaffChanged} onPractise={practise} />
+        <ShopPage
+          onEnded={onEnded}
+          onChanged={onStaffChanged}
+          onRenamed={props.onRenamed}
+          onPractise={practise}
+        />
       )}
       {tab === 'membership' && online && <MembershipPage onEnded={onEnded} />}
       {tab === 'membership' && !online && props.onSignInToRenew && (

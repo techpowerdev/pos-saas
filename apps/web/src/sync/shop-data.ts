@@ -48,6 +48,15 @@ export function readPullProgress(database: DeviceDatabase): Promise<PullProgress
   );
 }
 
+/** ต้องเรียกก่อนเขียนทับแถวร้าน */
+async function keepFirstShopName(database: DeviceDatabase, { shops }: PullResponse) {
+  const before = await database.shops.toCollection().first();
+  const isRenamed = before && shops.some(({ name }) => name !== before.name);
+  if (isRenamed && (await database.readState('firstShopName')) === undefined) {
+    await database.writeState('firstShopName', before.name);
+  }
+}
+
 /**
  * บันทึกข้อมูลร้านหนึ่งชุดพร้อมตำแหน่งที่ดึงถึงในครั้งเดียว
  * ถ้าชุดนี้ไม่ได้ต่อจากที่เครื่องมี เช่น อีกแท็บรับไปแล้ว จะไม่บันทึกและคืนตำแหน่งปัจจุบัน
@@ -72,6 +81,7 @@ export function applyPull(database: DeviceDatabase, response: unknown): Promise<
       const current = await readProgress(database);
       if (page.from !== current.cursor) return current;
 
+      await keepFirstShopName(database, page);
       await database.shops.bulkPut(page.shops);
       await database.taxProfiles.bulkPut(page.taxProfiles);
       for (const name of KEYED_TABLES) {

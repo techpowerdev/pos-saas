@@ -9,20 +9,24 @@ import type { DeviceDatabase, Operation } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 import { nameOf } from './shift.ts';
 
-type HeaderRequest = { operation: Operation | undefined; taxProfileId: string; staffId: string };
+type HeaderRequest = {
+  operation: Operation | undefined;
+  document: { taxProfileId: string; shopName?: string | undefined };
+  staffId: string;
+};
 
 /** ไม่มีแถวผู้เสียภาษีที่เอกสารอ้างให้หยุด ไม่ใช้แถวอื่นแทน */
 async function readHeader(
   database: DeviceDatabase,
-  { operation, taxProfileId, staffId }: HeaderRequest,
+  { operation, document, staffId }: HeaderRequest,
 ): Promise<DocumentHeader> {
   const { registerId } = await database.requireDevice();
   const shop = await database.shops.toCollection().first();
-  const taxProfile = await database.taxProfiles.get(taxProfileId);
+  const taxProfile = await database.taxProfiles.get(document.taxProfileId);
   if (!operation?.document || !shop || !taxProfile) throw new LocalError('invalid_data');
   return {
     document: operation.document,
-    shopName: shop.name,
+    shopName: document.shopName ?? (await database.readState('firstShopName')) ?? shop.name,
     timeZone: shop.timezone,
     taxProfile,
     registerCode: (await database.registers.get(registerId))?.code ?? null,
@@ -48,8 +52,7 @@ export const readReceiptSource = (database: DeviceDatabase, opId: string): Promi
     const order = orderCreateSchema.safeParse(operation?.payload).data;
     if (!order) throw new LocalError('invalid_data');
     const { staffId, document } = order;
-    const { taxProfileId } = document;
-    const header = await readHeader(database, { operation, taxProfileId, staffId });
+    const header = await readHeader(database, { operation, document, staffId });
     return { ...header, order, isPractice: database.isPractice };
   });
 
@@ -62,9 +65,8 @@ export const readRefundSlipSource = (
     const refund = refundCreateSchema.safeParse(operation?.payload).data;
     if (!refund || !operation?.refundedBill) throw new LocalError('invalid_data');
     const { staffId, document } = refund;
-    const { taxProfileId } = document;
     return {
-      ...(await readHeader(database, { operation, taxProfileId, staffId })),
+      ...(await readHeader(database, { operation, document, staffId })),
       refund,
       bill: operation.refundedBill,
       approverName: await nameOf(database, refund.approvedBy),

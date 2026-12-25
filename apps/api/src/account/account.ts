@@ -7,6 +7,7 @@ import { type MembershipOffer, registerMembership } from './membership.ts';
 import { registerOperator } from './operator.ts';
 import { registerPromptpay } from './promptpay.ts';
 import { createKeyed, type Keyed } from './secrets.ts';
+import { registerShopName } from './shop-name.ts';
 import { registerShopSettings } from './shop-settings.ts';
 import { registerShopSetup } from './shop-setup.ts';
 import { registerShops } from './shops.ts';
@@ -42,6 +43,7 @@ export function registerAccount(app: FastifyInstance, options: AccountOptions): 
   registerShops(app, deps);
   registerDevices(app, deps);
   registerStaff(app, deps);
+  registerShopName(app, deps);
   registerShopSettings(app, deps);
   registerShopSetup(app, deps);
   registerPromptpay(app, deps);

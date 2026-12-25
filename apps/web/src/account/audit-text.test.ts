@@ -59,6 +59,10 @@ it.each<[Partial<AuditLog>, string]>([
     'เปลี่ยนประเภทร้าน จาก กาแฟ / สั่งหน้าเคาน์เตอร์ เป็น ค้าปลีก, เลิกใช้เลขคิว',
   ],
   [
+    { action: 'shop.update_name', before: { name: 'ร้านเดิม' }, after: { name: 'ร้านใหม่' } },
+    'เปลี่ยนชื่อร้าน จาก ร้านเดิม เป็น ร้านใหม่',
+  ],
+  [
     { action: 'shop.update_settings', before: { usesQueue: false }, after: { usesQueue: true } },
     'เปิดใช้เลขคิว',
   ],

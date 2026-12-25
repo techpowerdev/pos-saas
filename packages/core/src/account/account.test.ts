@@ -6,6 +6,7 @@ import {
   pinSchema,
   taxIdSchema,
   thaiMobileSchema,
+  updateShopNameSchema,
   updateStaffSchema,
   verifyPin,
 } from './index.ts';
@@ -77,4 +78,12 @@ it('แก้พนักงานต้องมีอย่างน้อย�
   expect(updateStaffSchema.safeParse({}).success).toBe(false);
   expect(updateStaffSchema.safeParse({ role: 'owner' }).success).toBe(false);
   expect(updateStaffSchema.safeParse({ name: 'ข' }).success).toBe(true);
+});
+
+it('ชื่อร้านตัดช่องว่างหัวท้าย และไม่รับชื่อว่างหรือยาวเกิน 120 ตัวอักษร', () => {
+  expect(updateShopNameSchema.parse({ name: ' ร้านสมมติ ' })).toEqual({ name: 'ร้านสมมติ' });
+  expect(updateShopNameSchema.safeParse({ name: 'ก'.repeat(120) }).success).toBe(true);
+  for (const name of ['', '  ', 'ก'.repeat(121), 'ก\nข']) {
+    expect(updateShopNameSchema.safeParse({ name }).success, name).toBe(false);
+  }
 });

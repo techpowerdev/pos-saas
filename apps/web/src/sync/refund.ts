@@ -15,7 +15,7 @@ import {
   type SoldOrder,
 } from '@pos/core';
 import type { DeviceDatabase, IssuedDocument, Operation } from './database.ts';
-import { recordWithDocument } from './document-number.ts';
+import { type NamedDocument, recordWithDocument } from './document-number.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 import { nameOf } from './shift.ts';
 
@@ -188,12 +188,13 @@ type RefundFacts = {
   order: SoldOrder;
   refunded: readonly RefundLine[];
   taxProfileId: string;
+  shopName: string;
   businessDate: string;
   document: IssuedDocument;
 };
 
 /** เนื้อหาของงาน `refund.create` คิดยอดใหม่จากบิล แล้วต้องเท่ากับยอดที่เจ้าของอนุมัติ */
-function buildRefund(request: RefundRequest, facts: RefundFacts): RefundCreate {
+function buildRefund(request: RefundRequest, facts: RefundFacts): RefundCreate & NamedDocument {
   const { order, refunded, document } = facts;
   const refund = calculateRefund(order, refunded, request.lines);
   if (refund.totalSatang !== request.totalSatang) throw new LocalError('amount_changed');
@@ -217,6 +218,7 @@ function buildRefund(request: RefundRequest, facts: RefundFacts): RefundCreate {
       seriesId: document.seriesId,
       docNo: document.docNo,
       taxProfileId: facts.taxProfileId,
+      shopName: facts.shopName,
       issuedAt: refundedAt,
     },
   };
@@ -279,6 +281,7 @@ export function recordRefund(
         order,
         refunded,
         taxProfileId: taxProfileOf(at, shop.timezone, await taxProfiles.toArray()),
+        shopName: shop.name,
         businessDate: businessDate({
           at,
           timeZone: shop.timezone,
@@ -317,8 +320,8 @@ function taxProfileOf(
 }
 
 /** ใบที่เซิร์ฟเวอร์อ่านไม่ได้จะถูกกัก จึงต้องหยุดก่อนบันทึก */
-function buildOrThrow(request: RefundRequest, facts: RefundFacts): RefundCreate {
-  let refund: RefundCreate;
+function buildOrThrow(request: RefundRequest, facts: RefundFacts): RefundCreate & NamedDocument {
+  let refund: RefundCreate & NamedDocument;
   try {
     refund = buildRefund(request, facts);
   } catch (error) {

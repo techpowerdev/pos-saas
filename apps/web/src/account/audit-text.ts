@@ -223,6 +223,9 @@ const refundEntry =
 const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText> = {
   'shop.create': (_, after) => ({ what: `เปิดร้าน ${text(after, 'name')}` }),
   'shop.resume': (_, after) => ({ what: `เปิดร้าน ${text(after, 'name')}` }),
+  'shop.update_name': (before, after) => ({
+    what: `เปลี่ยนชื่อร้าน จาก ${text(before, 'name')} เป็น ${text(after, 'name')}`,
+  }),
   'shop.update_settings': (before, after) => ({ what: settingsUpdate(before, after) }),
   'shop.update_promptpay': (before, after) => ({ what: promptpayUpdate(before, after) }),
   'shop.update_tax_id': (before, after) => ({ what: taxIdUpdate(before, after) }),

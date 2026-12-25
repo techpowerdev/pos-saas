@@ -10,6 +10,7 @@ import {
   usesQueue,
 } from '@pos/core';
 import type { Cart, CartPayment, IssuedDocument } from './database.ts';
+import type { NamedDocument } from './document-number.ts';
 import { LocalError } from './local-error.ts';
 
 /** สิ่งที่คนขายเห็นตอนกดปิดบิล รหัสและเวลากำหนดครั้งเดียว สั่งซ้ำแล้วจึงได้บิลเดิม */
@@ -50,7 +51,7 @@ function taxOf({ soldAt }: Checkout, { shop, taxProfiles, vatRates }: OrderConte
 }
 
 /** เนื้อหาของงาน `order.create` คิดยอดใหม่จากบิล แล้วต้องเท่ากับยอดที่จอแสดงและยอดที่รับ */
-export function buildOrder(checkout: Checkout, context: OrderContext): OrderCreate {
+export function buildOrder(checkout: Checkout, context: OrderContext): OrderCreate & NamedDocument {
   const { cart, payments, soldAt } = checkout;
   const { shop, shiftId, queueNo, document } = context;
   const { taxProfileId, vatRateBp } = taxOf(checkout, context);
@@ -104,6 +105,7 @@ export function buildOrder(checkout: Checkout, context: OrderContext): OrderCrea
       docNo: document.docNo,
       docType: 'receipt',
       taxProfileId,
+      shopName: shop.name,
       rdMachineCode: null,
       issuedAt: soldAt,
     },

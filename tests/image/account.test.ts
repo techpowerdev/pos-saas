@@ -854,6 +854,8 @@ describe('ใครเรียก API ไหนได้', () => {
       `/v1/shop/promptpay?shop_id=${shop.shopId}`,
       { promptpay: { id: '0812345678', accountName: 'ถูกแก้' } },
     ],
+    'GET /v1/shop/name': (shop) => [`/v1/shop/name?shop_id=${shop.shopId}`],
+    'PUT /v1/shop/name': (shop) => [`/v1/shop/name?shop_id=${shop.shopId}`, { name: 'ถูกแก้' }],
     'GET /v1/shop/tax-profile': (shop) => [`/v1/shop/tax-profile?shop_id=${shop.shopId}`],
     'PUT /v1/shop/tax-profile': (shop) => [
       `/v1/shop/tax-profile?shop_id=${shop.shopId}`,

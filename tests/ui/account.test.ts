@@ -268,6 +268,54 @@ describe.each([360, 1280])('จอกว้าง %i px', (width) => {
     expect(api.taxProfile.taxId).toBeNull();
   });
 
+  it('แก้ชื่อร้านต้องยืนยันด้วย SMS แล้วหัวแอปและหน้าใส่ PIN ใช้ชื่อใหม่', async () => {
+    await openEnrolled();
+    await typePin('482915');
+    await button('ร้าน').click();
+    await button('เปลี่ยนชื่อ').click();
+    const name = field('ชื่อร้าน');
+    expect(await name.inputValue()).toBe('ร้านสมมติ');
+    expect(await page.getByText('ร้านที่จด VAT ต้องแจ้ง').count()).toBe(0);
+    for (const wrong of ['  ', 'ก'.repeat(121)]) {
+      await name.fill(wrong);
+      await button('บันทึกชื่อ').click();
+      await page.getByText(wrong.trim() ? 'ชื่อยาวเกินไป' : 'กรุณาใส่ชื่อ').waitFor();
+    }
+    expect(api.calls).not.toContain('PUT /v1/shop/name');
+    await name.fill('ร้านชื่อใหม่');
+    await button('บันทึกชื่อ').click();
+    await heading('ยืนยันว่าเป็นเจ้าของ').waitFor();
+    expect(api.shopName).toBe('ร้านสมมติ');
+    await signIn();
+    await button('เปลี่ยนชื่อ').waitFor();
+    await page.getByRole('banner').getByText('ร้านชื่อใหม่').waitFor();
+    await look('shop-name-saved');
+
+    // บันทึกแล้วแต่คำตอบหาย กดไม่เปลี่ยนต้องเห็นชื่อที่เซิร์ฟเวอร์ใช้จริง
+    await button('เปลี่ยนชื่อ').click();
+    await name.fill('ร้านชื่อที่สาม');
+    api.loseReplyTo = 'PUT /v1/shop/name';
+    await button('บันทึกชื่อ').click();
+    await alert().waitFor();
+    await button('ไม่เปลี่ยนชื่อ').click();
+    await page.getByRole('main').getByText('ร้านชื่อที่สาม', { exact: true }).waitFor();
+    await page.getByRole('banner').getByText('ร้านชื่อที่สาม').waitFor();
+    await button('เปลี่ยนคนขาย').click();
+    await heading('ร้านชื่อที่สาม').waitFor();
+  });
+
+  it('แก้ชื่อร้านที่จด VAT จากมือถือเจ้าของ มีคำเตือนให้แจ้งสรรพากร', async () => {
+    api.taxProfile = { vatRegistered: true, taxId: '1234567890121' };
+    api.signInAs('otp');
+    await open();
+    await button('ร้าน').click();
+    await button('เปลี่ยนชื่อ').click();
+    await page.getByText('ร้านที่จด VAT ต้องแจ้ง').waitFor();
+    await field('ชื่อร้าน').fill('ร้านชื่อใหม่');
+    await button('บันทึกชื่อ').click();
+    await page.getByRole('banner').getByText('ร้านชื่อใหม่').waitFor();
+  });
+
   it('ร้านที่จด VAT เห็นเลขแต่แก้จากแท็บร้านไม่ได้', async () => {
     api.taxProfile = { vatRegistered: true, taxId: '1234567890121' };
     await openEnrolled();
@@ -841,16 +889,19 @@ describe('เลขผู้เสียภาษีบนใบเสร็จ'
 
 /** แตะซ้ำที่เดิมต้องแค่เปิดหน้าต่าง ส่วนการแตะหลังหยุดแล้วต้องยืนยันได้ */
 async function expectRepeatTapOnlyOpens(name: string, dialog: Locator, request: string) {
-  const box = await button(name).boundingBox();
-  if (!box) throw new Error('ไม่เห็นปุ่ม');
   await button(name).click();
   const confirm = await dialog.getByRole('button', { name }).boundingBox();
   if (!confirm) throw new Error('ไม่เห็นปุ่มยืนยัน');
+  await dialog.getByRole('button', { name: 'ปิด' }).click();
+  // เลื่อนจอให้ปุ่มอยู่ตรงที่ปุ่มยืนยันจะขึ้นมา เหมือนคนที่เลื่อนจอมาหยุดตรงนั้นพอดี
+  await button(name).evaluate((element, y) => {
+    window.scrollBy(0, element.getBoundingClientRect().y - y);
+  }, confirm.y);
+  const box = await button(name).boundingBox();
+  if (!box) throw new Error('ไม่เห็นปุ่ม');
   const top = Math.max(box.y, confirm.y);
   const bottom = Math.min(box.y + box.height, confirm.y + confirm.height);
   expect(bottom, 'ปุ่มต้องทับกัน ไม่งั้นข้อนี้ไม่ได้ทดสอบอะไร').toBeGreaterThan(top);
-  await dialog.getByRole('button', { name: 'ปิด' }).click();
-  await button(name).waitFor();
   await page.waitForTimeout(550);
 
   // จุดในปุ่มเดิมที่ปุ่มยืนยันขึ้นมาทับ
@@ -973,6 +1024,33 @@ it.each(
   await button('บันทึก').click();
   await button('เอาเลขออก').waitFor();
   await check();
+});
+
+it.each(
+  [360, 600, 1280].flatMap((width) =>
+    (['normal', 'large'] as const).map((size) => ({ width, size })),
+  ),
+)('ชื่อร้านยาวเต็มที่ จอ $width ตัวหนังสือ $size ไม่ล้น', async ({ width, size }) => {
+  await page.setViewportSize({ width, height: 800 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  api.taxProfile = { vatRegistered: true, taxId: '1234567890121' };
+  api.shopName = 'ก'.repeat(120);
+  api.signInAs('otp');
+  await open();
+  await button('ร้าน').click();
+  await button('เปลี่ยนชื่อ').waitFor();
+  await page.evaluate((value) => {
+    document.documentElement.dataset.textSize = value;
+  }, size);
+  await expectAccessible(page);
+  await page.screenshot({ path: `test-results/ui/shop-name-${width}-${size}.png`, fullPage: true });
+  await button('เปลี่ยนชื่อ').click();
+  await field('ชื่อร้าน').waitFor();
+  await expectAccessible(page);
+  await page.screenshot({
+    path: `test-results/ui/shop-name-edit-${width}-${size}.png`,
+    fullPage: true,
+  });
 });
 
 describe('เครื่องกับเซิร์ฟเวอร์รู้ไม่ตรงกัน', () => {
