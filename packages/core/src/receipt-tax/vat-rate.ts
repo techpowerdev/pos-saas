@@ -37,18 +37,30 @@ function latest<T extends { effectiveFrom: string }>(
   return found;
 }
 
-/** วันเริ่มใช้ตรงกันคือการแก้ที่กรอกผิด จึงใช้แถวที่บันทึกล่าสุด */
-function isVatRegistered(profiles: readonly TaxProfile[], date: string): boolean {
+/** วันเริ่มใช้ตรงกันคือการแก้ที่กรอกผิด จึงใช้แถวที่บันทึกล่าสุด `undefined` คือยังไม่ถึงวันเริ่มใช้ของแถวใด */
+function currentProfile<T extends TaxProfile>(profiles: readonly T[], date: string): T | undefined {
   if (profiles.length === 0) throw new MoneyError('tax_profile_missing', 'taxProfiles');
   const candidates = latest(profiles, date, 'taxProfiles');
   const times = candidates.map((profile) => Date.parse(profile.createdAt));
   if (times.some(Number.isNaN)) throw new MoneyError('invalid_date', 'taxProfiles.createdAt');
   const newest = candidates.filter((_, index) => times[index] === Math.max(...times));
-  const registered = newest.some((profile) => profile.vatRegistered);
-  if (registered && !newest.every((profile) => profile.vatRegistered)) {
+  const [profile] = newest;
+  if (newest.some(({ vatRegistered }) => vatRegistered !== profile?.vatRegistered)) {
     throw new MoneyError('tax_profile_conflict', 'taxProfiles');
   }
-  return registered;
+  return profile;
+}
+
+/** ข้อมูลผู้เสียภาษีของวันที่ขาย เลือกด้วยกฎเดียวกับ `findVatRate` เอกสารกับอัตราจึงตรงกันเสมอ */
+export function findTaxProfile<T extends TaxProfile>(input: {
+  soldAt: Date;
+  timeZone: string;
+  taxProfiles: readonly T[];
+}): T {
+  const date = calendarDate(input.soldAt, input.timeZone);
+  const profile = currentProfile(input.taxProfiles, date);
+  if (!profile) throw new MoneyError('tax_profile_missing', 'taxProfiles');
+  return profile;
 }
 
 /**
@@ -62,7 +74,7 @@ export function findVatRate(input: {
   vatRates: readonly VatRate[];
 }): number | null {
   const date = calendarDate(input.soldAt, input.timeZone);
-  if (!isVatRegistered(input.taxProfiles, date)) return null;
+  if (!currentProfile(input.taxProfiles, date)?.vatRegistered) return null;
   const [rate] = latest(input.vatRates, date, 'vatRates');
   if (!rate) throw new MoneyError('vat_rate_missing', 'vatRates');
   assertRate(rate.rateBp, 'vatRates');

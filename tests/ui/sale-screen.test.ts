@@ -873,7 +873,9 @@ describe('ข้อมูลร้าน', () => {
     await tile('โซดา').click();
     await scan('8850000000013');
     await pay('19.00').click();
-    await dialog('ยังรับเงินไม่ได้').waitFor();
+    await button('พอดี').click();
+    await button('ปิดบิล').click();
+    await page.getByRole('heading', { name: 'ปิดบิลแล้ว' }).waitFor();
   });
 });
 

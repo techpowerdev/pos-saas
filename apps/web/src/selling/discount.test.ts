@@ -1,8 +1,8 @@
 import type { Discount } from '@pos/core';
 import { discountTotals } from '@pos/core';
 import { describe, expect, it } from 'vitest';
-import type { Cart, CartLine } from '../sync/index.ts';
-import { EMPTY_CART, removeLine, replaceLines, setLineDiscount, setQuantity } from './cart.ts';
+import { type Cart, type CartLine, EMPTY_CART } from '../sync/index.ts';
+import { removeLine, replaceLines, setLineDiscount, setQuantity } from './cart.ts';
 import { calculateCart, discountText, needsApproval, type Seller } from './discount.ts';
 
 const line = (id: number, baht: number, count: number, discount?: Discount): CartLine => ({

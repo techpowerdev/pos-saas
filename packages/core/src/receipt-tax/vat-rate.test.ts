@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { findVatRate } from './vat-rate.ts';
+import { findTaxProfile, findVatRate } from './vat-rate.ts';
 
 const vatRates = [
   { effectiveFrom: '2027-10-01', rateBp: 1000 },
@@ -80,4 +80,17 @@ it('ใช้เขตเวลาของร้าน ไม่ใช่เว
   const soldAt = '2026-12-31T16:00:00Z';
   expect(rateAt(soldAt)).toBeNull();
   expect(rateAt(soldAt, { timeZone: 'Asia/Tokyo' })).toBe(700);
+});
+
+it('ข้อมูลผู้เสียภาษีของวันที่ขายตรงกับอัตรา และไม่มีแถวของวันนั้นให้หยุด', () => {
+  const before = { ...registered, id: 'ก่อนจด', effectiveFrom: '2026-01-01', vatRegistered: false };
+  const mistake = { ...registered, id: 'กรอกผิด' };
+  const fixed = { ...registered, id: 'แก้แล้ว', createdAt: '2026-12-21T03:00:00Z' };
+  const profileAt = (soldAt: string, taxProfiles = [fixed, before, mistake]) =>
+    findTaxProfile({ soldAt: new Date(soldAt), timeZone: 'Asia/Bangkok', taxProfiles });
+  expect(profileAt('2026-12-31T23:59:59+07:00').id).toBe('ก่อนจด');
+  expect(profileAt('2027-01-01T00:00:00+07:00').id).toBe('แก้แล้ว');
+  expect(() => profileAt('2026-12-31T12:00:00+07:00', [fixed])).toThrow(
+    expect.objectContaining({ code: 'tax_profile_missing' }),
+  );
 });

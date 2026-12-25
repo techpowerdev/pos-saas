@@ -1,5 +1,5 @@
 import type { PullResponse } from '@pos/core';
-import { emptyPull, testDevice, testId, testProduct } from './storage-test-data.ts';
+import { emptyPull, testDevice, testId, testProduct, testRegister } from './storage-test-data.ts';
 import {
   applyPull,
   applyStock,
@@ -178,6 +178,7 @@ export function shopData(scenario: Scenario, deviceId: string, total: number): P
         createdAt: '2026-01-01T00:00:00Z',
       },
     ],
+    registers: [testRegister('01')],
     categories: categories.map((name, index) => ({
       ...row,
       id: testId(7, index + 1),
