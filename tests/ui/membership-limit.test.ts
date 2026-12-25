@@ -243,6 +243,8 @@ describe('หยุดเปิดบิลใหม่', () => {
     await enter();
     await heading(LOCKED).waitFor();
     expect(await button('เปิดกะและเริ่มขาย').count()).toBe(0);
+    // หน้านี้ถามเซิร์ฟเวอร์เองหนึ่งครั้งตอนเปิด ถ้ารอบนั้นเห็นการต่ออายุก่อน ปุ่มจะหายไปก่อนกด
+    expect(await syncNow()).toBe(true);
     setPaid(20);
     await button('ต่ออายุแล้ว ตรวจอีกครั้ง').click();
     await button('เปิดกะและเริ่มขาย').waitFor();
