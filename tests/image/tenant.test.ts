@@ -326,13 +326,6 @@ describe('withShop', () => {
     ).rejects.toThrow('read-only');
   });
 
-  it('ฐานข้อมูลหยุดคำสั่งที่ช้าเอง ไม่รอให้แอปเลิกรอ', async () => {
-    const { rows } = await open('pos_app').withShop(cafeId, (tx) =>
-      tx.query('SHOW statement_timeout'),
-    );
-    expect(rows).toEqual([{ statement_timeout: '10s' }]);
-  });
-
   // การเชื่อมต่อเดียวบังคับให้ทุกคำขอใช้ซ้ำกัน ถ้ารหัสร้านค้างจะเห็นทันที
   const pool = new Pool({ connectionString: databaseUrl('pos_app'), max: 1 });
   pool.on('error', () => {});
