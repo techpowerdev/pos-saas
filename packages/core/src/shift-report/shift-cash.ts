@@ -52,14 +52,19 @@ type DrawerCash = {
   openingFloatSatang: number;
   /** เงินสดที่เป็นยอดขาย ไม่ใช่เงินที่ลูกค้ายื่น */
   cashSalesSatang: number;
+  /** เงินสดที่จ่ายคืนลูกค้าในกะนี้ บิลเดิมอาจขายในกะอื่น */
+  cashRefundsSatang: number;
 } & CashMovementTotals;
 
 /**
  * เงินสดที่ควรมีในลิ้นชัก สูตรนี้มีที่เดียว ทั้งเครื่องและเซิร์ฟเวอร์ใช้ร่วมกัน (ADR D2-01)
- * คืนเงินสด (D3) ให้เพิ่มที่นี่
  */
 export const expectedCash = (cash: DrawerCash): number =>
-  cash.openingFloatSatang + cash.cashSalesSatang + cash.payInSatang - cash.payOutSatang;
+  cash.openingFloatSatang +
+  cash.cashSalesSatang -
+  cash.cashRefundsSatang +
+  cash.payInSatang -
+  cash.payOutSatang;
 
 /** ติดลบคือเงินขาด */
 export const cashDifference = (cash: { countedSatang: number; expectedSatang: number }): number =>

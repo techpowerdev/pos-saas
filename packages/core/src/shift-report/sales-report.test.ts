@@ -4,6 +4,7 @@ import {
   averageBill,
   dayGrossProfit,
   fillHours,
+  netSales,
   type SalesGroup,
   sumGrossProfit,
 } from './sales-report.ts';
@@ -135,11 +136,28 @@ describe('กำไรขั้นต้น', () => {
     expect(dayGrossProfit([groupOf([weighed, weighed], null)])).toBe(1000 - 333);
   });
 
+  it('หักใบคืนของวันนั้น และได้ต้นทุนคืนเฉพาะของที่กลับเข้าสต๊อก', () => {
+    const sales = [groupOf([[line(10_700, 4000)], [line(10_700, 4000)]], 700)];
+    const restocked = groupOf([[line(10_700, 4000)]], 700);
+    const discarded = { ...restocked, costMilliSatang: 0 };
+    expect(dayGrossProfit(sales)).toBe(12_000);
+    expect(dayGrossProfit(sales, [restocked])).toBe(6000);
+    expect(dayGrossProfit(sales, [discarded])).toBe(2000);
+    // วันที่มีแต่ใบคืนของบิลเก่า
+    expect(dayGrossProfit([], [restocked])).toBe(-6000);
+    expect(dayGrossProfit([], [groupOf([[line(10_700, null)]], 700)])).toBeNull();
+  });
+
   it('รวมหลายวันโดยข้ามวันที่บอกไม่ได้', () => {
     expect(sumGrossProfit([100, null, -30])).toBe(70);
     expect(sumGrossProfit([null, null])).toBeNull();
     expect(sumGrossProfit([])).toBeNull();
   });
+});
+
+it('ยอดสุทธิของตัวอย่าง 7 และ 8 ใน spec D3', () => {
+  expect(netSales({ totalSatang: 50_000, refundSatang: 20_000 })).toBe(30_000);
+  expect(netSales({ totalSatang: 0, refundSatang: 8000 })).toBe(-8000);
 });
 
 describe('ชั่วโมงของวันที่ขาย', () => {

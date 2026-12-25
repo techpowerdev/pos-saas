@@ -33,12 +33,16 @@ export function requireAmounts(order: OrderCreate): void {
  * ทุกเลขมาพร้อมงานอย่างน้อยหนึ่งงาน และทั้งสองอย่างเริ่มที่ 1 เลขที่เครื่องออกเองจึงไม่เกินลำดับงาน (ADR A5-01)
  * ไม่กักเลขที่ข้าม เพราะเกิดได้เมื่อบิลก่อนหน้าถูกกัก
  */
-export function requireDocument({ seq, payload, waived }: ReceivedOperation<OrderCreate>): void {
-  const { document, soldAt } = payload;
+export function requireDocument(
+  { seq, waived }: Pick<ReceivedOperation, 'seq' | 'waived'>,
+  document: { docNo: number; issuedAt: string },
+  /** เวลาขายหรือเวลาคืน */
+  at: string,
+): void {
   if (document.docNo > seq && !waived.includes('wrong_document_no')) {
     throw new Rejected('wrong_document_no', 'document.docNo');
   }
-  const gapMs = Math.abs(Date.parse(document.issuedAt) - Date.parse(soldAt));
+  const gapMs = Math.abs(Date.parse(document.issuedAt) - Date.parse(at));
   if (gapMs > DAY_MS && !waived.includes('wrong_time')) {
     throw new Rejected('wrong_time', 'document.issuedAt');
   }

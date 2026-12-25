@@ -1,7 +1,7 @@
 import { type AuditLog, type CashMoveKind, cashDifference } from '@pos/core';
 import { formatBaht, formatQuantity } from '../platform/index.ts';
 import { SHIFT_REASON_NAMES } from '../shift-report/index.ts';
-import { AFTER_COUNT_TEXT, cashMoveTitle } from '../sync/index.ts';
+import { AFTER_COUNT_TEXT, cashMoveTitle, refundText } from '../sync/index.ts';
 import { businessTypeName, percentText } from './texts.ts';
 
 type Details = Exclude<AuditLog['after'], null>;
@@ -68,6 +68,7 @@ const bahtText = (details: Details, field: string) => {
 function quarantinedItem(details: Details): string {
   const type = text(details, 'type');
   if (type === 'order.create') return `บิล ${text(details, 'receiptNo')}`.trim();
+  if (type === 'refund.create') return `ใบคืนเงิน ${text(details, 'receiptNo')}`.trim();
   if (type === 'cash.move') return 'รายการเงินเข้า-ออก';
   if (type === 'shift.open') return 'รายการเปิดกะ';
   return type === 'shift.close' ? 'รายการปิดกะ' : 'รายการ';
@@ -205,6 +206,19 @@ const cashEntry =
     };
   };
 
+/** เช่น "ยกเลิกบิล R01A-000593 คืนเงินสด, ทำผิดรายการ (V01A-000007)" */
+const refundEntry =
+  (kind: string) =>
+  (_: Details, after: Details): EntryText => {
+    const how = refundText({ method: text(after, 'method'), reason: text(after, 'reason') });
+    const amountSatang = number(after, 'totalSatang');
+    return {
+      what: `${kind} ${text(after, 'receiptNo')} ${how} (${text(after, 'refundNo')})`,
+      amountSatang: amountSatang === undefined ? undefined : -amountSatang,
+      needsApproval: true,
+    };
+  };
+
 /** งานที่เพิ่มเรื่องใหม่ในประวัติต้องเพิ่มข้อความที่นี่ด้วย */
 const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText> = {
   'shop.create': (_, after) => ({ what: `เปิดร้าน ${text(after, 'name')}` }),
@@ -254,6 +268,8 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
     amountSatang: number(after, 'discountSatang'),
     needsApproval: after.needsApproval === true,
   }),
+  'order.refund': refundEntry('คืนเงินบิล'),
+  'order.void': refundEntry('ยกเลิกบิล'),
   'shift.open': (_, after) => ({
     what: 'เปิดกะ เงินทอนตั้งต้น',
     amountSatang: number(after, 'openingFloatSatang'),

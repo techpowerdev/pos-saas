@@ -13,7 +13,7 @@ import { Button, Card, ChoiceGroup, Notice, TextField } from '../platform/index.
 import { type OwnerConnection, timeText } from '../sync/index.ts';
 import { DayTable, SalesChart } from './sales-chart.tsx';
 import styles from './sales-report.module.css';
-import { Completeness, Payments, TopProducts, Totals } from './sales-report-parts.tsx';
+import { Completeness, MethodAmounts, TopProducts, Totals } from './sales-report-parts.tsx';
 
 type Choice = ReportPeriod | 'custom';
 const CHOICES: { value: Choice; label: string }[] = [
@@ -88,12 +88,23 @@ export function SalesReportPage({ connection }: { connection: OwnerConnection })
             {report.billCount > 0 && (
               <>
                 <SalesChart report={report} />
-                <Payments payments={report.payments} />
-                <TopProducts products={report.topProducts} />
+                <MethodAmounts
+                  title="วิธีรับเงิน"
+                  rows={report.payments}
+                  note="พร้อมเพย์ โอน และบัตร คนขายเป็นผู้ยืนยันว่าเงินเข้า"
+                />
               </>
             )}
+            <MethodAmounts
+              title="คืนเงินทางไหน"
+              rows={report.refunds.methods}
+              note="บิลเดิมอาจขายก่อนช่วงนี้"
+            />
+            {report.billCount > 0 && <TopProducts products={report.topProducts} />}
           </div>
-          {report.billCount > 0 && report.days.length > 1 && <DayTable days={report.days} />}
+          {(report.billCount > 0 || report.refunds.count > 0) && report.days.length > 1 && (
+            <DayTable days={report.days} />
+          )}
         </>
       )}
     </div>

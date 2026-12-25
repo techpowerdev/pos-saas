@@ -1,4 +1,11 @@
-import { type Bill, CALC_VERSION, type TaxTotals, taxTotals } from './bill.ts';
+import {
+  type Bill,
+  type BillLine,
+  CALC_VERSION,
+  type TaxTotals,
+  taxTotals,
+  vatInGross,
+} from './bill.ts';
 import { assertInteger, multiplyDivide, sum } from './integer.ts';
 import { MoneyError } from './money-error.ts';
 
@@ -7,70 +14,85 @@ export type RefundQuantity = {
   lineNo: number;
   qtyMilli: number;
 };
+export type RefundLine = RefundQuantity & { netSatang: number };
 
-export type Refund = TaxTotals & {
+/** สิ่งที่ต้องใช้จากบิลเดิม รายการเรียงตามลำดับในบิล */
+export type RefundableBill = Pick<Bill, 'calcVersion'> & {
+  lines: readonly Pick<BillLine, 'qtyMilli' | 'netSatang'>[];
+};
+
+export type Refund = {
+  /** `void` คือใบเดียวที่คืนครบทั้งบิล */
+  kind: 'void' | 'refund';
   totalSatang: number;
-  lines: (RefundQuantity & { netSatang: number })[];
+  lines: RefundLine[];
 };
 
 /**
- * ยอดคืน = ยอดของจำนวนที่เหลือก่อนคืน − หลังคืน คืนกี่ครั้งก็รวมได้เท่าบิลเดิม
- * `refunded` คือทุกรายการที่เคยคืนของบิลนี้ ถ้าส่งมาไม่ครบ ยอดคืนจะผิด
+ * เงินคืนต่อรายการ = สุทธิของรายการ − เงินที่คืนไปแล้วจริง − สุทธิของจำนวนที่เหลือหลังคืน (ADR D3-01)
+ * คืนกี่ครั้งก็รวมได้เท่าบิลเดิม `refunded` คือทุกอย่างที่ผู้เรียกรู้ว่าคืนไปแล้ว
  */
 export function calculateRefund(
-  bill: Bill,
-  refunded: readonly RefundQuantity[],
+  bill: RefundableBill,
+  refunded: readonly RefundLine[],
   request: readonly RefundQuantity[],
 ): Refund {
   if (bill.calcVersion !== CALC_VERSION) {
     throw new MoneyError('unknown_calc_version', 'calcVersion');
   }
   if (request.length === 0) throw new MoneyError('no_refund_lines', 'request');
-
-  const before = bill.lines.map((line) => line.qtyMilli);
-  const take = (from: number[], items: readonly RefundQuantity[], name: string) => {
-    for (const [index, { lineNo, qtyMilli }] of items.entries()) {
-      const field = `${name}.${index}`;
-      assertInteger(qtyMilli, 1, 'invalid_quantity', `${field}.qtyMilli`);
-      const remaining = from[lineNo - 1];
-      if (remaining === undefined) throw new MoneyError('unknown_line', `${field}.lineNo`);
-      if (qtyMilli > remaining) {
-        throw new MoneyError('refund_exceeds_remaining', `${field}.qtyMilli`);
-      }
-      from[lineNo - 1] = remaining - qtyMilli;
-    }
-  };
-  take(before, refunded, 'refunded');
   if (new Set(request.map((item) => item.lineNo)).size !== request.length) {
     throw new MoneyError('duplicate_line', 'request');
   }
-  const after = [...before];
-  take(after, request, 'request');
 
-  const remainingLines = (quantities: number[]) =>
-    bill.lines.map((line, index) => ({
-      taxCategory: line.taxCategory,
-      netSatang: multiplyDivide(line.netSatang, quantities[index] ?? 0, line.qtyMilli),
-    }));
-  const linesBefore = remainingLines(before);
-  const linesAfter = remainingLines(after);
-  const taxBefore = taxTotals(linesBefore, bill.vatRateBp);
-  const taxAfter = taxTotals(linesAfter, bill.vatRateBp);
-
+  const left = bill.lines.map(({ qtyMilli, netSatang }) => ({ qtyMilli, netSatang }));
+  const take = ({ lineNo, qtyMilli }: RefundQuantity, field: string) => {
+    assertInteger(qtyMilli, 1, 'invalid_quantity', `${field}.qtyMilli`);
+    const line = left[lineNo - 1];
+    const sold = bill.lines[lineNo - 1];
+    if (!line || !sold) throw new MoneyError('unknown_line', `${field}.lineNo`);
+    if (qtyMilli > line.qtyMilli) {
+      throw new MoneyError('refund_exceeds_remaining', `${field}.qtyMilli`);
+    }
+    line.qtyMilli -= qtyMilli;
+    return { line, sold };
+  };
+  for (const [index, item] of refunded.entries()) {
+    const field = `refunded.${index}`;
+    assertInteger(item.netSatang, 0, 'invalid_amount', `${field}.netSatang`);
+    take(item, field).line.netSatang -= item.netSatang;
+  }
   const lines = request
-    .map(({ lineNo, qtyMilli }) => ({
-      lineNo,
-      qtyMilli,
-      netSatang:
-        (linesBefore[lineNo - 1]?.netSatang ?? 0) - (linesAfter[lineNo - 1]?.netSatang ?? 0),
-    }))
+    .map(({ lineNo, qtyMilli }, index) => {
+      const { line, sold } = take({ lineNo, qtyMilli }, `request.${index}`);
+      const keptSatang = multiplyDivide(sold.netSatang, line.qtyMilli, sold.qtyMilli);
+      // ใบก่อนหน้าที่คิดโดยไม่รู้กันอาจคืนเศษไปเกิน
+      return { lineNo, qtyMilli, netSatang: Math.max(0, line.netSatang - keptSatang) };
+    })
     .sort((a, b) => a.lineNo - b.lineNo);
 
+  const isWholeBill = refunded.length === 0 && left.every(({ qtyMilli }) => qtyMilli === 0);
   return {
-    totalSatang: sum(lines.map((line) => line.netSatang)),
-    vatableGrossSatang: taxBefore.vatableGrossSatang - taxAfter.vatableGrossSatang,
-    exemptSatang: taxBefore.exemptSatang - taxAfter.exemptSatang,
-    vatSatang: taxBefore.vatSatang - taxAfter.vatSatang,
+    kind: isWholeBill ? 'void' : 'refund',
+    totalSatang: sum(lines.map(({ netSatang }) => netSatang)),
     lines,
+  };
+}
+
+/**
+ * VAT ของใบคืน = VAT ที่คืนสะสมหลังรวมใบนี้ − VAT ที่คืนไปแล้ว รวมกันจึงเท่าบิลเดิมไม่ว่าใบไหนมาก่อน
+ * `refunded` ต้องเป็นผลรวมของทุกใบที่รับแล้ว จึงคิดได้ที่เซิร์ฟเวอร์เท่านั้น (ADR D3-01)
+ */
+export function refundTax(
+  bill: Pick<Bill, 'vatRateBp' | 'vatableGrossSatang' | 'vatSatang'>,
+  refunded: Pick<TaxTotals, 'vatableGrossSatang' | 'vatSatang'>,
+  lines: readonly Pick<BillLine, 'netSatang' | 'taxCategory'>[],
+): TaxTotals {
+  const { vatableGrossSatang, exemptSatang } = taxTotals(lines, bill.vatRateBp);
+  const leftSatang = bill.vatableGrossSatang - refunded.vatableGrossSatang - vatableGrossSatang;
+  return {
+    vatableGrossSatang,
+    exemptSatang,
+    vatSatang: bill.vatSatang - vatInGross(leftSatang, bill.vatRateBp) - refunded.vatSatang,
   };
 }

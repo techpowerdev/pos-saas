@@ -247,6 +247,26 @@ it('ส่วนลดแสดงยอดเงินและผู้อน�
   expect(describeEntry(entry(within)).approvalMissing).toBe(false);
 });
 
+it('คืนเงินและยกเลิกบิลบอกเลข วิธี เหตุผล และผู้อนุมัติ', () => {
+  const after = {
+    refundNo: 'V01A-000007',
+    receiptNo: 'R01A-000593',
+    totalSatang: 11_500,
+    method: 'cash',
+    reason: 'changed_mind',
+  };
+  expect(describeEntry(entry({ action: 'order.refund', approver: owner, after }))).toMatchObject({
+    what: 'คืนเงินบิล R01A-000593 คืนเงินสด, ลูกค้าเปลี่ยนใจ (V01A-000007)',
+    amountSatang: -11_500,
+    approver: 'สมชาย',
+    approvalMissing: false,
+  });
+  const newer = { ...after, method: 'points', reason: 'added_later' };
+  expect(describeEntry(entry({ action: 'order.void', after: newer })).what).toBe(
+    'ยกเลิกบิล R01A-000593 อื่น ๆ, อื่น ๆ (V01A-000007)',
+  );
+});
+
 it('เงินออกแสดงเป็นยอดติดลบ และเหตุผลใหม่ที่ไม่รู้จักยังแสดงได้', () => {
   const after = { amountSatang: 200, reason: 'added_later', note: null, afterCount: false };
   expect(describeEntry(entry({ action: 'cash.pay_out', after }))).toMatchObject({

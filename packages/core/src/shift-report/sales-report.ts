@@ -1,6 +1,6 @@
 import { multiplyDivide, vatInGross } from '../receipt-tax/index.ts';
 
-/** ยอดรวมของบิลที่มีวันที่ขายและอัตรา VAT เดียวกัน */
+/** ยอดรวมของบิล หรือของใบคืน ที่มีวันที่ขายและอัตรา VAT เดียวกัน */
 export type SalesGroup = {
   vatRateBp: number | null;
   totalSatang: number;
@@ -16,9 +16,19 @@ export type SalesGroup = {
 
 /**
  * กำไรขั้นต้นของหนึ่งวัน = ยอดขาย − VAT − ต้นทุน นับเฉพาะรายการที่มีต้นทุน (spec E1)
+ * ใบคืนของวันนั้นหักด้วยสูตรเดียวกัน โดยต้นทุนที่ได้คืนนับเฉพาะของที่กลับเข้าสต๊อก (spec D3)
  * `null` คือไม่มีรายการไหนมีต้นทุน จึงบอกกำไรไม่ได้
  */
-export function dayGrossProfit(groups: readonly SalesGroup[]): number | null {
+export function dayGrossProfit(
+  sales: readonly SalesGroup[],
+  refunds: readonly SalesGroup[] = [],
+): number | null {
+  const sold = grossProfit(sales);
+  const returned = grossProfit(refunds);
+  return sold === null && returned === null ? null : (sold ?? 0) - (returned ?? 0);
+}
+
+function grossProfit(groups: readonly SalesGroup[]): number | null {
   if (groups.every((group) => group.costedLineCount === 0)) return null;
   const revenueSatang = groups.reduce((total, group) => {
     const { vatRateBp, totalSatang, vatSatang, uncostedVatableSatang, uncostedExemptSatang } =
@@ -36,6 +46,10 @@ export function sumGrossProfit(days: readonly (number | null)[]): number | null 
   const known = days.filter((day) => day !== null);
   return known.length === 0 ? null : known.reduce((total, day) => total + day, 0);
 }
+
+/** ติดลบได้เมื่อวันนั้นคืนบิลเก่ามากกว่าที่ขาย */
+export const netSales = (sales: { totalSatang: number; refundSatang: number }): number =>
+  sales.totalSatang - sales.refundSatang;
 
 /** ปัดครึ่งขึ้นเป็นสตางค์ `null` คือไม่มีบิล */
 export const averageBill = (totalSatang: number, billCount: number): number | null =>

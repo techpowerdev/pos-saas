@@ -55,6 +55,7 @@ describe('ตารางตัวอย่างใน spec D2', () => {
     const expectedSatang = expectedCash({
       openingFloatSatang: float,
       cashSalesSatang: sales.receivedSatang.cash,
+      cashRefundsSatang: 0,
       ...sumCashMovements([]),
     });
     expect(sales.billCount).toBe(orders.length);
@@ -72,9 +73,21 @@ describe('ตารางตัวอย่างใน spec D5', () => {
     [50_000, 0, [move('pay_out', 60_000)], 0, -10_000, 10_000],
   ])('ตั้งต้น %i ขาย %i', (openingFloatSatang, cashSalesSatang, moves, counted, expected, diff) => {
     const cash = sumCashMovements(moves);
-    const expectedSatang = expectedCash({ openingFloatSatang, cashSalesSatang, ...cash });
+    const drawer = { openingFloatSatang, cashSalesSatang, cashRefundsSatang: 0 };
+    const expectedSatang = expectedCash({ ...drawer, ...cash });
     expect(expectedSatang).toBe(expected);
     expect(cashDifference({ countedSatang: counted, expectedSatang })).toBe(diff);
+  });
+});
+
+describe('ตารางตัวอย่างใน spec D3', () => {
+  it.each([
+    ['1 ขายและคืนเงินสด', 100_000, 27_000, 6500, 120_500],
+    ['2 ขายพร้อมเพย์แล้วคืนเงินสด', 50_000, 0, 10_000, 40_000],
+    ['3 ขายเงินสดแล้วโอนคืน', 50_000, 10_000, 0, 60_000],
+  ])('%s', (_name, openingFloatSatang, cashSalesSatang, cashRefundsSatang, expected) => {
+    const drawer = { openingFloatSatang, cashSalesSatang, cashRefundsSatang };
+    expect(expectedCash({ ...drawer, ...sumCashMovements([]) })).toBe(expected);
   });
 });
 
@@ -121,6 +134,6 @@ it('เงินเข้า-ออกสุ่ม 500 รายการ ยอ
     running += kind === 'pay_in' ? amountSatang : -amountSatang;
     return { kind, amountSatang };
   });
-  const drawer = { openingFloatSatang: 100_000, cashSalesSatang: 0 };
+  const drawer = { openingFloatSatang: 100_000, cashSalesSatang: 0, cashRefundsSatang: 0 };
   expect(expectedCash({ ...drawer, ...sumCashMovements(moves) })).toBe(running);
 });

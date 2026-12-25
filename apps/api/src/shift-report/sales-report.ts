@@ -5,6 +5,7 @@ import {
   daysInRange,
   fillHours,
   type HourSales,
+  netSales,
   periodRange,
   type SalesGroup,
   type SalesReport,
@@ -48,6 +49,29 @@ const SALES_SQL = `
            sum(costed_lines) AS costed_lines, sum(uncosted_vatable) AS uncosted_vatable,
            sum(uncosted_exempt) AS uncosted_exempt
     FROM items GROUP BY 1, 2
+  ), refunded AS MATERIALIZED (
+    -- นับในวันที่คืน แต่ใช้อัตรา VAT ของบิลเดิม
+    SELECT r.id, r.order_id, r.business_date, o.vat_rate_bp, r.total_satang, r.vat_satang, r.method
+    FROM pos.refunds r JOIN pos.orders o ON o.shop_id = $1 AND o.id = r.order_id
+    WHERE r.shop_id = $1 AND r.business_date BETWEEN $2 AND $3
+  ), refunded_costs AS (
+    SELECT f.business_date, f.vat_rate_bp,
+           -- ของที่เสียไม่กลับเข้าสต๊อก ร้านจึงไม่ได้ต้นทุนคืน
+           coalesce(sum(i.unit_cost_satang * b.qty_milli) FILTER (WHERE b.restock), 0)
+             AS cost_milli_satang,
+           count(i.unit_cost_satang) AS costed_lines,
+           coalesce(sum(b.net_satang) FILTER (
+             WHERE i.unit_cost_satang IS NULL AND i.tax_category = 'vat'), 0) AS uncosted_vatable,
+           coalesce(sum(b.net_satang) FILTER (
+             WHERE i.unit_cost_satang IS NULL AND i.tax_category = 'exempt'), 0) AS uncosted_exempt
+    FROM refunded f
+    JOIN pos.refund_items b ON b.shop_id = $1 AND b.refund_id = f.id
+    JOIN pos.order_items i ON i.shop_id = $1 AND i.order_id = f.order_id AND i.line_no = b.line_no
+    GROUP BY 1, 2
+  ), refund_slips AS (
+    SELECT business_date, vat_rate_bp, count(*) AS refund_count,
+           sum(total_satang) AS total_satang, sum(vat_satang) AS vat_satang
+    FROM refunded GROUP BY 1, 2
   )
   SELECT
     (SELECT coalesce(json_agg(json_build_object(
@@ -58,6 +82,18 @@ const SALES_SQL = `
       )), '[]')
      FROM bills b JOIN costs c ON c.business_date = b.business_date
        AND c.vat_rate_bp IS NOT DISTINCT FROM b.vat_rate_bp) AS groups,
+    (SELECT coalesce(json_agg(json_build_object(
+        'date', b.business_date, 'refundCount', b.refund_count, 'vatRateBp', b.vat_rate_bp,
+        'totalSatang', b.total_satang, 'vatSatang', b.vat_satang,
+        'costMilliSatang', c.cost_milli_satang, 'costedLineCount', c.costed_lines,
+        'uncostedVatableSatang', c.uncosted_vatable, 'uncostedExemptSatang', c.uncosted_exempt
+      )), '[]')
+     FROM refund_slips b JOIN refunded_costs c ON c.business_date = b.business_date
+       AND c.vat_rate_bp IS NOT DISTINCT FROM b.vat_rate_bp) AS "refundGroups",
+    (SELECT coalesce(json_agg(m), '[]') FROM (
+       SELECT method, sum(total_satang) AS "amountSatang" FROM refunded
+       GROUP BY method HAVING sum(total_satang) > 0 ORDER BY 2 DESC, 1
+     ) m) AS "refundMethods",
     (SELECT coalesce(json_agg(h), '[]') FROM (
        SELECT hour, sum(total_satang) AS "totalSatang" FROM sold WHERE $2 = $3 GROUP BY hour
      ) h) AS hours,
@@ -80,6 +116,8 @@ const SALES_SQL = `
 
 type SalesRow = Pick<SalesReport, 'payments' | 'topProducts' | 'uncosted'> & {
   groups: (SalesGroup & { date: string; billCount: number })[];
+  refundGroups: (SalesGroup & { date: string; refundCount: number })[];
+  refundMethods: SalesReport['refunds']['methods'];
   hours: HourSales[];
 };
 
@@ -118,18 +156,22 @@ export function readSalesReport(
     const { rows: registers } = await tx.query<RegisterRow>(REGISTERS_SQL, [shopId]);
     const { rows } = await tx.query<SalesRow>(SALES_SQL, [shopId, range.from, range.to]);
     // คำสั่งนี้ไม่มี FROM ชั้นนอก จึงได้หนึ่งแถวเสมอ
-    const { groups, hours, payments, topProducts, uncosted } = rows[0] as SalesRow;
+    const row = rows[0] as SalesRow;
+    const { groups, refundGroups, hours, payments, topProducts, uncosted } = row;
 
     const byDate = Map.groupBy(groups, ({ date }) => date);
+    const refundsByDate = Map.groupBy(refundGroups, ({ date }) => date);
     const days = daysInRange(range).map((date) => {
       const found = byDate.get(date) ?? [];
       return {
         date,
         billCount: found.reduce((sum, { billCount }) => sum + billCount, 0),
         totalSatang: total(found),
+        refundSatang: total(refundsByDate.get(date) ?? []),
       };
     });
     const totalSatang = total(days);
+    const refundSatang = total(refundGroups);
     const billCount = days.reduce((sum, day) => sum + day.billCount, 0);
     return {
       from: range.from,
@@ -137,8 +179,16 @@ export function readSalesReport(
       readAt: readAt.toISOString(),
       billCount,
       totalSatang,
+      netSatang: netSales({ totalSatang, refundSatang }),
+      refunds: {
+        count: refundGroups.reduce((sum, { refundCount }) => sum + refundCount, 0),
+        totalSatang: refundSatang,
+        methods: row.refundMethods,
+      },
       averageSatang: averageBill(totalSatang, billCount),
-      grossProfitSatang: sumGrossProfit([...byDate.values()].map(dayGrossProfit)),
+      grossProfitSatang: sumGrossProfit(
+        days.map(({ date }) => dayGrossProfit(byDate.get(date) ?? [], refundsByDate.get(date))),
+      ),
       uncosted,
       days,
       hours: fillHours(hours, Number(shop.dayCutover.slice(0, 2))),

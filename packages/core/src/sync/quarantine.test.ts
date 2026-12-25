@@ -11,7 +11,15 @@ it('รับเรื่องหนึ่งข้ามเรื่องน�
     'wrong_time',
     'vat_rate_mismatch',
   ]);
-  for (const code of ['already_exists', 'money_mismatch', 'added_later', '']) {
+  expect(waivedCodes('approval_required')).toContain('wrong_time');
+  for (const code of [
+    'refund_not_supported',
+    'refund_exceeds_order',
+    'already_exists',
+    'money_mismatch',
+    'added_later',
+    '',
+  ]) {
     expect(waivedCodes(code)).toEqual([]);
   }
 });

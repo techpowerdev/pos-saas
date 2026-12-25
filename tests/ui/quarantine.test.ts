@@ -316,6 +316,57 @@ describe('บิลที่ต้องตรวจ', () => {
     await page.getByText('ไม่มีบิลที่ต้องตรวจ').waitFor();
   });
 
+  it('ใบคืนเงินที่ถูกกักบอกยอด วิธี เหตุผล และสาเหตุของใบคืน', async () => {
+    const payload = {
+      orderId: id(902),
+      shiftId: id(900),
+      kind: 'refund',
+      reason: 'changed_mind',
+      method: 'cash',
+      staffId: id(901),
+      approvedBy: id(901),
+      refundedAt: '2026-12-24T10:00:00.000Z',
+      businessDate: '2026-12-24',
+      totalSatang: 11_500,
+      lines: [
+        {
+          lineNo: 1,
+          qtyMilli: 1000,
+          netSatang: 11_500,
+          restock: false,
+          refundedQtyMilli: 0,
+          refundedSatang: 0,
+        },
+      ],
+      document: {
+        id: id(903),
+        seriesId: id(904),
+        docNo: 7,
+        taxProfileId: id(905),
+        issuedAt: '2026-12-24T10:00:00.000Z',
+      },
+    };
+    const item = { type: 'refund.create', totalSatang: 11_500 };
+    add(1, 'approval_required', { ...item, receiptNo: 'V01A-000007' }).payload = payload;
+    add(2, 'refund_exceeds_order', { ...item, receiptNo: 'V01A-000008' }).payload = payload;
+    await openAsOwner();
+    await button(/^V01A-000008/).click();
+    await page.getByText('อาจถูกคืนไปแล้วจากอีกเครื่อง').waitFor();
+    await page.getByText('คืนเงินสด, ลูกค้าเปลี่ยนใจ').waitFor();
+    await button('ตรวจอีกครั้ง').waitFor();
+    await expectAccessible(page);
+    await button('ปิดเรื่อง ไม่บันทึกรายการนี้').click();
+    await button('ไม่ได้เกิดขึ้นจริง').click();
+    await button('ปิดเรื่อง').click();
+    await page.getByText('ปิดเรื่อง V01A-000008 แล้ว ไม่หักจากยอดขาย').waitFor();
+
+    await button(/^V01A-000007/).click();
+    await page.getByText('ระบบจะบันทึกคุณเป็นผู้อนุมัติ').waitFor();
+    await button('รับรายการนี้').click();
+    await page.getByText('ไม่มีบิลที่ต้องตรวจ').waitFor();
+    expect(api.decisions.at(-1)).toEqual({ action: 'accept', errorCode: 'approval_required' });
+  });
+
   it('สาเหตุและชนิดงานที่แอปรุ่นนี้ไม่รู้จักยังเปิดดูได้', async () => {
     add(1, 'added_later', { type: 'added.later', receiptNo: null, totalSatang: null });
     add(2, 'invalid_payload', { receiptNo: null, totalSatang: null, staffName: null });

@@ -28,6 +28,10 @@ const wholeNumber = (value: string) =>
 const BILL_TOTAL = `CASE WHEN i.op_type = 'order.create'
   THEN ${wholeNumber("i.payload->>'total_satang'")} END`;
 
+/** เงินของรายการเดียว ไม่ใช่ยอดขาย จึงไม่อยู่ในยอดรวม */
+const ITEM_TOTAL = `CASE WHEN i.op_type IN ('order.create', 'refund.create')
+  THEN ${wholeNumber("i.payload->>'total_satang'")} END`;
+
 const TOTALS = `
   count(*) FILTER (WHERE i.op_type = 'order.create')::int AS bill_count,
   count(*) FILTER (WHERE i.op_type <> 'order.create')::int AS other_count,
@@ -38,7 +42,7 @@ const ITEM_SQL = `
   SELECT i.id, i.op_type, i.error_code, i.error_detail, i.occurred_at, i.received_at,
          d.label AS device_label, r.name AS register_name, p.name AS staff_name,
          s.prefix, ${wholeNumber("i.payload#>>'{document,doc_no}'")}::text AS doc_no,
-         (${BILL_TOTAL})::text AS total_satang
+         (${ITEM_TOTAL})::text AS total_satang
   FROM i
   JOIN pos.devices d ON d.shop_id = $1 AND d.id = i.device_id
   JOIN pos.registers r ON r.shop_id = $1 AND r.id = d.register_id
@@ -161,8 +165,9 @@ export async function readDetail(
     const { rows } = await tx.query<{ payload: unknown; existing_sold_at: Date | null }>(
       `WITH i AS (${OPEN_ITEMS})
        SELECT i.payload,
-         (SELECT o.sold_at FROM pos.documents x
+         (SELECT coalesce(r.refunded_at, o.sold_at) FROM pos.documents x
           JOIN pos.orders o ON o.shop_id = $1 AND o.id = x.order_id
+          LEFT JOIN pos.refunds r ON r.shop_id = $1 AND r.id = x.refund_id
           JOIN pos.doc_series s ON s.shop_id = $1 AND s.id = x.series_id
           WHERE x.shop_id = $1 AND i.error_code = 'already_exists'
             AND s.id::text = lower(i.payload#>>'{document,series_id}')

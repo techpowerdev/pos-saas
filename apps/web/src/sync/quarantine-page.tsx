@@ -205,7 +205,7 @@ function Items({ items, onOpen }: ItemsProps) {
                   {timeText(item.occurredAt ?? item.receivedAt, item.receivedAt)}
                   {item.staffName && ` ${item.staffName}`}
                 </span>
-                <span className={styles.reason}>{reasonOf(item.errorCode).title}</span>
+                <span className={styles.reason}>{reasonOf(item).title}</span>
               </span>
               {item.totalSatang !== null && <strong>{formatBaht(item.totalSatang)}</strong>}
             </button>

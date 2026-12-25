@@ -10,7 +10,7 @@ export const createOrder = defineHandler(orderCreateSchema, async (tx, sender, o
   const { entityId: orderId, payload: order } = operation;
   const { shopId } = sender;
   requireAmounts(order);
-  requireDocument(operation);
+  requireDocument(operation, order.document, order.soldAt);
   await requireRecentTimes(tx, operation, {
     soldAt: order.soldAt,
     'document.issuedAt': order.document.issuedAt,
