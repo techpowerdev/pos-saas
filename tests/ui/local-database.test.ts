@@ -2262,7 +2262,7 @@ describe('จับคู่และรุ่นของแอป', () => {
     });
     expect(before).toHaveLength(1);
 
-    await page.goto(`http://localhost:${port}`);
+    page = await openPage();
     await summary().getByText('งานรอส่ง 1 งาน').waitFor();
     const after = await page.evaluate(async () => {
       const database = await storageTest.openCurrentDevice();
