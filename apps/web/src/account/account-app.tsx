@@ -150,6 +150,7 @@ export function AccountApp() {
           detail="เครื่องของเจ้าของ"
           currentDeviceId={null}
           discountCapBp={0}
+          sellerId={null}
           onEnded={start}
           onStaffChanged={async () => {}}
           online
@@ -240,6 +241,7 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
         detail={detail}
         currentDeviceId={profile.device.id}
         discountCapBp={profile.shop.discountCapBp}
+        sellerId={seller.id}
         onEnded={lock}
         onStaffChanged={refresh}
         online={seller.online}
@@ -297,7 +299,7 @@ function CashierPages(props: CashierPagesProps) {
       }
     >
       {tab === 'sale' ? (
-        <DeviceSale seller={{ role: 'cashier', discountCapBp }} />
+        <DeviceSale seller={{ id: sellerId, role: 'cashier', discountCapBp }} />
       ) : (
         <StockTab sellerId={sellerId} onRevoked={onRevoked} />
       )}
@@ -328,6 +330,8 @@ type OwnerPagesProps = {
   detail: string;
   currentDeviceId: string | null;
   discountCapBp: number;
+  /** `null` คือไม่ได้อยู่บนเครื่องขาย */
+  sellerId: string | null;
   onEnded: () => void;
   onStaffChanged: () => Promise<void>;
   /** ได้สิทธิ์เจ้าของจากเซิร์ฟเวอร์แล้ว ถ้ายังจะใช้ได้เฉพาะงานที่ทำในเครื่องได้ */
@@ -377,8 +381,10 @@ function OwnerPages(props: OwnerPagesProps) {
         </>
       }
     >
-      {tab === 'sale' && (
-        <DeviceSale seller={{ role: 'owner', discountCapBp: props.discountCapBp }} />
+      {tab === 'sale' && props.sellerId && (
+        <DeviceSale
+          seller={{ id: props.sellerId, role: 'owner', discountCapBp: props.discountCapBp }}
+        />
       )}
       {tab === 'catalog' && (
         <CatalogTab

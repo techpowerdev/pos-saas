@@ -3,11 +3,12 @@ import { createRoot } from 'react-dom/client';
 import { AppShell, type NavItem } from './platform/index.ts';
 import { openTestShop, type Scenario, scenarios } from './sale-test-data.ts';
 import { type AskOwner, SaleScreen, type Seller } from './selling/index.ts';
+import { testId } from './storage-test-data.ts';
 import type { DeviceDatabase } from './sync/index.ts';
 
 /**
  * หน้าลองขายด้วยร้านสมมติ ไม่อยู่ในแอปที่ปล่อย
- * เลือกได้ที่ท้ายที่อยู่ เช่น ?shop=no-vat&products=2000&text=large&stock=low
+ * เลือกได้ที่ท้ายที่อยู่ เช่น ?shop=no-vat&products=2000&text=large&stock=low&shift=none
  * ขายเป็นเจ้าของด้วย seller=owner และตั้งเพดานส่วนลดด้วย cap=5
  */
 
@@ -22,6 +23,7 @@ const navItems = [
 
 const parameters = new URLSearchParams(location.search);
 const seller: Seller = {
+  id: testId(12, 1),
   role: parameters.get('seller') === 'owner' ? 'owner' : 'cashier',
   discountCapBp: Number(parameters.get('cap') ?? 10) * 100,
 };
@@ -53,7 +55,10 @@ const reactRoot = createRoot(root);
 
 async function show(shop: Scenario): Promise<void> {
   const total = Number(parameters.get('products') ?? 0);
-  const database = await openTestShop(shop, total, parameters.get('stock') === 'low');
+  const database = await openTestShop(shop, total, {
+    hasLowStock: parameters.get('stock') === 'low',
+    hasShift: parameters.get('shift') !== 'none',
+  });
   reactRoot.render(
     <StrictMode>
       <SaleTest database={database} />

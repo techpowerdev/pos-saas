@@ -717,15 +717,16 @@ describe('ไม่มีเน็ตและสิทธิ์หมดอา�
       type: 'module',
       content: `
         import * as sync from '/src/sync/index.ts';
-        import { shopData } from '/src/sale-test-data.ts';
-        globalThis.sourceModules = { ...sync, shopData };`,
+        import { shopData, skipOpenShift } from '/src/sale-test-data.ts';
+        globalThis.sourceModules = { ...sync, shopData, skipOpenShift };`,
     });
     await page.waitForFunction(() => 'sourceModules' in globalThis);
     await page.evaluate(async () => {
-      const { openCurrentDevice, applyPull, shopData } = globalThis.sourceModules;
+      const { openCurrentDevice, applyPull, shopData, skipOpenShift } = globalThis.sourceModules;
       const database = await openCurrentDevice();
       if (!database) throw new Error('ยังไม่ได้จับคู่');
       const { deviceId, shopId } = await database.requireDevice();
+      await skipOpenShift(database);
       const rows = shopData('vat', deviceId, 0);
       const shops = rows.shops.map((shop) => ({ ...shop, id: shopId }));
       // กลุ่มตัวเลือกของโซดา

@@ -22,6 +22,12 @@
   gap: 18px;
 }
 
+.openShift {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .frame {
   display: flex;
   flex-direction: column;
@@ -248,6 +254,15 @@
 .total {
   font-size: var(--text-3xl);
   line-height: 1.2;
+}
+
+/* จองที่สองบรรทัดไว้ ถ้าปุ่มสูงขึ้นตอนยอดยาว รายการสินค้าจะขยับระหว่างที่แตะรัว ๆ */
+.openBill > button[data-variant="next"] {
+  min-height: max(72px, calc(2lh + 15px));
+}
+
+.openBill .total {
+  white-space: nowrap;
 }
 
 /* บิล */
@@ -507,15 +522,12 @@
   overflow-wrap: anywhere;
 }
 
-/* จองที่หนึ่งบรรทัดไว้ก่อน ถ้าคำเตือนดันรายการสินค้าขึ้น การแตะรัวที่แถวล่างสุดจะพลาดไปโดนคำเตือน */
+/* จองที่หนึ่งบรรทัดไว้ตั้งแต่บิลว่าง ถ้าคำเตือนดันรายการสินค้าขึ้น การแตะรัวที่แถวล่างสุดจะพลาดไปโดนคำเตือน */
 
 .phoneSnack {
   flex: none;
-  font-size: var(--text-sm);
-}
-
-.phoneSnack[data-reserved] {
   min-height: calc(1lh + 12px);
+  font-size: var(--text-sm);
 }
 
 .phoneSnack[data-one-line] [role="status"] span {

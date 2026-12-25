@@ -26,7 +26,7 @@ const cartOf = (lines: CartLine[], discount: Discount | null = null): Cart => ({
 });
 const cafe = (latte: Discount | undefined, discount: Discount | null) =>
   cartOf([line(1, 65, 2, latte), line(2, 30, 1)], discount);
-const cashier: Seller = { role: 'cashier', discountCapBp: 1000 };
+const cashier: Seller = { id: 'cashier', role: 'cashier', discountCapBp: 1000 };
 const isMissing = (cart: Cart, seller = cashier) =>
   needsApproval(cart, calculateCart(cart, 700), seller);
 const approve = (cart: Cart): Cart => ({

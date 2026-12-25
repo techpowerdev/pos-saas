@@ -1,4 +1,4 @@
-import { calculateBill, type OrderCreate } from '@pos/core';
+import { calculateBill, type OrderCreate, shiftOpenSchema } from '@pos/core';
 import type { BrowserContext, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SyncStatus } from '../../apps/web/src/sync/index.ts';
@@ -73,7 +73,7 @@ function run<T>(code: string, target = page): Promise<T> {
     const { deviceStore } = await import('/src/account/device-store.ts');
     const sync = await import('/src/sync/index.ts');
     const data = await import('/src/storage-test-data.ts');
-    const { shopData } = await import('/src/sale-test-data.ts');
+    const { shopData, skipOpenShift } = await import('/src/sale-test-data.ts');
     const database = await deviceStore.database();
     ${code}
   })()`);
@@ -93,7 +93,8 @@ const pendingBecomes = (count: number) =>
     timeout: 10_000,
     interval: 50,
   });
-const useShop = async () => {
+const useShop = async ({ hasShift = true } = {}) => {
+  if (hasShift) await run('await skipOpenShift(database);');
   api.shopData = await run(`return shopData('vat', data.testId(1, 1), 0);`);
 };
 
@@ -541,6 +542,80 @@ describe('ป้ายรอส่ง', () => {
       await menu.getByText(name, { exact: true }).click();
       await pill('ส่งครบแล้ว').waitFor();
     }
+  });
+});
+
+describe('เปิดกะ', () => {
+  const openShift = () => button('เปิดกะและเริ่มขาย');
+
+  it('ไม่มีเน็ตก็เปิดได้ ส่งงานเดียวในชื่อคนเปิด และเปลี่ยนคนขายแล้วไม่ถามอีก', async () => {
+    await pair();
+    await useShop({ hasShift: false });
+    expect(await syncNow()).toBe(true);
+    api.online = false;
+    await enter();
+    for (const key of ['5', '00']) await button(key).click();
+    await openShift().dblclick();
+    await button(/โซดา/).waitFor();
+    expect((await status()).pending).toBe(1);
+
+    await button('เปลี่ยนคนขาย').click();
+    await button(/^เจ้าของสมมติ/).click();
+    for (const digit of '482915') await button(digit).click();
+    await button(/โซดา/).waitFor();
+    await reopen();
+    await enter();
+    await button(/โซดา/).waitFor();
+
+    api.online = true;
+    await pendingBecomes(0);
+    const [operation, ...others] = api.received.values();
+    expect(others).toEqual([]);
+    expect(operation?.type).toBe('shift.open');
+    expect(shiftOpenSchema.parse(operation?.payload)).toMatchObject({
+      openedBy: '00000000-0000-4000-8000-000000000012',
+      openingFloatSatang: 50_000,
+    });
+    expect(operation?.entityId).toBe(await run('return (await database.readState("shift")).id;'));
+  });
+
+  it('รู้ว่านาฬิกาคลาด เตือนให้ตั้งเวลาก่อน แต่ยังเปิดกะได้', async () => {
+    await pair();
+    await useShop({ hasShift: false });
+    expect(await syncNow()).toBe(true);
+    await enter();
+    await openShift().waitFor();
+    const warning = page.getByText('เวลาในเครื่องนี้ไม่ตรงกับเวลาจริง');
+    expect(await warning.count()).toBe(0);
+    api.online = false;
+    await run(`const record = await database.readState('sync');
+      await database.writeState('sync', { ...record, clockSkewMs: ${3 * DAY_MS} });`);
+    await warning.waitFor();
+    await page.setViewportSize({ width: 360, height: 800 });
+    await expectAccessible(page);
+    await openShift().click();
+    await button(/โซดา/).waitFor();
+  });
+
+  it('ไม่ได้ต่อเน็ตครบ 14 วัน บอกให้ต่อเน็ตก่อน แต่มีบิลค้างเปิดกะเพื่อขายบิลนั้นต่อได้', async () => {
+    await pair();
+    await useShop({ hasShift: false });
+    expect(await syncNow()).toBe(true);
+    api.online = false;
+    await run(`const record = await database.readState('sync');
+      await database.writeState('sync', { ...record, offlineMs: ${15 * DAY_MS} });`);
+    await enter();
+    await heading('ต่อเน็ตก่อนเปิดบิลใหม่').waitFor();
+    await run(`const soda = (await sync.readCatalog(database)).products
+        .find(({ name }) => name === 'โซดา');
+      await sync.saveCart(database, { channel: 'takeaway', lines: [{
+        id: 1, productId: soda.id, name: soda.name, sellBy: soda.sellBy,
+        unitName: soda.unitName, taxCategory: soda.taxCategory,
+        unitPriceSatang: soda.priceSatang, modifiersSatang: 0, qtyMilli: 1000, modifiers: [] }] });`);
+    await reopen();
+    await enter();
+    await openShift().click();
+    await button('รับเงิน 12.00').waitFor();
   });
 });
 

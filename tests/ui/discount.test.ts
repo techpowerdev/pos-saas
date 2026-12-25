@@ -71,7 +71,7 @@ function run<T>(code: string): Promise<T> {
     const { deviceStore } = await import('/src/account/device-store.ts');
     const sync = await import('/src/sync/index.ts');
     const data = await import('/src/storage-test-data.ts');
-    const { shopData } = await import('/src/sale-test-data.ts');
+    const { shopData, skipOpenShift } = await import('/src/sale-test-data.ts');
     const database = await deviceStore.database();
     ${code}
   })()`);
@@ -96,6 +96,7 @@ async function openSale(person: 'ฝน' | 'เจ้าของสมมติ
   await page.getByLabel('รหัสจับคู่ 8 หลัก', { exact: true }).fill(pairingCode);
   await button('จับคู่เครื่อง').click();
   await button(/^ฝน/).waitFor();
+  await run('await skipOpenShift(database);');
   api.shopData = await run(`return shopData('vat', data.testId(1, 1), 0);`);
   expect(await run('return sync.syncNow();')).toBe(true);
   await enter(person);

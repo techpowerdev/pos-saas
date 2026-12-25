@@ -8,7 +8,7 @@ import {
 import type { Cart } from '../sync/index.ts';
 
 /** คนที่กำลังขาย และเพดานส่วนลดล่าสุดของร้านที่เครื่องรู้ */
-export type Seller = { role: 'owner' | 'cashier'; discountCapBp: number };
+export type Seller = { id: string; role: 'owner' | 'cashier'; discountCapBp: number };
 
 /** ขอให้เจ้าของใส่ PIN ได้ `null` เมื่อไม่อนุมัติ */
 export type AskOwner = (request: {
