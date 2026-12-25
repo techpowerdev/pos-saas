@@ -1,5 +1,18 @@
 export { isBrowserSafe } from './browser.ts';
 export { EMPTY_CART, readCart, readPayments, saveCart, savePayments } from './cart.ts';
+export type { CashMoveRequest } from './cash-move.ts';
+export {
+  AFTER_COUNT_TEXT,
+  CASH_KIND_NAMES,
+  CASH_REASON_LABELS,
+  cashMoveTitle,
+} from './cash-move-text.ts';
+export {
+  type CashMovement,
+  hasCashMovement,
+  readCashMovements,
+  recordCashMovement,
+} from './cash-movements.ts';
 export { type ClosedBill, closeBill, readClosedBill } from './checkout.ts';
 export { type OfflineState, readSyncStatus, type SyncStatus } from './contact.ts';
 export type {
@@ -74,5 +87,5 @@ export { startSync, syncNow } from './sync-loop.ts';
 export { SyncPill } from './sync-pill.tsx';
 export { useHeldBills } from './use-held-bills.ts';
 export { useSaleTab } from './use-sale-tab.ts';
-export { useOpenShift, useShiftProblem } from './use-shift.ts';
+export { useCashMovements, useOpenShift, useShiftProblem } from './use-shift.ts';
 export { useSyncStatus } from './use-sync-status.ts';

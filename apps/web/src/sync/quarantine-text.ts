@@ -26,6 +26,7 @@ const TYPE_NAMES: Record<string, string> = {
   'order.create': 'บิล',
   'shift.open': 'เปิดกะ',
   'shift.close': 'ปิดกะ',
+  'cash.move': 'เงินเข้า-ออกลิ้นชัก',
   'audit.append': 'ลบบิลที่พักไว้',
   'stock.move': 'ปรับสต๊อก',
 };
@@ -64,6 +65,9 @@ const REASONS: Record<string, Reason> = {
       if (errorDetail === 'businessDate') return 'วันที่ของยอดขายในบิลไม่ตรงกับเวลาขาย';
       if (errorDetail === 'shiftId' && type === 'shift.close') {
         return 'เวลาปิดกะอยู่ก่อนเวลาเปิดกะเกิน 1 วัน นาฬิกาอาจเร็วไปตอนเปิดกะ';
+      }
+      if (errorDetail === 'shiftId' && type === 'cash.move') {
+        return 'เวลาที่บันทึกอยู่ก่อนเวลาเปิดกะเกิน 1 วัน';
       }
       if (errorDetail === 'shiftId') return 'เวลาขายในบิลอยู่ก่อนเวลาเปิดกะเกิน 1 วัน';
       const received = `เซิร์ฟเวอร์ได้รับเมื่อ ${timeText(receivedAt, claimedAt ?? receivedAt)}`;

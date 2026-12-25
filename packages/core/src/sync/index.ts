@@ -1,5 +1,12 @@
 export { type PullResponse, pullResponseSchema } from './pull.ts';
 export {
+  CASH_REASONS,
+  type CashMove,
+  type CashMoveKind,
+  type CashReason,
+  cashMoveSchema,
+  cashNoteSchema,
+  MAX_CASH_MOVE_SATANG,
   MAX_PUSH_OPERATIONS,
   type OrderCreate,
   orderCreateSchema,

@@ -1,4 +1,5 @@
 import {
+  type CashMovementTotals,
   discountTotals,
   expectedCash,
   formatDocumentNo,
@@ -9,13 +10,15 @@ import {
   shiftCloseSchema,
   shiftOpenSchema,
   stockMoveSchema,
+  sumCashMovements,
   sumShiftSales,
 } from '@pos/core';
 import { readPaymentRows } from './cart.ts';
+import { type CashMovement, readMovement } from './cash-movements.ts';
 import type { DeviceDatabase, OpenShift, Operation, ShiftCount } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 import { addOperations } from './operations.ts';
-import { lastShiftClose, openShiftSeq } from './shift.ts';
+import { lastShiftClose, nameOf, openShiftSeq } from './shift.ts';
 import { newShiftClose, type ShiftClosing } from './shift-close.ts';
 
 /** การใช้ PIN เจ้าของหนึ่งครั้ง งานใหม่ที่ให้เจ้าของอนุมัติต้องเพิ่มที่นี่และใน `buildReport` */
@@ -44,6 +47,9 @@ export type OwnerApproval = {
 export type ShiftReport = {
   openingFloatSatang: number;
   sales: ShiftSales;
+  cash: CashMovementTotals;
+  /** เรียงจากเก่าสุด */
+  movements: CashMovement[];
   expectedSatang: number;
   approvals: OwnerApproval[];
 };
@@ -55,10 +61,6 @@ export type ClosedShift = {
   closing: ShiftClose & { byName: string | null };
   report: ShiftReport;
 };
-
-async function nameOf(database: DeviceDatabase, staffId: string): Promise<string | null> {
-  return (await database.staff.get(staffId))?.name ?? null;
-}
 
 /** `null` คือไม่ได้ให้เจ้าของอนุมัติ งานที่อ่านไม่ได้ก็ข้าม เพราะไม่เกี่ยวกับเงิน จึงไม่ควรกันการปิดกะ */
 async function stockApproval(
@@ -79,8 +81,8 @@ async function stockApproval(
 }
 
 /**
- * รวมบิลทุกใบของกะ ทั้งที่ยังไม่ส่งและที่ถูกกัก เพราะเงินอยู่ในลิ้นชักแล้ว (ADR D2-01)
- * บิลที่อ่านไม่ได้แม้ใบเดียวทำให้ยอดผิด จึงหยุดแทนการเดา
+ * รวมบิลและเงินเข้า-ออกทุกรายการของกะ ทั้งที่ยังไม่ส่งและที่ถูกกัก เพราะเงินอยู่ในลิ้นชักแล้ว (ADR D2-01)
+ * บิลหรือรายการที่อ่านไม่ได้แม้รายการเดียวทำให้ยอดผิด จึงหยุดแทนการเดา
  */
 async function buildReport(
   database: DeviceDatabase,
@@ -90,15 +92,21 @@ async function buildReport(
   const operations = await database.operations
     .where('seq')
     .between(await openShiftSeq(database, shift.id), beforeSeq, false, false)
-    .filter(({ type }) => type === 'order.create' || type === 'stock.move')
+    .filter(({ type }) => ['order.create', 'stock.move', 'cash.move'].includes(type))
     .toArray();
   const orders: OrderCreate[] = [];
   const approvals: OwnerApproval[] = [];
+  const movements: CashMovement[] = [];
   for (const operation of operations) {
     const { opId, type, payload, document } = operation;
     if (type === 'stock.move') {
       const approval = await stockApproval(database, operation);
       if (approval) approvals.push(approval);
+      continue;
+    }
+    if (type === 'cash.move') {
+      const movement = await readMovement(database, operation, shift.id);
+      if (movement) movements.push(movement);
       continue;
     }
     const { data: order, error } = orderCreateSchema.safeParse(payload);
@@ -117,9 +125,10 @@ async function buildReport(
   }
   const sales = sumShiftSales(orders);
   const { openingFloatSatang } = shift;
+  const cash = sumCashMovements(movements);
   const cashSalesSatang = sales.receivedSatang.cash;
-  const expectedSatang = expectedCash({ openingFloatSatang, cashSalesSatang });
-  return { openingFloatSatang, sales, expectedSatang, approvals };
+  const expectedSatang = expectedCash({ openingFloatSatang, cashSalesSatang, ...cash });
+  return { openingFloatSatang, sales, cash, movements, expectedSatang, approvals };
 }
 
 /** เรียกใน transaction ที่ตรวจ `requireSaleTab` แล้ว บิลที่ยังไม่จบจะข้ามไปอยู่กะของคนถัดไปไม่ได้ */

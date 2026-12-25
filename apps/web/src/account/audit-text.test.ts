@@ -168,7 +168,21 @@ it.each<[Partial<AuditLog>, string]>([
         systemExpectedSatang: 4000,
       },
     },
-    'ปิดกะ นับได้ 50.20 บาท ควรมี 50.00 บาท เกิน 0.20 บาท (ทอนผิด), นับ 2 ครั้ง ครั้งแรกขาด 20.00 บาท, ระบบคิดได้ 40.00 บาท ต่างกันได้ถ้ามีบิลที่ต้องตรวจ',
+    'ปิดกะ นับได้ 50.20 บาท ควรมี 50.00 บาท เกิน 0.20 บาท (ทอนผิด), นับ 2 ครั้ง ครั้งแรกขาด 20.00 บาท, ระบบคิดได้ 40.00 บาท ต่างกันได้ถ้ามีรายการที่ต้องตรวจ',
+  ],
+  [
+    {
+      action: 'cash.pay_in',
+      after: { amountSatang: 50_000, reason: 'add_change', note: null, afterCount: false },
+    },
+    'เงินเข้า: เติมเงินทอน',
+  ],
+  [
+    {
+      action: 'cash.pay_out',
+      after: { amountSatang: 8550, reason: 'other', note: 'ค่าส่งของ', afterCount: true },
+    },
+    'เงินออก: อื่น ๆ (ค่าส่งของ), บันทึกหลังเห็นผลการนับ',
   ],
 ])('%j', (change, what) => {
   expect(describeEntry(entry(change))).toMatchObject({
@@ -190,6 +204,15 @@ it('ส่วนลดแสดงยอดเงินและผู้อน�
   expect(describeEntry(entry(discount)).approvalMissing).toBe(true);
   const within = { ...discount, after: { ...after, needsApproval: false } };
   expect(describeEntry(entry(within)).approvalMissing).toBe(false);
+});
+
+it('เงินออกแสดงเป็นยอดติดลบ และเหตุผลใหม่ที่ไม่รู้จักยังแสดงได้', () => {
+  const after = { amountSatang: 200, reason: 'added_later', note: null, afterCount: false };
+  expect(describeEntry(entry({ action: 'cash.pay_out', after }))).toMatchObject({
+    what: 'เงินออก: อื่น ๆ',
+    amountSatang: -200,
+  });
+  expect(describeEntry(entry({ action: 'cash.pay_in', after })).amountSatang).toBe(200);
 });
 
 it('เรื่องที่แอปรุ่นนี้ไม่รู้จัก หรือข้อมูลไม่ครบ ยังแสดงได้', () => {

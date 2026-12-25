@@ -16,7 +16,7 @@ const navItems = [
   { id: 'sale', label: 'ขาย', icon: 'sale' },
   { id: 'bills', label: 'บิล', icon: 'bill' },
   { id: 'products', label: 'สินค้า', icon: 'product', tabletOnly: true },
-  { id: 'shift', label: 'ปิดกะ', icon: 'shift' },
+  { id: 'shift', label: 'กะ', icon: 'shift' },
   { id: 'report', label: 'รายงาน', icon: 'report' },
   { id: 'settings', label: 'ตั้งค่า', icon: 'settings', tabletOnly: true },
 ] as const satisfies readonly NavItem<string>[];

@@ -35,18 +35,31 @@ export type CashDenomination = (typeof CASH_DENOMINATIONS)[number];
 export const sumCash = (counts: Readonly<Partial<Record<CashDenomination, number>>>): number =>
   CASH_DENOMINATIONS.reduce((sum, value) => sum + value * (counts[value] ?? 0), 0);
 
+export type CashMovementTotals = { payInSatang: number; payOutSatang: number };
+
+/** เงินเข้าและเงินออกแยกกัน รายการที่แก้ด้วยทางตรงข้ามจึงยังเห็นทั้งคู่ */
+export function sumCashMovements(
+  movements: Iterable<{ kind: 'pay_in' | 'pay_out'; amountSatang: number }>,
+): CashMovementTotals {
+  const totals = { payInSatang: 0, payOutSatang: 0 };
+  for (const { kind, amountSatang } of movements) {
+    totals[kind === 'pay_in' ? 'payInSatang' : 'payOutSatang'] += amountSatang;
+  }
+  return totals;
+}
+
 type DrawerCash = {
   openingFloatSatang: number;
   /** เงินสดที่เป็นยอดขาย ไม่ใช่เงินที่ลูกค้ายื่น */
   cashSalesSatang: number;
-};
+} & CashMovementTotals;
 
 /**
  * เงินสดที่ควรมีในลิ้นชัก สูตรนี้มีที่เดียว ทั้งเครื่องและเซิร์ฟเวอร์ใช้ร่วมกัน (ADR D2-01)
- * คืนเงินสด (D3) และเงินเข้า-ออก (D5) ให้เพิ่มที่นี่
+ * คืนเงินสด (D3) ให้เพิ่มที่นี่
  */
-export const expectedCash = ({ openingFloatSatang, cashSalesSatang }: DrawerCash): number =>
-  openingFloatSatang + cashSalesSatang;
+export const expectedCash = (cash: DrawerCash): number =>
+  cash.openingFloatSatang + cash.cashSalesSatang + cash.payInSatang - cash.payOutSatang;
 
 /** ติดลบคือเงินขาด */
 export const cashDifference = (cash: { countedSatang: number; expectedSatang: number }): number =>

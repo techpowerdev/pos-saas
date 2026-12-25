@@ -1,5 +1,5 @@
 import { CASH_DENOMINATIONS, type CashDenomination, sumCash } from '@pos/core';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import {
   Button,
   Card,
@@ -33,15 +33,19 @@ type CountPageProps = {
   onChange: (counts: CashCounts) => void;
   isBusy: boolean;
   error: string | null;
+  /** รายการเงินเข้า-ออก บนมือถืออยู่เหนือช่องนับ จึงหาเจอโดยไม่ต้องเลื่อน */
+  movements: ReactNode;
   onConfirm: (countedSatang: number) => void;
 };
 
 /** ไม่แสดงยอดที่ควรมีหรือยอดขาย คนนับจึงไม่ปรับตัวเลขให้ตรง */
-export function CountPage({ counts, onChange, isBusy, error, onConfirm }: CountPageProps) {
+export function CountPage(props: CountPageProps) {
+  const { counts, onChange, isBusy, error, movements, onConfirm } = props;
   const [isAskingZero, setAskingZero] = useState(false);
   const countedSatang = sumCash(counts);
   return (
-    <div className={styles.columns}>
+    <div className={`${styles.columns} ${styles.counting}`}>
+      {movements}
       <Card>
         <h1>นับเงินในลิ้นชัก</h1>
         <ul className={styles.cash}>

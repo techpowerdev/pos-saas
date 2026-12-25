@@ -122,7 +122,7 @@ const sell = (payments: Partial<Record<Method, number>>, approvedBy: string | nu
     });`);
 
 async function goToShift() {
-  await button('ปิดกะ').click();
+  await button('กะ').click();
 }
 async function count(entries: Record<string, number>) {
   await heading('นับเงินในลิ้นชัก').waitFor();

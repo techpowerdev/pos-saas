@@ -1,5 +1,6 @@
 import { liveQuery } from 'dexie';
 import { useEffect, useState } from 'react';
+import { type CashMovement, readCashMovements } from './cash-movements.ts';
 import type { DeviceDatabase, OpenShift } from './database.ts';
 import { hasShiftProblem, readShift } from './shift.ts';
 
@@ -25,6 +26,12 @@ function useLive<T>(
 
 export const useOpenShift = (database: DeviceDatabase | null): OpenShift | null =>
   useLive(database, readShift, null);
+
+const NO_MOVEMENTS: CashMovement[] = [];
+
+/** เงินเข้า-ออกในกะที่เปิดอยู่ เรียงจากใหม่สุด */
+export const useCashMovements = (database: DeviceDatabase): CashMovement[] =>
+  useLive(database, readCashMovements, NO_MOVEMENTS);
 
 /** บิลในกะที่เปิดอยู่จะถูกกัก ควรปิดกะแล้วเปิดใหม่ */
 export const useShiftProblem = (database: DeviceDatabase): boolean =>
