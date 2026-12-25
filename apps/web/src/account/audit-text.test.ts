@@ -50,6 +50,22 @@ it.each<[Partial<AuditLog>, string]>([
     },
     'เปลี่ยนส่วนลดที่คนขายให้เองได้ จาก 10% เป็น 0%',
   ],
+  [
+    {
+      action: 'shop.update_settings',
+      before: { businessType: 'cafe', usesQueue: null },
+      after: { businessType: 'retail', usesQueue: false },
+    },
+    'เปลี่ยนประเภทร้าน จาก กาแฟ / สั่งหน้าเคาน์เตอร์ เป็น ค้าปลีก, เลิกใช้เลขคิว',
+  ],
+  [
+    { action: 'shop.update_settings', before: { usesQueue: false }, after: { usesQueue: true } },
+    'เปิดใช้เลขคิว',
+  ],
+  [
+    { action: 'product.import', after: { source: 'starter_menu', productCount: 11 } },
+    'เพิ่มเมนูตัวอย่าง 11 ตัว',
+  ],
   ...(
     [
       [null, '5678', 'เริ่มใช้พร้อมเพย์ เลขลงท้าย 5678'],

@@ -87,6 +87,50 @@
   font-weight: 500;
 }
 
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.setup {
+  display: flex;
+  flex-direction: column;
+  margin: -12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  min-height: 76px;
+  padding: 10px 0;
+}
+
+.setup > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.setup > [data-done] {
+  color: var(--brand);
+}
+
+.setupText {
+  min-width: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.setup h2 {
+  font-size: var(--text-lg);
+}
+
 .soon {
   color: var(--ink-2);
   font-size: var(--text-sm);

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { textLine } from '../platform/index.ts';
 import { pinSchema } from './pin.ts';
-import { discountCapSchema } from './shop-settings.ts';
+import { BUSINESS_TYPES, discountCapSchema } from './shop-settings.ts';
 
 const id = z.guid();
 const name = textLine(120, 'กรุณาใส่ชื่อ', 'ชื่อยาวเกินไป');
@@ -27,9 +27,6 @@ export const otpVerifySchema = z.object({
   challengeId: id,
   code: z.string().regex(/^[0-9]{6}$/, 'ใส่ตัวเลข 6 หลัก'),
 });
-
-/** ร้านนั่งโต๊ะยังไม่เปิดให้สมัคร */
-export const BUSINESS_TYPES = ['cafe', 'retail', 'service', 'other'] as const;
 
 /** รับเลขที่มีขีดหรือเว้นวรรค */
 export const taxIdSchema = z

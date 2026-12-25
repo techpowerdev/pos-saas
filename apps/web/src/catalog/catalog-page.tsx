@@ -10,6 +10,7 @@ import { readLocalCatalog } from './local-catalog.ts';
 import { countUses, ModifierGroupPage } from './modifier-group-page.tsx';
 import { ProductForm } from './product-form.tsx';
 import { ProductList } from './product-list.tsx';
+import { StarterMenuPage } from './starter-menu-page.tsx';
 import { onHandFrom, type StockSource, type StockWorker } from './stock-worker.ts';
 
 type CatalogPageProps = {
@@ -22,11 +23,19 @@ type CatalogPageProps = {
   onLeaveStateChange: (state: LeaveState) => void;
   /** ทำ `action` หลังถามผู้ใช้แล้วว่าทิ้งค่าที่ยังไม่บันทึกได้ */
   leave: (action: () => void) => void;
+  /** เปิดหน้าย่อยนี้เลย เมื่อทำเสร็จหรือย้อนกลับจะเรียก `onStartClosed` แทนการไปรายการสินค้า */
+  start?: CatalogStart | undefined;
+  onStartClosed?: (() => void) | undefined;
 };
+
+/** วิธีเพิ่มสินค้าของร้านใหม่ */
+export type CatalogStart = 'starter' | 'import' | 'product';
+const startView = (start: CatalogStart): View =>
+  start === 'product' ? { name: 'product', product: null } : { name: start };
 
 type Loaded = { catalog: Catalog; source: 'server' | 'device' };
 type View =
-  | { name: 'list' | 'categories' | 'modifiers' | 'import' }
+  | { name: 'list' | 'categories' | 'modifiers' | 'import' | 'starter' }
   | { name: 'product'; product: CatalogProduct | null };
 
 /** ลองใหม่เองระหว่างที่ไปไม่ถึงเซิร์ฟเวอร์ เพราะเบราว์เซอร์รู้แค่ว่ามีสัญญาณ ไม่รู้ว่าใช้ได้จริง */
@@ -34,11 +43,20 @@ const RETRY_MS = 10_000;
 const MESSAGE_MS = 5000;
 
 export function CatalogPage(props: CatalogPageProps) {
-  const { connection, openDatabase, worker, onLeaveStateChange, leave } = props;
+  const { connection, openDatabase, worker, onLeaveStateChange, leave, start } = props;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [offline, setOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<View>({ name: 'list' });
+  const [firstView] = useState<View>(() => (start ? startView(start) : { name: 'list' }));
+  const [view, setView] = useState(firstView);
+  /** คำตอบที่มาหลังออกจากแท็บนี้แล้วต้องไม่พาผู้ใช้ย้ายหน้า */
+  const isOpen = useRef(false);
+  useEffect(() => {
+    isOpen.current = true;
+    return () => {
+      isOpen.current = false;
+    };
+  }, []);
   const [message, setMessage] = useState<string | null>(null);
 
   const [database, setDatabase] = useState<DeviceDatabase | null>(null);
@@ -134,7 +152,14 @@ export function CatalogPage(props: CatalogPageProps) {
     setView(next);
   };
   // คำตอบที่มาช้าต้องไม่ปิดหน้าอื่นที่เปิดหลังจากนั้น
-  const close = () => setView((now) => (now === view ? { name: 'list' } : now));
+  const close = () => {
+    if (start && props.onStartClosed && view === firstView) {
+      if (isOpen.current) props.onStartClosed();
+      return;
+    }
+    setView((now) => (now === view ? { name: 'list' } : now));
+  };
+  const backTo = start && view === firstView ? 'เริ่มต้น' : 'สินค้า';
 
   if (!loaded) {
     return (
@@ -226,6 +251,23 @@ export function CatalogPage(props: CatalogPageProps) {
           messageOf={connection.messageOf}
           onLeaveStateChange={onLeaveStateChange}
           reload={load}
+          backTo={backTo}
+          onBack={() => leave(close)}
+        />
+      )}
+      {view.name === 'starter' && (
+        <StarterMenuPage
+          catalog={catalog}
+          offline={offline}
+          client={client}
+          messageOf={connection.messageOf}
+          onLeaveStateChange={onLeaveStateChange}
+          reload={load}
+          onSaved={(count) => {
+            close();
+            setMessage(`เพิ่มเมนูตัวอย่าง ${count} รายการแล้ว`);
+          }}
+          backTo={backTo}
           onBack={() => leave(close)}
         />
       )}
@@ -259,6 +301,7 @@ export function CatalogPage(props: CatalogPageProps) {
             setMessage(`เลิกขาย ${product.name} แล้ว`);
           }}
           reload={load}
+          backTo={backTo}
           onBack={() => leave(close)}
         />
       )}

@@ -840,6 +840,7 @@ describe('ใครเรียก API ไหนได้', () => {
       `/v1/shop/settings?shop_id=${shop.shopId}`,
       { discountCapBp: 0 },
     ],
+    'GET /v1/shop/setup': (shop) => [`/v1/shop/setup?shop_id=${shop.shopId}`],
     'GET /v1/shop/promptpay': (shop) => [`/v1/shop/promptpay?shop_id=${shop.shopId}`],
     'PUT /v1/shop/promptpay': (shop) => [
       `/v1/shop/promptpay?shop_id=${shop.shopId}`,

@@ -23,8 +23,9 @@ export function registerPromptpay(app: FastifyInstance, { database }: AccountDep
     const wanted = parse(shopPromptpaySchema, request.body);
     const { shopId, staffId } = ownerOf(request);
     return database.withShop(shopId, async (tx): Promise<ShopPromptpay> => {
+      // เหตุผลเดียวกับ shop-settings.ts
       const { rows } = await tx.query<{ settings: unknown }>(
-        'SELECT settings FROM pos.shops WHERE id = $1 FOR UPDATE',
+        'SELECT settings FROM pos.shops WHERE id = $1 FOR NO KEY UPDATE',
         [shopId],
       );
       const before = { promptpay: readPromptpay(rows[0]?.settings) };

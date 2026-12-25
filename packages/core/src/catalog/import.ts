@@ -6,9 +6,13 @@ import {
   MAX_CATEGORIES,
   MAX_PRODUCTS,
 } from './contract.ts';
+import { createModifierGroupSchema, MAX_MODIFIER_GROUPS } from './modifiers.ts';
 import { MAX_STOCK_MILLI } from './stock.ts';
 
-/** ฐานข้อมูลเขียนช้าลงตามจำนวนแถวต่อครั้ง จำนวนนี้ยังเสร็จทันเวลาที่แอปรอคำตอบ */
+/**
+ * ฐานข้อมูลเขียนช้าลงตามจำนวนแถวต่อครั้ง จำนวนนี้ยังเสร็จทันเวลาที่แอปรอคำตอบ
+ * นับรวมการผูกกลุ่มตัวเลือกกับสินค้า ซึ่งเขียนสินค้าละหลายแถวเหมือนกัน
+ */
 export const MAX_IMPORT_BARCODES = 10_000;
 
 /** บาร์โค้ดทุกรูปแบบของเลขเดียวกันได้ค่าเดียว */
@@ -18,7 +22,7 @@ export const barcodeKey = (code: string) =>
 const isUnique = (values: readonly string[]) => new Set(values).size === values.length;
 
 const importedProductSchema = createProductSchema
-  .omit({ modifierGroupIds: true, lowStockMilli: true, isAvailable: true })
+  .omit({ lowStockMilli: true, isAvailable: true })
   .extend({
     /** ยอดตั้งต้น `null` คือไม่รู้ยอด */
     openingMilli: z.int().min(0).max(MAX_STOCK_MILLI).nullable().default(null),
@@ -30,18 +34,30 @@ const importedProductSchema = createProductSchema
   .refine(
     ({ openingMilli, sellBy }) => sellBy === 'weight' || (openingMilli ?? 0) % 1000 === 0,
     'สินค้าที่ขายเป็นชิ้นต้องใส่เป็นจำนวนเต็ม',
+  )
+  .refine(
+    ({ sellBy, modifierGroupIds }) => sellBy === 'piece' || modifierGroupIds.length === 0,
+    'สินค้าที่ขายตามน้ำหนักใช้ตัวเลือกไม่ได้',
   );
+
+/** รายการมาจากไหน ใช้บอกในประวัติ */
+export const IMPORT_SOURCES = ['excel', 'starter_menu'] as const;
 
 /** นำเข้าทั้งชุดในครั้งเดียว แอปสร้างทุกรหัสเอง ส่งชุดเดิมซ้ำจึงได้ผลเดิม */
 export const productImportSchema = z
   .strictObject({
     id: z.uuid(),
+    source: z.enum(IMPORT_SOURCES).default('excel'),
     /** หมวดใหม่ที่สินค้าในชุดนี้ใช้ */
     categories: z.array(createCategorySchema).max(MAX_CATEGORIES),
+    /** กลุ่มตัวเลือกใหม่ที่สินค้าในชุดนี้ใช้ */
+    modifierGroups: z.array(createModifierGroupSchema).max(MAX_MODIFIER_GROUPS).default([]),
     products: z.array(importedProductSchema).min(1).max(MAX_PRODUCTS),
   })
   .refine(
-    ({ categories, products }) =>
+    ({ categories, modifierGroups, products }) =>
+      isUnique(modifierGroups.map(({ id }) => id)) &&
+      isUnique(modifierGroups.flatMap(({ modifiers }) => modifiers.map(({ id }) => id))) &&
       isUnique(categories.map(({ id }) => id)) &&
       isUnique(categories.map(({ name }) => nameKey(name))) &&
       isUnique(products.map(({ id }) => id)) &&
@@ -51,8 +67,12 @@ export const productImportSchema = z
   )
   .refine(
     ({ products }) =>
-      products.reduce((total, { barcodes }) => total + barcodes.length, 0) <= MAX_IMPORT_BARCODES,
-    'บาร์โค้ดในชุดที่นำเข้ามากเกินไป',
+      products.reduce(
+        (total, { barcodes, modifierGroupIds }) =>
+          total + barcodes.length + modifierGroupIds.length,
+        0,
+      ) <= MAX_IMPORT_BARCODES,
+    'บาร์โค้ดและตัวเลือกในชุดที่นำเข้ามากเกินไป',
   );
 export type ProductImport = z.infer<typeof productImportSchema>;
 
