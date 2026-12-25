@@ -1,10 +1,8 @@
 import { type Discount, sumModifiers } from '@pos/core';
-import type { Cart, CartLine, CartModifier } from '../sync/index.ts';
+import { type Cart, type CartLine, type CartModifier, EMPTY_CART } from '../sync/index.ts';
 import type { Product } from './catalog.ts';
 
 type Modifiers = readonly CartModifier[];
-
-export const EMPTY_CART: Cart = { lines: [], channel: 'takeaway', discount: null, approval: null };
 
 const isSameModifiers = (a: Modifiers, b: Modifiers) =>
   a.length === b.length &&
@@ -24,6 +22,7 @@ const isSameItem = (line: CartLine, product: Product, modifiers: Modifiers) =>
   line.name === product.name &&
   line.unitPriceSatang === product.priceSatang &&
   line.taxCategory === product.taxCategory &&
+  (line.trackStock ?? product.trackStock) === product.trackStock &&
   isSameModifiers(line.modifiers ?? [], modifiers);
 
 /** `modifiers` เรียงตามที่แสดงในหน้าต่างตัวเลือก */
@@ -47,6 +46,7 @@ export function addToCart(
       unitPriceSatang: product.priceSatang,
       modifiers,
       modifiersSatang: sumModifiers(modifiers),
+      trackStock: product.trackStock,
       qtyMilli,
     },
   ];

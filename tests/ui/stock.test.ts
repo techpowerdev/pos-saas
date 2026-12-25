@@ -324,8 +324,8 @@ describe('หน้าขาย', () => {
     await bill().getByRole('status').getByText('เหลือในสต๊อก 3 แต่ขายต่อได้: โซดา').waitFor();
     await tile('โซดา').click();
     await button('รับเงิน 60.00').click();
-    await dialog('ยังรับเงินไม่ได้').waitFor();
-    await page.keyboard.press('Escape');
+    await page.getByRole('region', { name: 'รับเงิน', exact: true }).waitFor();
+    await button('กลับไปที่บิล').click();
     for (let count = 0; count < 2; count += 1) await button('ลดจำนวน โซดา').click();
     await bill().getByText('แต่ขายต่อได้').waitFor({ state: 'detached' });
 

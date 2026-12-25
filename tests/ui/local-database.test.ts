@@ -920,6 +920,172 @@ describe('ออกเลขบิล', () => {
   });
 });
 
+describe('ปิดบิล', () => {
+  /** สิ่งที่การปิดบิลเปลี่ยนได้ทั้งหมด */
+  const snapshot = () =>
+    page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      const rows = await database.state.toArray();
+      const operations = await database.operations.toArray();
+      return {
+        state: Object.fromEntries(rows.map(({ key, value }) => [key, value])),
+        operations: operations.map(({ opId, document }) => [opId, document?.docNo]),
+      };
+    });
+
+  beforeEach(async () => {
+    await page.evaluate(async () => {
+      const { applyPull, catalogPages, openCurrentDevice, testRegister, testId } = storageTest;
+      const database = await openCurrentDevice();
+      const [first] = catalogPages(1, 1);
+      if (!database || !first) throw new Error('ยังไม่ได้จับคู่');
+      await applyPull(database, {
+        ...first,
+        shops: first.shops.map((shop) => ({ ...shop, modules: { queue: true } })),
+        registers: [testRegister('01')],
+      });
+      await database.writeState('shift', {
+        id: testId(13, 1),
+        openedBy: testId(12, 1),
+        openedAt: '2026-12-24T01:00:00Z',
+        openingFloatSatang: 0,
+      });
+    });
+  });
+
+  /** เก็บบิล 20 บาทที่รับแล้ว 5 บาท คืนคำขอปิดบิลที่รับส่วนที่เหลือ */
+  const prepare = (round: number) =>
+    page.evaluate(async (n) => {
+      const { openCurrentDevice, savePayments, testCartLine, testId } = storageTest;
+      const database = await openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      const paidAt = '2026-12-25T03:00:00.000Z';
+      const line = { ...testCartLine(1), qtyMilli: 2000, trackStock: true };
+      const cart = { lines: [line], channel: 'takeaway', discount: null, approval: null } as const;
+      const first = {
+        method: 'transfer',
+        amountSatang: 500,
+        tenderedSatang: null,
+        paidAt,
+      } as const;
+      await savePayments(database, cart, [first]);
+      return {
+        opId: testId(14, n),
+        orderId: testId(15, n),
+        documentId: testId(16, n),
+        soldAt: paidAt,
+        staffId: testId(12, 1),
+        cart,
+        payments: [
+          first,
+          { method: 'cash', amountSatang: 1500, tenderedSatang: 2000, paidAt } as const,
+        ],
+        totalSatang: 2000,
+        discountApprovedBy: null,
+      };
+    }, round);
+
+  it('บังคับปิดเบราว์เซอร์ระหว่างปิดบิล 20 ครั้ง ได้บิลที่ปิดแล้วหรือบิลเดิมอย่างใดอย่างหนึ่ง', async () => {
+    let bills = 0;
+    let request = await prepare(1);
+    for (let round = 1; round <= 20; round += 1) {
+      const pid = await browserProcess();
+      const closed = context.waitForEvent('close');
+      // ปิดคนละจังหวะ ตั้งแต่ยังไม่เริ่มเขียนจนบันทึกเสร็จแล้ว
+      const closing = page
+        .evaluate(async (checkout) => {
+          const database = await storageTest.openCurrentDevice();
+          if (database) await storageTest.closeBill(database, checkout);
+        }, request)
+        .catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, (round - 1) * 2));
+      process.kill(pid, 'SIGKILL');
+      await Promise.all([closed, closing]);
+      await openBrowser();
+
+      const { state, operations } = await snapshot();
+      const isClosed = operations.some(([opId]) => opId === request.opId);
+      if (isClosed) bills += 1;
+      expect(operations.map(([, docNo]) => docNo)).toEqual(upTo(bills));
+      expect(state.cart).toHaveLength(isClosed ? 0 : 1);
+      expect(state.cartPayments).toHaveLength(isClosed ? 0 : 1);
+      expect(state.queue ?? []).toMatchObject(bills > 0 ? [{ last: bills }] : []);
+      if (isClosed) request = await prepare(round + 1);
+    }
+  }, 120_000);
+
+  it('บันทึกล้มที่ขั้นใดก็ตาม หรือล้มตอนจบ ไม่มีส่วนใดเปลี่ยน แล้วสั่งซ้ำได้บิลเดียว', async () => {
+    const request = await prepare(1);
+    const before = await snapshot();
+    /** ล้มที่การเขียนครั้งที่ `step` หรือยกเลิก transaction หลังเขียนครั้งนั้น คืนจำนวนที่เขียนไป */
+    const closeWithFault = (step: number, isAbort: boolean) =>
+      page.evaluate(
+        async ([checkout, failAt, abort]) => {
+          const database = await storageTest.openCurrentDevice();
+          if (!database) throw new Error('ยังไม่ได้จับคู่');
+          const store = IDBObjectStore.prototype;
+          const { put, add } = store;
+          let writes = 0;
+          const wrap = (original: typeof put) =>
+            function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+              writes += 1;
+              if (writes === failAt && !abort) throw new DOMException('', 'QuotaExceededError');
+              const result = original.apply(this, args);
+              if (writes === failAt) {
+                result.addEventListener('success', () => this.transaction.abort());
+              }
+              return result;
+            };
+          store.put = wrap(put);
+          store.add = wrap(add);
+          const code = await storageTest.closeBill(database, checkout).then(
+            () => 'closed',
+            (error) => error.code,
+          );
+          Object.assign(store, { put, add });
+          return { code, writes };
+        },
+        [request, step, isAbort] as const,
+      );
+
+    // เลขคิว เลขบิล ลำดับงาน งาน และล้างบิล 4 แถว
+    const steps = 8;
+    for (const step of upTo(steps)) {
+      for (const isAbort of [false, true]) {
+        const { code } = await closeWithFault(step, isAbort);
+        expect(code).toBe(isAbort ? 'storage_failed' : 'storage_full');
+        expect(await snapshot()).toEqual(before);
+      }
+    }
+    expect(await closeWithFault(0, false)).toEqual({ code: 'closed', writes: steps });
+    expect(await closeWithFault(0, false)).toEqual({ code: 'closed', writes: 0 });
+    const { state, operations } = await snapshot();
+    expect(operations).toEqual([[request.opId, 1]]);
+    expect(state).toMatchObject({ cart: [], cartPayments: [], queue: [{ last: 1 }] });
+  });
+
+  it('สองแท็บสั่งปิดบิลเดียวกันพร้อมกัน ได้บิลเดียว', async () => {
+    const request = await prepare(1);
+    const other = await openPage();
+    const close = (target: Page) =>
+      target.evaluate(async (checkout) => {
+        const database = await storageTest.openCurrentDevice();
+        if (!database) throw new Error('ยังไม่ได้จับคู่');
+        return storageTest.closeBill(database, checkout).then(
+          ({ documentNo }) => documentNo,
+          (error) => error.code as string,
+        );
+      }, request);
+    const results = await Promise.all([close(page), close(other), close(page)]);
+    expect(results.filter((result) => result !== 'tab_replaced')).not.toHaveLength(0);
+    expect(new Set(results.filter((result) => result !== 'tab_replaced'))).toEqual(
+      new Set(['R01A-000001']),
+    );
+    expect((await snapshot()).operations).toEqual([[request.opId, 1]]);
+  });
+});
+
 describe('รับข้อมูลร้าน', () => {
   it('หลุดกลางทางแล้วรับต่อจากจุดเดิม และยังไม่พร้อมขายจนกว่าจะครบ', async () => {
     const steps = await page.evaluate(async () => {

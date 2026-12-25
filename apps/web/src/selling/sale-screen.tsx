@@ -3,9 +3,11 @@ import { useEffect, useState } from 'react';
 import { Button, Card, Notice } from '../platform/index.ts';
 import {
   type Cart,
+  type CartPayment,
   type DeviceDatabase,
   type OpenShift,
   readCatalog,
+  readPayments,
   readPullProgress,
   readShift,
   readShop,
@@ -28,6 +30,7 @@ type State =
       tax: TaxInfo;
       hasChannel: boolean;
       savedCart: Cart;
+      savedPayments: readonly CartPayment[];
       /** `null` คือต้องเปิดกะก่อนขาย */
       shift: OpenShift | null;
     };
@@ -35,12 +38,15 @@ type State =
 async function load(database: DeviceDatabase): Promise<State> {
   const { complete } = await readPullProgress(database);
   if (!complete) return { name: 'not-ready' };
-  const [rows, { shop, taxProfiles, context }, savedCart, shift] = await Promise.all([
-    readCatalog(database),
-    readShop(database),
-    loadCart(database),
-    readShift(database),
-  ]);
+  const [rows, { shop, taxProfiles, context }, savedCart, savedPayments, shift] = await Promise.all(
+    [
+      readCatalog(database),
+      readShop(database),
+      loadCart(database),
+      readPayments(database),
+      readShift(database),
+    ],
+  );
   if (!shop || !context) return { name: 'not-ready' };
   if (!context.docSeries.some(({ docType }) => docType === 'receipt')) {
     return { name: 'no-doc-series' };
@@ -51,6 +57,7 @@ async function load(database: DeviceDatabase): Promise<State> {
     tax: { timeZone: shop.timezone, taxProfiles, vatRates: context.vatRates },
     hasChannel: usesQueue(shop),
     savedCart,
+    savedPayments,
     shift,
   };
 }
@@ -136,7 +143,8 @@ function LoadedSale(props: LoadedSaleProps) {
         // ขายอยู่แล้วรับสินค้าและภาษีชุดใหม่ ส่วนบิลที่ทำอยู่คงราคาเดิม
         if (loaded.name !== 'ready') return now;
         // การอ่านที่เริ่มก่อนเปิดกะยังไม่เห็นกะที่เพิ่งเปิด
-        return { ...loaded, savedCart: now.savedCart, shift: loaded.shift ?? now.shift };
+        const { savedCart, savedPayments } = now;
+        return { ...loaded, savedCart, savedPayments, shift: loaded.shift ?? now.shift };
       });
     };
     const stop = watchShopData(database, reload, fail);

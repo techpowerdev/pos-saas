@@ -645,16 +645,21 @@ describe('ไม่ต่อเน็ตนาน', () => {
     await page.screenshot({ path: `test-results/ui/offline-${width}-warning.png` });
     await button(/โซดา/).click();
 
-    // บิลที่ทำค้างยังทำต่อได้
+    // บิลที่ทำค้างยังปิดได้
     await lastContact(15);
     await page.getByText('ปิดบิลนี้ได้ แต่เปิดบิลใหม่ไม่ได้').waitFor();
-    await run(
-      `await sync.saveCart(database, { lines: [], channel: 'takeaway', discount: null, approval: null });`,
-    );
+    if (width < 960) await button(/^ดูบิล/).click();
+    await page.waitForTimeout(550);
+    await button(/^รับเงิน/).click();
+    await button('พอดี').click();
+    await button('ปิดบิล').click();
+    await page.getByRole('heading', { name: 'ปิดบิลแล้ว' }).waitFor();
+    await button('ขายบิลต่อไป').click();
+    await heading('ต่อเน็ตก่อนเปิดบิลใหม่').waitFor();
     await reopen();
     await enter();
     await heading('ต่อเน็ตก่อนเปิดบิลใหม่').waitFor();
-    await page.getByText('มี 3 รายการรอส่ง').waitFor();
+    await page.getByText('มี 4 รายการรอส่ง').waitFor();
     await page.keyboard.type('8850000000013');
     await page.keyboard.press('Enter');
     await expectAccessible(page);
@@ -667,7 +672,7 @@ describe('ไม่ต่อเน็ตนาน', () => {
     await button(/โซดา/).waitFor();
     expect(await run('return (await sync.readCart(database)).lines;')).toEqual([]);
     await pendingBecomes(0);
-    expect(api.received.size).toBe(3);
+    expect(api.received.size).toBe(4);
   });
 
   it('หมุนนาฬิกาย้อนแล้วยังล็อก', async () => {

@@ -53,7 +53,7 @@ const bill = () => page.getByRole('region', { name: 'บิล' });
 const pay = (total: string) => button(`รับเงิน ${total}`);
 const discountDialog = () => page.getByRole('dialog', { name: /^(ส่วนลดทั้งบิล|ลดราคา)/ });
 const pinDialog = () => page.getByRole('dialog', { name: 'ให้เจ้าของใส่ PIN' });
-const paymentDialog = () => page.getByRole('dialog', { name: 'ยังรับเงินไม่ได้' });
+const paymentPage = () => page.getByRole('region', { name: 'รับเงิน', exact: true });
 const missing = () => page.getByText('ต้องให้เจ้าของอนุมัติส่วนลดก่อนรับเงิน');
 /** ชุดทดสอบแตะเร็วกว่าคน การแตะที่เดิมทันทีหลังหน้าต่างปิดจึงถูกนับเป็นการแตะซ้ำ */
 const pauseTaps = () => page.waitForTimeout(500);
@@ -150,7 +150,7 @@ describe.each([true, false])('คนขาย (มีเน็ต: %s)', (online
     await button('เอาส่วนลดออก').click();
     await finish();
     await pay('54.00').click();
-    await paymentDialog().waitFor();
+    await paymentPage().waitFor();
   });
 
   it('เกินเพดานต้องใช้ PIN เจ้าของ ปิดหรือใส่ผิดแล้วส่วนลดเดิมไม่เปลี่ยน', async () => {
@@ -174,7 +174,7 @@ describe.each([true, false])('คนขาย (มีเน็ต: %s)', (online
     expect((await savedCart()).approval?.approvedBy).toBe(OWNER_ID);
     expect(api.calls.filter((call) => call.includes('/auth/'))).toEqual([]);
     await pay('49.30').click();
-    await paymentDialog().waitFor();
+    await paymentPage().waitFor();
   });
 
   it('บิลเปลี่ยนหลังอนุมัติ ขอ PIN อีกครั้งตอนรับเงิน', async () => {
@@ -187,11 +187,11 @@ describe.each([true, false])('คนขาย (มีเน็ต: %s)', (online
     await pay('59.50').click();
     await pinDialog().getByRole('button', { name: 'ปิด' }).click();
     await finish();
-    expect(await paymentDialog().count()).toBe(0);
+    expect(await paymentPage().count()).toBe(0);
     await missing().waitFor();
     await pay('59.50').click();
     await typeOwnerPin();
-    await paymentDialog().waitFor();
+    await paymentPage().waitFor();
     expect(await missing().count()).toBe(0);
   });
 });
@@ -294,6 +294,60 @@ describe('เกินเพดานโดยไม่ได้แตะส่�
   });
 });
 
+describe('ปิดบิลที่ลดเกินเพดาน', () => {
+  const CashierId = '00000000-0000-4000-8000-000000000012';
+  type Order = { staffId: string; discountApprovedBy: string | null; payments: unknown[] };
+  const orders = () =>
+    run<Order[]>(`return (await database.operations.toArray())
+      .filter(({ type }) => type === 'order.create').map(({ payload }) => payload);`);
+  const closed = () => page.getByRole('heading', { name: 'ปิดบิลแล้ว' });
+  const discountHalf = async () => {
+    await fillBill();
+    await button('ส่วนลด').click();
+    await fill('เปอร์เซ็นต์', '50', 'ลด 29.00 เหลือ 29.00');
+  };
+
+  it('บิลบอกว่าใครขายและใครอนุมัติ', async () => {
+    await openSale();
+    await discountHalf();
+    await typeOwnerPin();
+    await finish();
+    await pay('29.00').click();
+    await button('พอดี').click();
+    await button('ปิดบิล').click();
+    await closed().waitFor();
+    expect(await orders()).toMatchObject([{ staffId: CashierId, discountApprovedBy: OWNER_ID }]);
+  });
+
+  it('เปลี่ยนคนขายระหว่างรับเงิน ยอดที่รับยังอยู่ ขอ PIN ก่อนปิด และบิลเป็นของคนที่กดปิด', async () => {
+    await openSale('เจ้าของสมมติ');
+    await discountHalf();
+    await finish();
+    await pay('29.00').click();
+    await button('20').click();
+    await button('รับ 20.00').click();
+    await page.getByRole('list', { name: 'ยอดที่รับแล้ว' }).waitFor();
+    await button('เปลี่ยนคนขาย').click();
+    await button(/^ฝน/).click();
+    await typePin(CASHIER_PIN);
+    await page.getByRole('list', { name: 'ยอดที่รับแล้ว' }).getByText('20.00').waitFor();
+
+    await button('พอดี').click();
+    await button('ปิดบิล').click();
+    await pinDialog().getByText('PIN 6 หลัก').waitFor();
+    await page.keyboard.press('Escape');
+    await finish();
+    expect(await orders()).toEqual([]);
+    await button('ปิดบิล').click();
+    await typeOwnerPin();
+    await closed().waitFor();
+    const [order, ...others] = await orders();
+    expect(others).toEqual([]);
+    expect(order).toMatchObject({ staffId: CashierId, discountApprovedBy: OWNER_ID });
+    expect(order?.payments).toHaveLength(2);
+  });
+});
+
 describe('สแกนขณะหน้าต่างเปิดอยู่', () => {
   beforeEach(async () => {
     await openSale();
@@ -331,8 +385,7 @@ describe('สแกนขณะหน้าต่างเปิดอยู่'
     await scan('8850000000013');
     await page.getByRole('img', { name: 'ใส่แล้ว 0 หลัก' }).waitFor();
     await typeOwnerPin();
-    await paymentDialog().waitFor();
-    await pay('59.50').waitFor();
+    await paymentPage().getByText('59.50').waitFor();
   });
 });
 

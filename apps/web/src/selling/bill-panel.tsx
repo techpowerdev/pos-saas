@@ -146,7 +146,10 @@ export function BillPanel(props: BillPanelProps) {
                       variant="plain"
                       size="small"
                       disabled={!bill}
-                      onClick={() => onDiscount(line)}
+                      onClick={({ nativeEvent }) => {
+                        ignoreRepeatTap(nativeEvent);
+                        onDiscount(line);
+                      }}
                     />
                     <IconButton
                       icon="bin"
@@ -177,7 +180,14 @@ export function BillPanel(props: BillPanelProps) {
         )}
         {bill && (
           <div className={styles.discountRow}>
-            <Button size="small" onClick={() => onDiscount(null)}>
+            <Button
+              size="small"
+              onClick={({ nativeEvent }) => {
+                // แป้นตัวเลขของหน้าต่างส่วนลดเปิดทับตรงปุ่มนี้บนจอเตี้ย
+                ignoreRepeatTap(nativeEvent);
+                onDiscount(null);
+              }}
+            >
               <Icon name="tag" size={20} />
               ส่วนลด{discount && ` ${discountText(discount)}`}
             </Button>
@@ -196,7 +206,7 @@ export function BillPanel(props: BillPanelProps) {
             variant="next"
             disabled={!bill}
             onClick={({ nativeEvent }) => {
-              // หน้าใส่ PIN อาจเปิดทับตรงปุ่มนี้พอดี
+              // ปุ่มปิดบิลหรือหน้าใส่ PIN เปิดทับตรงปุ่มนี้
               ignoreRepeatTap(nativeEvent);
               onPay();
             }}
