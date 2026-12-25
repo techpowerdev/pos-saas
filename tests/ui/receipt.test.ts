@@ -246,7 +246,5 @@ describe('ดูใบเสร็จหลังปิดบิล', () => {
       expect(box?.y).toBeGreaterThanOrEqual(12);
       expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(788);
     }
-    const folder = process.env.RECEIPT_SHOTS;
-    if (folder) await page.screenshot({ path: `${folder}/receipt-${width}-${text}.png` });
   });
 });
