@@ -1,6 +1,14 @@
 import { type Promptpay, promptpayPayload, promptpaySchema } from '@pos/core';
 import { useEffect, useState } from 'react';
-import { Button, Card, Dialog, Notice, QrCode, TextField } from '../platform/index.ts';
+import {
+  Button,
+  Card,
+  Dialog,
+  ignoreRepeatTap,
+  Notice,
+  QrCode,
+  TextField,
+} from '../platform/index.ts';
 import { syncNow } from '../sync/index.ts';
 import styles from './account.module.css';
 import { api } from './api.ts';
@@ -59,7 +67,15 @@ export function PromptpayPage({ onEnded }: { onEnded: () => void }) {
               <Button disabled={busy} onClick={() => setIsEditing(true)}>
                 เปลี่ยน
               </Button>
-              <Button variant="danger" disabled={busy} onClick={() => setIsStopping(true)}>
+              <Button
+                variant="danger"
+                disabled={busy}
+                onClick={({ nativeEvent }) => {
+                  // ปุ่มยืนยันในหน้าต่างอาจขึ้นมาทับปุ่มนี้พอดี
+                  ignoreRepeatTap(nativeEvent);
+                  setIsStopping(true);
+                }}
+              >
                 เลิกใช้
               </Button>
             </div>

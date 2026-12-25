@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type AuditLog, promptpayPayload } from '@pos/core';
-import type { BrowserContext, Page } from 'playwright';
+import type { BrowserContext, Locator, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeApi, pairingCode, smsCode } from './fake-api.ts';
 import { expectAccessible, readQr, startBuiltWeb, startWeb } from './web.ts';
@@ -839,6 +839,48 @@ describe('เลขผู้เสียภาษีบนใบเสร็จ'
   });
 });
 
+/** แตะซ้ำที่เดิมต้องแค่เปิดหน้าต่าง ส่วนการแตะหลังหยุดแล้วต้องยืนยันได้ */
+async function expectRepeatTapOnlyOpens(name: string, dialog: Locator, request: string) {
+  const box = await button(name).boundingBox();
+  if (!box) throw new Error('ไม่เห็นปุ่ม');
+  await button(name).click();
+  const confirm = await dialog.getByRole('button', { name }).boundingBox();
+  if (!confirm) throw new Error('ไม่เห็นปุ่มยืนยัน');
+  const top = Math.max(box.y, confirm.y);
+  const bottom = Math.min(box.y + box.height, confirm.y + confirm.height);
+  expect(bottom, 'ปุ่มต้องทับกัน ไม่งั้นข้อนี้ไม่ได้ทดสอบอะไร').toBeGreaterThan(top);
+  await dialog.getByRole('button', { name: 'ปิด' }).click();
+  await button(name).waitFor();
+  await page.waitForTimeout(550);
+
+  // จุดในปุ่มเดิมที่ปุ่มยืนยันขึ้นมาทับ
+  const [x, y] = [box.x + box.width / 2, (top + bottom) / 2];
+  await page.mouse.click(x, y);
+  await dialog.waitFor();
+  await page.waitForTimeout(80);
+  await page.mouse.click(x, y, { clickCount: 2 });
+  await page.waitForTimeout(300);
+  expect(api.calls).not.toContain(request);
+  await dialog.waitFor();
+  await page.waitForTimeout(550);
+  await dialog.getByRole('button', { name }).click();
+}
+
+it('แตะเลิกใช้พร้อมเพย์ซ้ำเร็ว ๆ แค่เปิดหน้าต่าง ไม่เลิกใช้', async () => {
+  // ขนาดจอที่ปุ่มยืนยันขึ้นมาทับปุ่มเดิม
+  await page.setViewportSize({ width: 412, height: 915 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  api.promptpay = { id: '0812345678', accountName: 'ร้านสมมติ' };
+  api.signInAs('otp');
+  await open();
+  await button('พร้อมเพย์').click();
+  await button('เลิกใช้').waitFor();
+  const dialog = page.getByRole('dialog', { name: 'เลิกใช้พร้อมเพย์' });
+  await expectRepeatTapOnlyOpens('เลิกใช้', dialog, 'PUT /v1/shop/promptpay');
+  await field('เบอร์มือถือหรือเลข 13 หลักที่ผูกพร้อมเพย์').waitFor();
+  expect(api.promptpay).toBeNull();
+});
+
 describe('เอาเลขผู้เสียภาษีออก', () => {
   const openShopTab = async (method: 'otp' | 'pin') => {
     api.taxProfile = { vatRegistered: false, taxId: '1234567890121' };
@@ -861,29 +903,7 @@ describe('เอาเลขผู้เสียภาษีออก', () => {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await openShopTab('otp');
-    const box = await button('เอาเลขออก').boundingBox();
-    if (!box) throw new Error('ไม่เห็นปุ่ม');
-    await button('เอาเลขออก').click();
-    const confirm = await dialog().getByRole('button', { name: 'เอาเลขออก' }).boundingBox();
-    if (!confirm) throw new Error('ไม่เห็นปุ่มยืนยัน');
-    const top = Math.max(box.y, confirm.y);
-    const bottom = Math.min(box.y + box.height, confirm.y + confirm.height);
-    expect(bottom, 'ปุ่มต้องทับกัน ไม่งั้นข้อนี้ไม่ได้ทดสอบอะไร').toBeGreaterThan(top);
-    await dialog().getByRole('button', { name: 'ปิด' }).click();
-    await button('เอาเลขออก').waitFor();
-    await page.waitForTimeout(550);
-
-    // จุดในปุ่มเดิมที่ปุ่มยืนยันขึ้นมาทับ
-    const [x, y] = [box.x + box.width / 2, (top + bottom) / 2];
-    await page.mouse.click(x, y);
-    await dialog().waitFor();
-    await page.waitForTimeout(80);
-    await page.mouse.click(x, y, { clickCount: 2 });
-    await page.waitForTimeout(300);
-    expect(api.calls).not.toContain('PUT /v1/shop/tax-profile');
-    await dialog().waitFor();
-    await page.waitForTimeout(550);
-    await dialog().getByRole('button', { name: 'เอาเลขออก' }).click();
+    await expectRepeatTapOnlyOpens('เอาเลขออก', dialog(), 'PUT /v1/shop/tax-profile');
     await page.getByText('ใบเสร็จยังไม่มีเลขผู้เสียภาษี').waitFor();
   });
 
