@@ -311,6 +311,40 @@ it('เลือกคอลัมน์เองเมื่อเดาไม�
   await dialog().getByText('ยังไม่ได้บันทึก').waitFor();
 });
 
+it('ไม่เลือกราคาที่ไม่รวม VAT ให้เอง และเตือนถ้าผู้ใช้เลือก', async () => {
+  await openImport();
+  const header = ['ชื่อ', 'ราคา (ไม่รวม VAT)', 'ราคา (รวม VAT)'];
+  await choose(xlsx(['a', [header, ['ก', 100, 107]]]));
+  const price = field('ราคาขาย (รวม VAT) (ต้องมี)');
+  await price.waitFor();
+  expect(await price.inputValue()).toBe('2');
+  const warning = page.getByText('คอลัมน์ราคาที่เลือกยังไม่รวม VAT');
+  expect(await warning.count()).toBe(0);
+  await price.selectOption('1');
+  await warning.waitFor();
+  await expectAccessible(page);
+});
+
+it('ร้านที่ไม่จด VAT ไม่เห็นช่อง VAT แม้ไฟล์มีคอลัมน์นี้', async () => {
+  api.catalog.vatRegistered = false;
+  await openImport();
+  await choose(
+    xlsx([
+      'a',
+      [
+        ['ชื่อ', 'ราคา', 'VAT'],
+        ['ก', null, 'มี'],
+      ],
+    ]),
+  );
+  await heading('จับคู่คอลัมน์').waitFor();
+  expect(await field('VAT').count()).toBe(0);
+  await button('ตรวจรายการ').click();
+  await button('แก้แถว 2').click();
+  await dialog().waitFor();
+  expect(await field('VAT').count()).toBe(0);
+});
+
 it('ไฟล์ที่เปิดไม่ได้บอกสาเหตุ แล้วเลือกไฟล์ใหม่ได้ และไฟล์ตัวอย่างดาวน์โหลดมาใช้ได้', async () => {
   await openImport();
   await choose(Buffer.from('ชื่อ,ราคา\nก,5'), 'สินค้า.csv');

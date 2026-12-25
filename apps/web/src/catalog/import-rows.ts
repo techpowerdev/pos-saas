@@ -1,4 +1,5 @@
 import {
+  barcodeKey,
   type Catalog,
   createCategorySchema,
   createProductMatcher,
@@ -64,7 +65,7 @@ type CheckInput = {
 
 /** Excel เก็บเลขได้ 15 หลัก เกินนั้นเลขท้ายหายไปแล้ว */
 const MAX_EXACT = 1e15;
-const LOST_DIGITS = /^\d(\.\d+)?e\+?\d+$/i;
+const LOST_DIGITS = /^\d+(\.\d+)?e\+\d+$|^\d+\.\d+e\d+$/i;
 /** UPC และ EAN-8 ที่ถูกตัดเลข 0 ข้างหน้าหนึ่งตัว */
 const SHORT_LENGTHS = new Set([7, 11]);
 
@@ -75,14 +76,23 @@ const VAT_WORDS = new Map<string, FormValues['taxCategory']>([
     (word) => [word, 'exempt'] as const,
   ),
 ]);
-const wordKey = (text: string) => text.normalize('NFC').toLowerCase().replace(/\s+/g, '');
+/** ไม่สนใจช่องว่างและจุด เช่น "ก.ก." */
+const wordKey = (text: string) =>
+  text
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[\s.]+/g, '');
 /** `undefined` คือคำที่ไม่รู้จัก */
 export const parseVat = (text: string) => VAT_WORDS.get(wordKey(text));
 
+/** เช่น "฿65", "65 บาท" และ "65.-" */
+const MONEY_SIGNS = /^\s*฿\s*(?=\d)|(?<=\d)\s*(บาท|฿|baht|thb|\.-)\s*$/gi;
+
 function textOf(field: ImportField, cell: Cell | undefined): string {
   if (cell === null || cell === undefined) return '';
-  if (typeof cell === 'string') return cell;
-  if (field === 'price' || field === 'cost') return typedNumber(cell, 2);
+  const isMoney = field === 'price' || field === 'cost';
+  if (typeof cell === 'string') return isMoney ? cell.replace(MONEY_SIGNS, '') : cell;
+  if (isMoney) return typedNumber(cell, 2);
   if (field === 'stock') return typedNumber(cell, 3);
   // ช่องที่ตั้งเป็นเปอร์เซ็นต์ใน Excel เก็บ 7% เป็น 0.07
   if (field === 'vat' && cell > 0 && cell < 1) return `${typedNumber(cell * 100, 2)}%`;
@@ -112,10 +122,14 @@ const FIELD_OF: Partial<Record<keyof FormValues, ImportField>> = {
 };
 const LOST_DIGITS_ERROR = 'Excel ตัดเลขท้ายทิ้งไปแล้ว ใส่เลขเต็มจากตัวสินค้า';
 
+/** บาร์โค้ดบางแบบมี / หรือช่องว่างในเลข จึงแยกที่สองตัวนี้เฉพาะเมื่อทุกส่วนเป็นเลขยาว */
+const LONG_NUMBERS = /^\d{8,}([\s/]+\d{8,})+$/;
 const barcodesOf = ({ barcode }: RowText) =>
   barcode
-    .split(',')
-    .map((code) => code.trim())
+    .split(/[,;\n]/)
+    // เครื่องหมาย ' หน้าเลขคือวิธีบอก Excel ว่าเป็นข้อความ
+    .map((code) => code.trim().replace(/^'/, ''))
+    .flatMap((code) => (LONG_NUMBERS.test(code) ? code.split(/[\s/]+/) : [code]))
     .filter((code) => code !== '');
 const identityOf = (text: RowText) => ({
   name: text.name,
@@ -126,7 +140,7 @@ const identityOf = (text: RowText) => ({
 /** ตรวจหนึ่งแถวโดยไม่ดูแถวอื่น ด้วยกติกาและข้อความเดียวกับหน้าแก้สินค้า */
 function checkRow(row: Row, vatRegistered: boolean): FreshRow | InvalidRow {
   const { text } = row;
-  const byWeight = WEIGHT_UNITS.has(wordKey(text.unit).replace(/\.$/, ''));
+  const byWeight = WEIGHT_UNITS.has(wordKey(text.unit));
   const sellBy = byWeight ? 'weight' : 'piece';
   const hasStock = text.stock.trim() !== '';
   const openingMilli = hasStock ? parseQuantity(text.stock, sellBy) : null;
@@ -152,6 +166,8 @@ function checkRow(row: Row, vatRegistered: boolean): FreshRow | InvalidRow {
     if (field) errors[field] = message;
   }
   if (text.price.trim() === '') errors.price = 'ไม่มีราคาขาย';
+  const barcodeKeys = barcodesOf(text).map(barcodeKey);
+  if (new Set(barcodeKeys).size < barcodeKeys.length) errors.barcode = 'ใส่บาร์โค้ดเดียวกันซ้ำ';
   if (barcodesOf(text).some((code) => LOST_DIGITS.test(code))) errors.barcode = LOST_DIGITS_ERROR;
   if (LOST_DIGITS.test(text.sku.trim())) errors.sku = LOST_DIGITS_ERROR;
   if (hasStock && openingMilli === null) errors.stock = quantityError(sellBy);

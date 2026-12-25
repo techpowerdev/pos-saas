@@ -22,6 +22,7 @@ import {
   guessSheet,
   IMPORT_FIELDS,
   type ImportField,
+  isWithoutVat,
   MAX_HEADER_ROWS,
   NO_HEADER,
 } from './import-columns.ts';
@@ -60,10 +61,14 @@ const NOT_SAVED = new Set(['import_conflict', 'catalog_full', 'bad_request']);
 const NONE = 'none';
 const count = (value: number) => value.toLocaleString('en');
 
-function mappingOf(sheets: readonly Sheet[], sheetIndex: number): Mapping {
+function mappingOf(sheets: readonly Sheet[], sheetIndex: number, vatRegistered: boolean): Mapping {
   const sheet = sheets[sheetIndex];
   const headerIndex = sheet ? guessHeader(sheet) : 0;
-  return { sheetIndex, headerIndex, columns: guessColumns(sheet?.rows[headerIndex]) };
+  return {
+    sheetIndex,
+    headerIndex,
+    columns: guessColumns(sheet?.rows[headerIndex], vatRegistered),
+  };
 }
 
 export function ImportPage(props: ImportPageProps) {
@@ -109,7 +114,7 @@ export function ImportPage(props: ImportPageProps) {
         return;
       }
       setSource({ fileName: file.name, sheets });
-      setMapping(mappingOf(sheets, guessSheet(sheets)));
+      setMapping(mappingOf(sheets, guessSheet(sheets), catalog.vatRegistered));
       setEdits(new Map());
       setSkipped(new Set());
       setStep('columns');
@@ -423,6 +428,10 @@ function MapColumns(props: MapColumnsProps) {
     [sheet, headerIndex, columns],
   );
   const missing = fields.filter((field) => isRequired(field) && columns[field] === undefined);
+  const priceIsWithoutVat =
+    vatRegistered &&
+    columns.price !== undefined &&
+    isWithoutVat(sheet.rows[headerIndex]?.[columns.price]);
   const problem =
     available.length === 0
       ? 'แผ่นงานนี้ไม่มีข้อมูล เลือกแผ่นงานอื่น'
@@ -448,7 +457,7 @@ function MapColumns(props: MapColumnsProps) {
           label="แผ่นงาน"
           options={source.sheets.map(({ name }, index) => ({ value: String(index), label: name }))}
           value={String(mapping.sheetIndex)}
-          onChange={(value) => onChange(mappingOf(source.sheets, Number(value)))}
+          onChange={(value) => onChange(mappingOf(source.sheets, Number(value), vatRegistered))}
         />
         <SelectField
           label="หัวตารางอยู่แถวที่"
@@ -462,7 +471,7 @@ function MapColumns(props: MapColumnsProps) {
           value={String(headerIndex)}
           onChange={(value) => {
             const index = Number(value);
-            const guessed = guessColumns(sheet.rows[index]);
+            const guessed = guessColumns(sheet.rows[index], vatRegistered);
             // แถวที่เดาไม่ได้เลยไม่ควรล้างสิ่งที่เลือกไว้แล้ว
             const next = Object.keys(guessed).length > 0 ? guessed : columns;
             onChange({ ...mapping, headerIndex: index, columns: next });
@@ -494,6 +503,12 @@ function MapColumns(props: MapColumnsProps) {
           })}
         </ul>
       </Card>
+      {priceIsWithoutVat && (
+        <Notice tone="error">
+          คอลัมน์ราคาที่เลือกยังไม่รวม VAT แต่ระบบถือว่ารวมแล้ว ราคาขายจะต่ำไป เลือกคอลัมน์ที่รวม VAT
+          หรือแก้ราคาในไฟล์ก่อน เพราะนำเข้าซ้ำแล้วราคาเดิมไม่เปลี่ยน
+        </Notice>
+      )}
       <footer className={styles.footer}>
         <div className={styles.save}>
           <span>{problem ?? 'ยังไม่มีอะไรถูกบันทึก'}</span>

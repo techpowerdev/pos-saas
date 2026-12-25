@@ -14,6 +14,7 @@ import {
   guessHeader,
   guessSheet,
   IMPORT_FIELDS,
+  isWithoutVat,
   NO_HEADER,
 } from './import-columns.ts';
 import { type Cell, readImportFile } from './import-file.ts';
@@ -38,7 +39,7 @@ describe('อ่านไฟล์', () => {
     const [blank, sample] = sheets;
     if (!blank || !sample) throw new Error('ไฟล์ตัวอย่างต้องมีสองแผ่น');
     expect(blank.rows).toHaveLength(1);
-    const columns = guessColumns(blank.rows[guessHeader(blank)]);
+    const columns = guessColumns(blank.rows[guessHeader(blank)], true);
     expect(Object.keys(columns).sort()).toEqual([...IMPORT_FIELDS].sort());
     const check = checkRows({
       sheet: sample,
@@ -65,11 +66,38 @@ describe('อ่านไฟล์', () => {
 });
 
 describe('จับคู่คอลัมน์', () => {
+  const guess = (...header: Cell[]) => guessColumns(header, true);
+
+  it('ไม่ใช้ราคาที่ยังไม่รวม VAT และเลือกคอลัมน์ที่บอกว่ารวมแล้วก่อน', () => {
+    for (const header of [
+      'ราคา (ไม่รวม VAT)',
+      'ราคาขาย (ก่อน VAT)',
+      'ราคา (ไม่รวมภาษี',
+      'ราคา (บาท) ไม่รวม VAT',
+      'Price (excl. VAT)',
+      'Price [Before Tax]',
+      'ราคา (ไม่รวมภาษีมูลค่าเพิ่ม)',
+    ]) {
+      expect([header, isWithoutVat(header), guess(header)]).toEqual([header, true, {}]);
+      expect(guess(header, 'ราคา (รวม VAT)')).toEqual({ price: 1 });
+    }
+    expect(guess('ราคา', 'ราคาขาย (รวม VAT)')).toEqual({ price: 1 });
+    expect(guess('ราคาขาย (รวม VAT)', 'ราคา')).toEqual({ price: 0 });
+    expect(['ราคา (รวม VAT)', 'Price (incl. VAT)', 'ราคา', null].map(isWithoutVat)).toEqual(
+      Array(4).fill(false),
+    );
+  });
+
+  it('คำในวงเล็บที่ทำให้เป็นคนละเรื่องไม่ถูกเดา และร้านที่ไม่จด VAT ไม่จับคู่ช่อง VAT', () => {
+    expect(guess('จำนวน (ต่อแพ็ค)', 'คงเหลือ (ชิ้น)')).toEqual({ stock: 1 });
+    expect(guessColumns(['ชื่อ', 'VAT'], false)).toEqual({ name: 0 });
+  });
+
   it('ไม่สนใจตัวพิมพ์ ช่องว่าง เครื่องหมาย และคำในวงเล็บ', () => {
-    expect(
-      guessColumns(['ลำดับ', ' รายการ ', 'ราคา / หน่วย (บาท)', 'BAR-CODE', 'สต็อก คงเหลือ', null]),
-    ).toEqual({ name: 1, price: 2, barcode: 3, stock: 4 });
-    expect(guessColumns(['ราคาขาย', 'ราคา', 'ต้นทุน', 'รหัส'])).toEqual({ price: 0, cost: 2 });
+    expect(guess('ลำดับ', ' รายการ ', 'ราคา / หน่วย (บาท)', 'BAR-CODE', 'สต็อก คงเหลือ', null)).toEqual(
+      { name: 1, price: 2, barcode: 3, stock: 4 },
+    );
+    expect(guess('ราคาขาย', 'ราคา', 'ต้นทุน', 'รหัส')).toEqual({ price: 0, cost: 2 });
   });
 
   it('หัวตารางไม่ต้องอยู่แถวแรก และข้ามแผ่นที่ไม่ใช่รายการสินค้า', () => {
@@ -158,6 +186,8 @@ describe('ตรวจแถว', () => {
     [{ barcode: 1_234_567_890_123_456 }, 'barcode', 'ตัดเลขท้าย'],
     [{ barcode: '123' }, 'barcode', 'สั้นเกินไป'],
     [{ barcode: '8850000000017, 8850000000017' }, 'barcode', 'ซ้ำ'],
+    [{ barcode: '885000000001,0885000000001' }, 'barcode', 'ซ้ำ'],
+    [{ barcode: '88.5E+11' }, 'barcode', 'ตัดเลขท้าย'],
     [{ sku: 1e20 }, 'sku', 'ตัดเลขท้าย'],
     [{ vat: 'บางส่วน' }, 'vat', 'เลือกว่ามี VAT'],
     [{ vat: 10 }, 'vat', 'เลือกว่ามี VAT'],
@@ -173,6 +203,12 @@ describe('ตรวจแถว', () => {
     const codes = (barcode: Cell) => valuesOf({ barcode })?.values.barcodes;
     expect(codes('8850000000017, 0012345678905,')).toEqual(['8850000000017', '0012345678905']);
     expect(codes(8_850_000_000_017)).toEqual(['8850000000017']);
+    for (const between of [';', ' / ', '/', ' ', '\n']) {
+      const both = ['8850000000017', '8850000000024'];
+      expect(codes(both.join(between))).toEqual(both);
+    }
+    expect(codes("'8850000000017")).toEqual(['8850000000017']);
+    expect(codes('AB 12/3')).toEqual(['AB 12/3']);
   });
 
   it('เตือนเลขที่อาจขาด 0 ข้างหน้าเฉพาะช่องตัวเลข โดยไม่เติมให้ และหยุดเตือนเมื่อแก้แล้ว', () => {
@@ -192,8 +228,15 @@ describe('ตรวจแถว', () => {
     expect(edited.fresh[0]?.values.barcodes).toEqual(['012345678905']);
   });
 
+  it('ราคาที่พิมพ์หน่วยเงินมาด้วย', () => {
+    for (const price of ['฿65', '65 บาท', '65.-', '65.00 THB', ' ฿ 65 ']) {
+      expect(valuesOf({ price })?.values.priceSatang).toBe(6500);
+    }
+    expect(errorsOf({ price: '65 เหรียญ' }).price).toBeDefined();
+  });
+
   it('หน่วยกิโลกรัมขายตามน้ำหนัก หน่วยอื่นเป็นชิ้น', () => {
-    for (const unit of ['กก.', 'กก', 'กิโล', ' กิโลกรัม ', 'KG', 'kg.']) {
+    for (const unit of ['กก.', 'กก', 'กิโล', ' กิโลกรัม ', 'KG', 'kg.', 'ก.ก.']) {
       expect(valuesOf({ unit, stock: 35.5 })).toMatchObject({
         values: { sellBy: 'weight', unitName: 'กก.', trackStock: true },
         openingMilli: 35_500,
@@ -283,6 +326,34 @@ describe('ชุดที่ส่ง', () => {
     const added = batch.categories[0]?.id;
     expect(batch.products.map(({ categoryId }) => categoryId)).toEqual([id(5), added, added, null]);
     expect(batch.products[1]).toMatchObject({ openingMilli: 3000, trackStock: true });
+  });
+
+  it('ทุกชุดที่หน้าตรวจให้ผ่าน เซิร์ฟเวอร์ต้องรับ', () => {
+    // สุ่มแบบเดิมทุกครั้งจากค่าที่ชนกันง่าย
+    let seed = 7;
+    const random = (size: number) => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed % size;
+    };
+    const pick = (values: readonly Cell[]) => values[random(values.length)] ?? null;
+    const codes = ['885000000001', '0885000000001', 885_000_000_001, 'A 1', 'a 1', "'A 1", null];
+    let sent = 0;
+    for (let round = 0; round < 500; round += 1) {
+      const rows = Array.from({ length: 8 }, () => ({
+        name: pick(['ก', ' ก ', 'Tea', 'TEA', 'tea  x', 'tea x', 'ข', 'ค']),
+        price: pick([5, 19.989999999999998, '1,000 บาท', 0]),
+        barcode: random(2) ? pick(codes) : `${pick(codes)},${pick(codes)}`,
+        sku: pick(['S1', ' S1 ', 's1', 1, null, null]),
+        category: pick(['หมวด', 'หมวด ', 'Cat', 'CAT', null]),
+        stock: pick([0, 1, '1,200', null]),
+        unit: pick(['กก.', 'ขวด', null]),
+      }));
+      const found = check(rows);
+      if (found.fresh.length === 0) continue;
+      sent += found.fresh.length;
+      expect(productImportSchema.safeParse(buildImport(found, [])).error).toBeUndefined();
+    }
+    expect(sent).toBeGreaterThan(500);
   });
 
   it('บอกว่าเกินเพดานเท่าไร', () => {

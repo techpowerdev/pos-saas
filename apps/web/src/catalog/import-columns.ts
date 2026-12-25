@@ -111,23 +111,63 @@ const HEADERS: Record<ImportField, readonly string[]> = {
   vat: ['vat', 'ภาษี', 'ภาษีมูลค่าเพิ่ม', 'ประเภทภาษี', 'tax'],
 };
 
-/** ไม่สนใจช่องว่าง เครื่องหมาย และคำในวงเล็บ เช่น "ราคา (บาท)" */
-const headerKey = (text: string) =>
+const lettersOf = (text: string) =>
   text
     .normalize('NFC')
     .toLowerCase()
-    .replace(/[([].*$/, '')
     .replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+
+/** คำในวงเล็บที่ไม่เปลี่ยนความหมายของหัว คำอื่น เช่น "ต่อแพ็ค" ทำให้เป็นคนละเรื่อง จึงไม่เดา */
+const HARMLESS_NOTES = new Set([
+  '',
+  'บาท',
+  'thb',
+  'baht',
+  'ชิ้น',
+  'หน่วย',
+  'บาทหน่วย',
+  'ถ้ามี',
+  'ต้องมี',
+  'รวมvat',
+  'รวมvatแล้ว',
+  'รวมภาษี',
+  'inclvat',
+  'includingvat',
+  'เฉพาะร้านที่จดvat',
+]);
+
+/** ไม่สนใจช่องว่าง เครื่องหมาย และคำในวงเล็บที่ไม่เปลี่ยนความหมาย เช่น "ราคา (บาท)" */
+const headerKey = (text: string) =>
+  lettersOf(
+    text.replace(/[([]([^)\]]*)[)\]]?/g, (_, note: string) =>
+      HARMLESS_NOTES.has(lettersOf(note)) ? '' : note,
+    ),
+  );
+
+const VAT = '(vat|ภาษี|tax)';
+const WITHOUT_VAT = new RegExp(
+  `(ไม่รวม|ก่อน|ยังไม่บวก|ไม่มี|excl|excluding|exclusive|before|without|ex)(of)?(ค่า|มูลค่า)?${VAT}|${VAT}(excl|excluded|ไม่รวม)`,
+);
+/** หัวที่บอกว่าราคายังไม่รวม VAT ใช้เป็นราคาขายแล้วราคาจะต่ำไป */
+export const isWithoutVat = (header: Cell | undefined) =>
+  typeof header === 'string' && WITHOUT_VAT.test(lettersOf(header));
+const isWithVat = (header: Cell) =>
+  typeof header === 'string' && !isWithoutVat(header) && /(รวม|incl)/.test(lettersOf(header));
 
 const FIELD_OF = new Map(
   IMPORT_FIELDS.flatMap((field) => HEADERS[field].map((text) => [headerKey(text), field] as const)),
 );
 
-export function guessColumns(header: readonly Cell[] | undefined): Columns {
+/** ร้านที่ไม่จด VAT ไม่มีช่อง VAT จึงไม่จับคู่ให้ */
+export function guessColumns(header: readonly Cell[] | undefined, vatRegistered: boolean): Columns {
   const columns: Columns = {};
   header?.forEach((cell, index) => {
     const field = typeof cell === 'string' ? FIELD_OF.get(headerKey(cell)) : undefined;
-    if (field) columns[field] ??= index;
+    if (!field || (field === 'vat' && !vatRegistered) || isWithoutVat(cell)) return;
+    columns[field] ??= index;
+    // ถ้ามีหลายคอลัมน์ราคา ใช้คอลัมน์ที่บอกชัดว่ารวม VAT แล้ว
+    const chosen = header[columns.price ?? index];
+    if (field === 'price' && isWithVat(cell) && !isWithVat(chosen ?? null)) columns.price = index;
   });
   return columns;
 }
@@ -139,7 +179,7 @@ const countOf = (columns: Columns) => Object.keys(columns).length;
 export function guessHeader({ rows }: Sheet): number {
   let best = { index: Math.max(rows.findIndex(isFilled), 0), count: 0 };
   rows.slice(0, MAX_HEADER_ROWS).forEach((row, index) => {
-    const count = countOf(guessColumns(row));
+    const count = countOf(guessColumns(row, true));
     if (count > best.count) best = { index, count };
   });
   return best.index;
@@ -148,7 +188,7 @@ export function guessHeader({ rows }: Sheet): number {
 /** แผ่นงานแรกที่จับคู่ได้ทั้งชื่อและราคา ถ้าไม่มีคือแผ่นแรกที่ไม่ว่าง */
 export function guessSheet(sheets: readonly Sheet[]): number {
   const matched = sheets.findIndex((sheet) => {
-    const { name, price } = guessColumns(sheet.rows[guessHeader(sheet)]);
+    const { name, price } = guessColumns(sheet.rows[guessHeader(sheet)], true);
     return name !== undefined && price !== undefined;
   });
   if (matched >= 0) return matched;

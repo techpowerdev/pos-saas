@@ -12,7 +12,8 @@ import { MAX_STOCK_MILLI } from './stock.ts';
 export const MAX_IMPORT_BARCODES = 10_000;
 
 /** บาร์โค้ดทุกรูปแบบของเลขเดียวกันได้ค่าเดียว */
-const barcodeKey = (code: string) => (code.length === 12 ? (otherBarcodeForm(code) ?? code) : code);
+export const barcodeKey = (code: string) =>
+  code.length === 12 ? (otherBarcodeForm(code) ?? code) : code;
 
 const isUnique = (values: readonly string[]) => new Set(values).size === values.length;
 
