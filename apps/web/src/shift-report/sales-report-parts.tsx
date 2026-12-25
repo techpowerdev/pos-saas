@@ -1,6 +1,5 @@
-import type { SalesReport } from '@pos/core';
+import { METHOD_NAMES, type SalesReport } from '@pos/core';
 import { Card, formatBaht, formatQuantity, Notice } from '../platform/index.ts';
-import { METHOD_NAMES } from '../selling/index.ts';
 import { timeText } from '../sync/index.ts';
 import styles from './sales-report.module.css';
 
