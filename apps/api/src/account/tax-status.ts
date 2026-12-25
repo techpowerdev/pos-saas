@@ -3,14 +3,17 @@ import type { ShopTransaction } from '../platform/index.ts';
 
 /** ข้อมูลผู้เสียภาษีที่พิมพ์บนเอกสาร และสถานะ VAT */
 export type TaxDetails = Pick<ShopTaxProfile, 'vatRegistered' | 'legalName' | 'taxId' | 'address'>;
-type FutureRow = TaxDetails & { effectiveFrom: string; savedAt: string };
+type FutureRow = TaxDetails & { effectiveFrom: string };
 
 export type TaxStatus = {
   /** วันนี้ตามเวลาของร้าน แบบ YYYY-MM-DD */
   today: string;
   current: TaxDetails;
-  /** สถานะ VAT ที่จะเปลี่ยน `null` คือไม่มี */
-  scheduled: FutureRow | null;
+  /**
+   * สถานะ VAT ที่จะเปลี่ยน `null` คือไม่มี
+   * `savedAt` คือเวลาที่แก้ข้อมูลภาษีครั้งล่าสุด เครื่องที่ไม่ได้ต่อเน็ตหลังจากนี้อาจถือวันเก่า
+   */
+  scheduled: (FutureRow & { savedAt: string }) | null;
   /** แถวที่ชนะของทุกวันเริ่มใช้หลังวันนี้ รวมวันที่ยกเลิกไปแล้ว */
   future: FutureRow[];
 };
@@ -23,7 +26,7 @@ export async function readTaxStatus(tx: ShopTransaction): Promise<TaxStatus> {
      SELECT DISTINCT ON (greatest(t.effective_from, s.today))
        s.today::text AS today, greatest(t.effective_from, s.today)::text AS from,
        t.vat_registered AS "vatRegistered", t.legal_name AS "legalName", t.tax_id AS "taxId",
-       t.address, t.created_at AS saved
+       t.address, max(t.created_at) OVER () AS saved
      FROM pos.shop_tax_profiles t JOIN shop s ON s.id = t.shop_id
      ORDER BY greatest(t.effective_from, s.today), t.effective_from DESC, t.created_at DESC,
        t.id DESC`,
@@ -31,17 +34,17 @@ export async function readTaxStatus(tx: ShopTransaction): Promise<TaxStatus> {
   const [first, ...later] = rows;
   if (!first || first.from !== first.today) throw new Error('ร้านไม่มีข้อมูลภาษี');
   const future = later.map(
-    ({ from, saved, vatRegistered, legalName, taxId, address }): FutureRow => ({
+    ({ from, vatRegistered, legalName, taxId, address }): FutureRow => ({
       ...{ vatRegistered, legalName, taxId, address },
       effectiveFrom: from,
-      savedAt: saved.toISOString(),
     }),
   );
-  const { today, vatRegistered, legalName, taxId, address } = first;
+  const { today, saved, vatRegistered, legalName, taxId, address } = first;
+  const scheduled = future.find((row) => row.vatRegistered !== vatRegistered);
   return {
     today,
     current: { vatRegistered, legalName, taxId, address },
-    scheduled: future.find((row) => row.vatRegistered !== vatRegistered) ?? null,
+    scheduled: scheduled ? { ...scheduled, savedAt: saved.toISOString() } : null,
     future,
   };
 }

@@ -141,6 +141,24 @@ describe('ตั้งวันเริ่มหรือเลิกจด VAT
     ]);
   });
 
+  it('เลื่อนวันแล้วเลื่อนกลับ เวลาที่บันทึกเป็นของครั้งล่าสุด แม้วันที่เคยเลือกผ่านไปแล้ว', async () => {
+    const { owner, shopId } = await openTill();
+    const savedAt = async (ahead: number) => {
+      const { body } = await owner.put(changeUrl, start(ahead));
+      return Date.parse(body.scheduled.savedAt);
+    };
+    const first = await savedAt(15);
+    const moved = await savedAt(10);
+    const back = await savedAt(15);
+    expect(moved).toBeGreaterThan(first);
+    expect(back).toBeGreaterThan(moved);
+
+    await passDays(shopId, 12);
+    const { scheduled } = await profileOf(owner);
+    expect(scheduled).toMatchObject({ effectiveFrom: day(3) });
+    expect(Date.parse(scheduled?.savedAt ?? '')).toBe(back - 12 * 86_400_000);
+  });
+
   it('รับเฉพาะพรุ่งนี้ถึง 1 ปี และข้อมูลผู้เสียภาษีที่ครบ', async () => {
     const { owner, shopId } = await openShop();
     for (const ahead of [-1, 0, 366]) {
