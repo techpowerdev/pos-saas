@@ -95,9 +95,9 @@ function requireAccess({ device, owner }: Identity, access: Access): void {
       : new AppError(401, 'device_required', 'เครื่องนี้ยังไม่ได้จับคู่กับร้าน');
   }
   if (access === 'device-or-owner' && device?.status === 'active') return;
-  if (access === 'operator') {
-    if (owner?.operator && !owner.operator.stale) return;
-    throw owner?.operator
+  if (access === 'operator' && owner) {
+    if (owner.operator && !owner.operator.stale) return;
+    throw owner.operator
       ? new AppError(403, 'otp_required', 'เรื่องนี้ต้องยืนยันด้วยรหัสทาง SMS')
       : new AppError(403, 'operator_required', 'ส่วนนี้สำหรับทีมงาน');
   }

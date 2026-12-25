@@ -17,6 +17,7 @@ import {
   readMembershipShop,
   readNotices,
   readPayments,
+  requirePaidAt,
 } from './membership-store.ts';
 import { hit } from './rate-limit.ts';
 import { parse } from './validate.ts';
@@ -29,10 +30,7 @@ export type MembershipOffer = {
 };
 
 const PLANS = ['month', 'year'] as const;
-const DAY_MS = 86_400_000;
-const CLOCK_SKEW_MS = 5 * 60_000;
-/** นานกว่านี้ให้ทีมงานบันทึกเอง เพราะน่าจะใส่วันผิด */
-const MAX_TRANSFER_AGE_MS = 60 * DAY_MS;
+const DAY_SECONDS = 86_400;
 const MAX_NOTICES_PER_DAY = 20;
 
 const idParams = z.object({ id: z.guid() });
@@ -46,7 +44,6 @@ export function registerMembership(app: FastifyInstance, deps: AccountDeps): voi
     const [latest] = await readNotices(tx, 'shop_id = $1 ORDER BY created_at DESC, id LIMIT 1', [
       shopId,
     ]);
-    const payments = await readPayments(tx, shopId);
     return membershipSchema.parse({
       entitlement: describeEntitlement(shop),
       offer: offer && {
@@ -59,7 +56,7 @@ export function registerMembership(app: FastifyInstance, deps: AccountDeps): voi
         })),
       },
       notice: latest && ['pending', 'rejected'].includes(latest.status) ? latest : null,
-      payments: payments.filter((payment) => payment.voidedAt === null),
+      payments: await readPayments(tx, shopId),
     });
   };
 
@@ -71,22 +68,22 @@ export function registerMembership(app: FastifyInstance, deps: AccountDeps): voi
   app.post('/v1/shop/membership/notices', { config: { access: 'owner' } }, async (request) => {
     const notice = parse(createMembershipNoticeSchema, request.body);
     const { shopId, staffId } = ownerOf(request);
-    const age = Date.now() - Date.parse(notice.transferredAt);
-    if (age < -CLOCK_SKEW_MS || age > MAX_TRANSFER_AGE_MS) {
-      throw new AppError(400, 'bad_request', 'วันเวลาที่โอนไม่ถูกต้อง กรุณาตรวจอีกครั้ง');
-    }
+    // ส่งซ้ำหลังไม่ได้รับคำตอบต้องสำเร็จ แม้ราคาเพิ่งเปลี่ยนหรือแจ้งครบเพดานแล้ว
+    const sent = await database.withShop(shopId, async (tx) => {
+      const [existing] = await readNotices(tx, 'shop_id = $1 AND id = $2', [shopId, notice.id]);
+      return existing && read(tx, shopId);
+    });
+    if (sent) return sent;
+    requirePaidAt(notice.transferredAt);
     const limit = {
       bucket: keyed('membership-notice', shopId),
       max: MAX_NOTICES_PER_DAY,
-      seconds: DAY_MS / 1000,
+      seconds: DAY_SECONDS,
     };
     if (!(await auth.withAuth((tx) => hit(tx, limit)))) {
       throw new AppError(429, 'notice_limit', 'แจ้งโอนบ่อยเกินไป กรุณาลองใหม่ภายหลัง');
     }
     return database.withShop(shopId, async (tx) => {
-      // ส่งซ้ำหลังไม่ได้รับคำตอบต้องสำเร็จ แม้ราคาเพิ่งเปลี่ยน
-      const [existing] = await readNotices(tx, 'shop_id = $1 AND id = $2', [shopId, notice.id]);
-      if (existing) return read(tx, shopId);
       if (!offer || offer.amounts[notice.plan] !== notice.amountSatang) {
         throw new AppError(
           409,

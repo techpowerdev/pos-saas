@@ -59,6 +59,17 @@ export function nextPeriod(shop: MembershipShop, paidAt: Date, length: Membershi
   return membershipPeriod({ entitlement: entitlementOf(shop), paidOn, length });
 }
 
+const DAY_MS = 86_400_000;
+const CLOCK_SKEW_MS = 5 * 60_000;
+/** เก่ากว่านี้น่าจะใส่วันผิด */
+const MAX_PAID_AGE_MS = 60 * DAY_MS;
+
+export function requirePaidAt(paidAt: string): void {
+  const age = Date.now() - Date.parse(paidAt);
+  if (age >= -CLOCK_SKEW_MS && age <= MAX_PAID_AGE_MS) return;
+  throw new AppError(400, 'bad_request', 'วันเวลาที่จ่ายต้องไม่อยู่ในอนาคตและย้อนหลังไม่เกิน 60 วัน');
+}
+
 type NoticeRow = Omit<MembershipNotice, 'transferredAt' | 'createdAt' | 'amountSatang'> & {
   shopId: string;
   amountSatang: string;
@@ -101,6 +112,8 @@ type PaymentRow = {
   paidAt: Date;
   note: string | null;
   recordedAt: Date;
+  recordedBy: string;
+  voidedBy: string | null;
   voidedAt: Date | null;
   voidReason: string | null;
 };
@@ -110,6 +123,7 @@ export async function readPayments(tx: ShopTransaction, shopId: string) {
   const { rows } = await tx.query<PaymentRow>(
     `SELECT id, plan, method, amount_satang AS "amountSatang", period_from::text AS "periodFrom",
             period_to::text AS "periodTo", paid_at AS "paidAt", note, recorded_at AS "recordedAt",
+            recorded_by AS "recordedBy", voided_by AS "voidedBy",
             voided_at AS "voidedAt", void_reason AS "voidReason"
      FROM pos.subscription_payments WHERE shop_id = $1 ORDER BY recorded_at DESC, id LIMIT 60`,
     [shopId],
@@ -156,12 +170,13 @@ type NewPayment = {
   recordedBy: string;
 };
 
-/** บันทึกการจ่ายและเลื่อนวันหมดอายุ ต้องเรียกหลัง `lockMembership` รหัสเดิมไม่ต่ออายุซ้ำ */
+/** บันทึกการจ่ายและเลื่อนวันหมดอายุ ต้องเรียกหลัง `lockMembership`
+ * คืนเท็จถ้ามีการจ่ายรหัสนี้อยู่แล้ว ซึ่งไม่ต่ออายุซ้ำ */
 export async function extendMembership(
   tx: ShopTransaction,
   shop: MembershipShop,
   payment: NewPayment,
-): Promise<void> {
+): Promise<boolean> {
   const { from, to } = nextPeriod(shop, payment.paidAt, payment.length);
   const { rowCount } = await tx.query(
     `INSERT INTO pos.subscription_payments
@@ -183,10 +198,11 @@ export async function extendMembership(
       shop.paidUntil,
     ],
   );
-  if (!rowCount) return;
+  if (!rowCount) return false;
   await tx.query(
     `INSERT INTO pos.entitlements (shop_id, plan, paid_until) VALUES ($1, $2, $3)
      ON CONFLICT (shop_id) DO UPDATE SET plan = $2, paid_until = $3, updated_at = now()`,
     [shop.id, payment.plan, to],
   );
+  return true;
 }

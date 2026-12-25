@@ -26,6 +26,7 @@ import {
   readMembershipShop,
   readNotices,
   readPayments,
+  requirePaidAt,
   SHOP_COLUMNS,
 } from './membership-store.ts';
 import { parse, parseQuery } from './validate.ts';
@@ -129,7 +130,7 @@ export function registerOperator(app: FastifyInstance, { billing }: AccountDeps)
       );
       const notice = await requireNotice(tx, shopId, id, 'confirmed');
       if (rowCount) {
-        await extendMembership(tx, shop, {
+        const isExtended = await extendMembership(tx, shop, {
           // ใช้รหัสของการแจ้ง ยืนยันซ้ำจึงไม่มีการจ่ายที่สอง
           id,
           plan: notice.plan,
@@ -140,6 +141,18 @@ export function registerOperator(app: FastifyInstance, { billing }: AccountDeps)
           note: null,
           recordedBy: phone,
         });
+        if (!isExtended) {
+          throw new AppError(
+            409,
+            'payment_exists',
+            'รายการนี้ซ้ำกับการจ่ายเดิม ยังไม่ได้ต่ออายุ ให้แจ้งกลับร้านแล้วบันทึกการจ่ายเอง',
+          );
+        }
+        return readDetail(tx, shopId);
+      }
+      const payment = (await readPayments(tx, shopId)).find((item) => item.id === id);
+      if (payment?.voidedAt) {
+        throw new AppError(409, 'payment_voided', 'การจ่ายนี้ถูกยกเลิกแล้ว ถ้าเงินเข้าจริงให้บันทึกการจ่ายเอง');
       }
       return readDetail(tx, shopId);
     });
@@ -165,9 +178,7 @@ export function registerOperator(app: FastifyInstance, { billing }: AccountDeps)
     const { shopId } = parse(shopParams, request.params);
     const input = parse(recordMembershipPaymentSchema, request.body);
     const recordedBy = operatorOf(request);
-    if (input.method !== 'free' && Date.parse(input.paidAt) > Date.now() + 5 * 60_000) {
-      throw new AppError(400, 'bad_request', 'วันเวลาที่จ่ายต้องไม่อยู่ในอนาคต');
-    }
+    if (input.method !== 'free') requirePaidAt(input.paidAt);
     return billing.withBilling(async (tx) => {
       const shop = await lockMembership(tx, shopId);
       const { id, method, note } = input;

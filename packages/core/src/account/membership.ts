@@ -102,12 +102,19 @@ export const recordMembershipPaymentSchema = z.discriminatedUnion('method', [
     plan: membershipPlanSchema,
     amountSatang: z.int().positive().max(MAX_AMOUNT_SATANG),
     paidAt: at,
-    note: textLine(200, 'กรุณาใส่หมายเหตุ', 'หมายเหตุยาวเกินไป').nullable(),
+    note: reason,
   }),
   z.object({ id, method: z.literal('free'), days: z.int().min(1).max(366), note: reason }),
 ]);
 
-export const operatorSearchSchema = z.object({ search: z.string().trim().max(120).default('') });
+export const operatorSearchSchema = z.object({
+  search: z
+    .string()
+    // ฐานข้อมูลไม่รับอักขระควบคุมบางตัว
+    .transform((text) => text.replace(/\p{Cc}/gu, '').trim())
+    .pipe(z.string().max(120))
+    .default(''),
+});
 
 const entitlementSchema = z.object({
   /** `trial` คือช่วงทดลองใช้ และ `free` คือทีมงานเพิ่มวันให้ */
@@ -138,6 +145,9 @@ const paymentSchema = z.object({
   periodFrom: date,
   periodTo: date,
   paidAt: at,
+  /** ทีมงานยกเลิกรายการนี้แล้ว วันหมดอายุกลับไปเป็นค่าก่อนหน้า */
+  voidedAt: at.nullable(),
+  voidReason: z.string().nullable(),
 });
 
 /** หน้าค่าสมาชิกของเจ้าของ */
@@ -186,8 +196,9 @@ export const operatorShopDetailSchema = operatorShopSchema.extend({
     paymentSchema.extend({
       note: z.string().nullable(),
       recordedAt: at,
-      voidedAt: at.nullable(),
-      voidReason: z.string().nullable(),
+      /** เบอร์ของทีมงานที่ทำรายการ */
+      recordedBy: z.string(),
+      voidedBy: z.string().nullable(),
     }),
   ),
 });

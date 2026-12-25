@@ -38,7 +38,7 @@ services:
       SMS_PROVIDER: log # รหัส SMS อยู่ใน docker compose logs app
       OTP_DAILY_LIMIT: 1000
       BILLING_DATABASE_URL: postgres://pos_billing:pos-local-only@db:5432/pos
-      # ค่าสมาชิก ราคาและเลขพร้อมเพย์เป็นค่าสมมติ ห้ามโอนเงินจริง
+      # ค่าสมาชิก จำนวนวันทดลอง ราคา และเลขพร้อมเพย์เป็นค่าสมมติ ห้ามโอนเงินจริง
       TRIAL_DAYS: 14
       MEMBERSHIP_MONTH_SATANG: 10000
       MEMBERSHIP_YEAR_SATANG: 100000

@@ -126,6 +126,15 @@ describe('แจ้งโอน', () => {
     expect((await notify(owner, newNotice())).status).toBe(200);
   });
 
+  it('แจ้งได้วันละ 20 ครั้ง แต่ส่งรายการเดิมซ้ำสำเร็จเสมอ', async () => {
+    const { owner } = await openShop();
+    const notice = newNotice();
+    await notify(owner, notice);
+    for (let turn = 0; turn < 19; turn += 1) await notify(owner, newNotice());
+    expect((await notify(owner, newNotice())).body.code).toBe('notice_limit');
+    expect((await notify(owner, notice)).status).toBe(200);
+  });
+
   it('ไม่รับยอดที่ไม่ตรงราคา เวลาในอนาคต หรือเมื่อยังไม่เปิดรับจ่าย', async () => {
     const { owner } = await openShop();
     expect((await notify(owner, newNotice({ amountSatang: 1 }))).body.code).toBe('price_changed');
@@ -234,15 +243,20 @@ describe('ทีมงาน', () => {
     await act(shopId, 'payments', free);
     expect(await paidUntil(shopId)).toBe(addDays(start, 3));
 
-    const cash = { method: 'cash', plan: 'month', amountSatang: 5000, paidAt: now(), note: null };
+    const cash = { method: 'cash', plan: 'month', amountSatang: 5000, paidAt: now(), note: 'จ่ายที่ร้าน' };
     const { body } = await act(shopId, 'payments', { id: randomUUID(), ...cash });
     expect(detailOf(body).payments).toMatchObject([
       { method: 'cash', amountSatang: 5000, periodFrom: addDays(start, 4) },
       { method: 'free', amountSatang: 0, note: free.note },
     ]);
-    expect((await act(shopId, 'payments', { ...free, id: randomUUID(), note: '' })).status).toBe(
-      400,
-    );
+    for (const wrong of [
+      { ...free, note: '' },
+      { ...cash, note: '' },
+      { ...cash, paidAt: daysAgo(90) },
+    ]) {
+      const { status } = await act(shopId, 'payments', { ...wrong, id: randomUUID() });
+      expect(status).toBe(400);
+    }
   });
 
   it('ยกเลิกได้จากรายการล่าสุดย้อนไปทีละรายการ และวันหมดอายุกลับเป็นค่าเดิม', async () => {
@@ -260,7 +274,29 @@ describe('ทีมงาน', () => {
     const { body } = await act(shopId, `payments/${first}/void`, { reason });
     expect(detailOf(body).entitlement).toMatchObject({ plan: 'trial', paidUntil: trialEnd });
     expect(detailOf(body).payments.map((payment) => payment.voidReason)).toEqual([reason, reason]);
-    expect((await readMembership(owner)).payments).toEqual([]);
+    const { payments } = await readMembership(owner);
+    expect(
+      payments.map(({ voidReason }) => voidReason),
+      'ร้านเห็นว่าทำไมวันถอย',
+    ).toEqual([reason, reason]);
+  });
+
+  it('ยืนยันแล้วไม่ได้ต่ออายุต้องไม่ตอบว่าสำเร็จ', async () => {
+    const { owner, shopId } = await openShop();
+    const paid = newNotice();
+    await notify(owner, paid);
+    await act(shopId, `notices/${paid.id}/confirm`);
+    await act(shopId, `payments/${paid.id}/void`, { reason: 'ทดสอบ' });
+    expect((await act(shopId, `notices/${paid.id}/confirm`)).body.code).toBe('payment_voided');
+
+    const id = randomUUID();
+    await act(shopId, 'payments', { id, method: 'free', days: 3, note: 'ทดสอบ' });
+    const before = await paidUntil(shopId);
+    await notify(owner, newNotice({ id }));
+    expect((await act(shopId, `notices/${id}/confirm`)).body.code).toBe('payment_exists');
+    expect(await paidUntil(shopId)).toBe(before);
+    expect((await readMembership(owner)).notice?.status).toBe('pending');
+    expect((await act(shopId, `notices/${id}/reject`, { reason: 'รหัสซ้ำ' })).status).toBe(200);
   });
 
   it('ร้านที่ยังไม่เริ่มนับ ยกเลิกการจ่ายแรกแล้วกลับไปไม่เริ่มนับ', async () => {
@@ -301,6 +337,7 @@ describe('ทีมงาน', () => {
     expect(listed).not.toContain(fresh.shopId);
     expect(await search(name.toUpperCase())).toEqual([fresh.shopId]);
     expect(await search('%_%')).toEqual([]);
+    expect(await search(`${name}\0`)).toEqual([fresh.shopId]);
   });
 
   it('ยืนยันเบอร์ไว้นานกว่า 12 ชั่วโมงต้องยืนยันใหม่ และเบอร์ที่ถูกเอาออกใช้ต่อไม่ได้', async () => {
@@ -308,6 +345,8 @@ describe('ทีมงาน', () => {
     const account = `+66${phone.slice(1)}`;
     const client = new Client(server.app);
     await signIn(client, phone);
+    const visitor = await new Client(server.app).get('/v1/operator/memberships');
+    expect(visitor.body.code, 'ให้เข้าใช้ใหม่').toBe('owner_required');
     const code = async () => (await client.get('/v1/operator/memberships')).body.code;
     expect(await code()).toBe('operator_required');
     server.operatorPhones.push(account);
