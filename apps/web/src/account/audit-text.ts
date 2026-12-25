@@ -206,6 +206,9 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   'product.create': (_, after) => ({
     what: `เพิ่มสินค้า ${text(after, 'name')} ราคา ${bahtText(after, 'priceSatang')}`,
   }),
+  'product.import': (_, after) => ({
+    what: `นำเข้าสินค้าจาก Excel ${(number(after, 'productCount') ?? 0).toLocaleString('en')} ตัว`,
+  }),
   'product.update': (before, after) => ({ what: productUpdate(before, after) }),
   'product.archive': (before) => ({ what: `เลิกขาย ${text(before, 'name')}` }),
   'category.create': (_, after) => ({ what: `เพิ่มหมวด ${text(after, 'name')}` }),

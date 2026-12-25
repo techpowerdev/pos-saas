@@ -6,7 +6,7 @@ import type { Database, ShopTransaction } from '../platform/index.ts';
 export const idParams = z.object({ id: z.guid() });
 
 type Change = {
-  action: 'create' | 'update' | 'archive';
+  action: 'create' | 'update' | 'archive' | 'import';
   entity: 'product' | 'category' | 'modifier_group';
   id: string;
   /** ชื่อช่องเป็น snake_case และใส่เฉพาะช่องที่เปลี่ยน */

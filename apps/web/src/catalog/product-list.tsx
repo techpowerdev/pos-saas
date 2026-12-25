@@ -15,6 +15,7 @@ type ProductListProps = {
   onHandOf: (product: CatalogProduct) => number | null;
   /** `null` คือเพิ่มสินค้าใหม่ */
   onOpen: (product: CatalogProduct | null) => void;
+  onImport: () => void;
   onCategories: () => void;
   onModifiers: () => void;
   onChanged: (product: CatalogProduct) => void;
@@ -67,6 +68,7 @@ export function ProductList(props: ProductListProps) {
             <>
               <Button onClick={props.onCategories}>จัดการหมวด</Button>
               <Button onClick={props.onModifiers}>ตัวเลือกเมนู</Button>
+              <Button onClick={props.onImport}>นำเข้าจาก Excel</Button>
               <Button onClick={() => onOpen(null)}>
                 <Icon name="plus" />
                 เพิ่มสินค้า

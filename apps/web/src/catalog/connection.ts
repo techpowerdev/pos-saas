@@ -4,8 +4,10 @@ import {
   catalogSchema,
   categoryListSchema,
   categorySchema,
+  importResultSchema,
   type ModifierGroupValues,
   modifierGroupSchema,
+  type ProductImport,
   productSchema,
   stockHistorySchema,
   stockResultSchema,
@@ -45,6 +47,8 @@ export function createClient({ request }: Pick<Connection, 'request'>) {
       request(productSchema, 'POST', '/v1/products', values),
     editProduct: ({ id, rev }: Revised, change: ProductChange) =>
       request(productSchema, 'PATCH', product(id), { rev, ...change }),
+    importProducts: (batch: ProductImport) =>
+      request(importResultSchema, 'POST', '/v1/product-imports', batch),
     archiveProduct: ({ id, rev }: Revised) =>
       request(productSchema, 'PATCH', product(id), { rev, archived: true }),
     addCategory: (id: string, name: string) =>

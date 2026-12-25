@@ -16,6 +16,7 @@ import {
   type PullResponse,
   type PushedOperation,
   type PushResponse,
+  productImportSchema,
   pushRequestSchema,
   type QuarantineDetail,
   type QuarantineResult,
@@ -78,6 +79,8 @@ export class FakeApi {
   /** ทำคำขอที่ขึ้นต้นแบบนี้แล้ว แต่ยังไม่ตอบจนกว่า `until` จะจบ */
   slowReply: { to: string; until: Promise<void> } | null = null;
   catalog: Catalog = { vatRegistered: false, categories: [], products: [], modifierGroups: [] };
+  /** ชุดที่นำเข้าแล้ว ตามรหัสการนำเข้า */
+  readonly imports = new Map<string, number>();
   private rev = 0;
   /** ยอดบนเซิร์ฟเวอร์ ใช้ร่วมกันทั้งเครื่องขายและมือถือเจ้าของ */
   readonly onHand = new Map<string, number>();
@@ -470,6 +473,17 @@ export class FakeApi {
       if (holder) return FakeApi.refuse(409, 'barcode_taken', `บาร์โค้ดใช้กับ “${holder.name}” อยู่แล้ว`);
       const saved = products.find((item) => item.id === values.id);
       return { status: 201, json: saved ?? this.addProduct(values) };
+    }
+    if (path === 'POST /v1/product-imports') {
+      const batch = productImportSchema.parse(body);
+      if (!this.imports.has(batch.id)) {
+        for (const category of batch.categories) categories.push({ ...category, rev: ++this.rev });
+        for (const { openingMilli, ...values } of batch.products) {
+          this.addProduct({ ...values, onHandMilli: openingMilli ?? 0 });
+        }
+        this.imports.set(batch.id, batch.products.length);
+      }
+      return { status: 201, json: { productCount: this.imports.get(batch.id) } };
     }
     if (path === 'POST /v1/categories') {
       const values = createCategorySchema.parse(body);

@@ -27,7 +27,12 @@ type ProductRow = Omit<CatalogProduct, Amounts> & {
 const productNotFound = () => new AppError(404, 'product_not_found', 'สินค้านี้เลิกขายแล้ว');
 
 /** สินค้าที่ยังขาย ถ้าไม่ระบุ `id` จะอ่านทั้งร้าน */
-async function readProducts(tx: ShopTransaction, id: string | null): Promise<CatalogProduct[]> {
+export async function readProducts(
+  tx: ShopTransaction,
+  id: string | null,
+): Promise<CatalogProduct[]> {
+  // หลังนำเข้าชุดใหญ่ PostgreSQL ยังไม่รู้ว่าร้านมีหลายพันตัว ถ้าปล่อยให้เลือกเองจะวนเทียบทีละคู่จนหมดเวลา
+  if (id === null) await tx.query('SET LOCAL enable_nestloop = off');
   const { rows } = await tx.query<ProductRow>(
     `SELECT p.id, p.rev, p.name, p.category_id AS "categoryId", p.sku,
             p.price_satang AS "priceSatang", c.cost_satang AS "costSatang",
@@ -54,6 +59,7 @@ async function readProducts(tx: ShopTransaction, id: string | null): Promise<Cat
      ORDER BY p.id`,
     [id],
   );
+  if (id === null) await tx.query('SET LOCAL enable_nestloop = DEFAULT');
   return rows.map((row) => ({
     ...row,
     rev: Number(row.rev),
