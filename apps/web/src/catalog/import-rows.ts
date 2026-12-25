@@ -76,12 +76,7 @@ const VAT_WORDS = new Map<string, FormValues['taxCategory']>([
     (word) => [word, 'exempt'] as const,
   ),
 ]);
-/** ไม่สนใจช่องว่างและจุด เช่น "ก.ก." */
-const wordKey = (text: string) =>
-  text
-    .normalize('NFC')
-    .toLowerCase()
-    .replace(/[\s.]+/g, '');
+const wordKey = (text: string) => text.normalize('NFC').toLowerCase().replace(/\s+/g, '');
 /** `undefined` คือคำที่ไม่รู้จัก */
 export const parseVat = (text: string) => VAT_WORDS.get(wordKey(text));
 
@@ -140,7 +135,7 @@ const identityOf = (text: RowText) => ({
 /** ตรวจหนึ่งแถวโดยไม่ดูแถวอื่น ด้วยกติกาและข้อความเดียวกับหน้าแก้สินค้า */
 function checkRow(row: Row, vatRegistered: boolean): FreshRow | InvalidRow {
   const { text } = row;
-  const byWeight = WEIGHT_UNITS.has(wordKey(text.unit));
+  const byWeight = WEIGHT_UNITS.has(wordKey(text.unit).replaceAll('.', ''));
   const sellBy = byWeight ? 'weight' : 'piece';
   const hasStock = text.stock.trim() !== '';
   const openingMilli = hasStock ? parseQuantity(text.stock, sellBy) : null;

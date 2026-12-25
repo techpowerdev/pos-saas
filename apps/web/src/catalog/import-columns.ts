@@ -128,21 +128,20 @@ const HARMLESS_NOTES = new Set([
   'บาทหน่วย',
   'ถ้ามี',
   'ต้องมี',
-  'รวมvat',
-  'รวมvatแล้ว',
-  'รวมภาษี',
-  'inclvat',
-  'includingvat',
   'เฉพาะร้านที่จดvat',
 ]);
 
-/** ไม่สนใจช่องว่าง เครื่องหมาย และคำในวงเล็บที่ไม่เปลี่ยนความหมาย เช่น "ราคา (บาท)" */
+/** เช่น "รวม VAT 7% แล้ว" บอกแค่ว่าเป็นราคาแบบที่ระบบใช้อยู่ */
+const WITH_VAT =
+  /(ที่)?(รวม|including|inclusive|incl|inc)(of)?(ค่า|มูลค่า)?(vat|ภาษี(มูลค่าเพิ่ม)?|tax)7?(แล้ว)?/;
+
+/** ไม่สนใจช่องว่าง เครื่องหมาย คำว่ารวม VAT และคำในวงเล็บที่ไม่เปลี่ยนความหมาย เช่น "ราคา (บาท)" */
 const headerKey = (text: string) =>
   lettersOf(
     text.replace(/[([]([^)\]]*)[)\]]?/g, (_, note: string) =>
       HARMLESS_NOTES.has(lettersOf(note)) ? '' : note,
     ),
-  );
+  ).replace(WITH_VAT, '');
 
 const VAT = '(vat|ภาษี|tax)';
 const WITHOUT_VAT = new RegExp(
@@ -152,7 +151,7 @@ const WITHOUT_VAT = new RegExp(
 export const isWithoutVat = (header: Cell | undefined) =>
   typeof header === 'string' && WITHOUT_VAT.test(lettersOf(header));
 const isWithVat = (header: Cell) =>
-  typeof header === 'string' && !isWithoutVat(header) && /(รวม|incl)/.test(lettersOf(header));
+  typeof header === 'string' && !isWithoutVat(header) && WITH_VAT.test(lettersOf(header));
 
 const FIELD_OF = new Map(
   IMPORT_FIELDS.flatMap((field) => HEADERS[field].map((text) => [headerKey(text), field] as const)),

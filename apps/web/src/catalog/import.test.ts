@@ -83,6 +83,16 @@ describe('จับคู่คอลัมน์', () => {
     }
     expect(guess('ราคา', 'ราคาขาย (รวม VAT)')).toEqual({ price: 1 });
     expect(guess('ราคาขาย (รวม VAT)', 'ราคา')).toEqual({ price: 0 });
+    for (const header of [
+      'ราคารวม VAT',
+      'ราคาขายรวมภาษี',
+      'ราคา (รวม VAT 7%)',
+      'ราคาขาย (รวมภาษีมูลค่าเพิ่มแล้ว)',
+      'Price incl. VAT',
+    ]) {
+      expect([header, guess('ราคา', header)]).toEqual([header, { price: 1 }]);
+    }
+    expect(guess('ราคารวม', 'รวม VAT')).toEqual({});
     expect(['ราคา (รวม VAT)', 'Price (incl. VAT)', 'ราคา', null].map(isWithoutVat)).toEqual(
       Array(4).fill(false),
     );
@@ -190,6 +200,7 @@ describe('ตรวจแถว', () => {
     [{ barcode: '88.5E+11' }, 'barcode', 'ตัดเลขท้าย'],
     [{ sku: 1e20 }, 'sku', 'ตัดเลขท้าย'],
     [{ vat: 'บางส่วน' }, 'vat', 'เลือกว่ามี VAT'],
+    [{ vat: '.7' }, 'vat', 'เลือกว่ามี VAT'],
     [{ vat: 10 }, 'vat', 'เลือกว่ามี VAT'],
     [{ unit: 'ห'.repeat(21) }, 'unit', 'ยาวเกินไป'],
     [{ category: 'ห'.repeat(61) }, 'category', 'ยาวเกินไป'],
