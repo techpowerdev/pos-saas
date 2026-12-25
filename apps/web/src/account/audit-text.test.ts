@@ -18,6 +18,10 @@ const owner = { id: '00000000-0000-4000-8000-000000000002', name: 'สมชา�
 
 it.each<[Partial<AuditLog>, string]>([
   [
+    { action: 'product.import', after: { productCount: 1234, categoryNames: [], openingCount: 5 } },
+    'นำเข้าสินค้าจาก Excel 1,234 ตัว',
+  ],
+  [
     {
       action: 'quarantine.accept',
       after: { type: 'order.create', receiptNo: 'R01A-000612', result: 'applied' },

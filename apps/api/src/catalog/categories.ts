@@ -8,7 +8,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { parse } from '../account/index.ts';
 import { AppError, type Database, type ShopTransaction } from '../platform/index.ts';
-import { editCatalog, idParams } from './edit.ts';
+import { type CatalogEdit, editCatalog, idParams } from './edit.ts';
 
 type CategoryRow = CatalogCategory & { sortOrder: number };
 
@@ -35,6 +35,21 @@ export async function requireCategory(tx: ShopTransaction, id: string): Promise<
     [id],
   );
   if (rowCount === 0) throw categoryNotFound();
+}
+
+/** ต่อท้ายหมวดเดิมตามลำดับที่ให้มา ผู้เรียกตรวจเพดานและชื่อแล้ว */
+export async function addCategories(
+  { tx, shopId }: CatalogEdit,
+  categories: readonly Pick<CatalogCategory, 'id' | 'name'>[],
+): Promise<void> {
+  if (categories.length === 0) return;
+  const last = (await readRows(tx)).at(-1)?.sortOrder ?? -1;
+  await tx.query(
+    `INSERT INTO pos.categories (shop_id, id, name, sort_order)
+     SELECT $1, id, name, $4 + position
+     FROM unnest($2::uuid[], $3::text[]) WITH ORDINALITY AS added (id, name, position)`,
+    [shopId, categories.map(({ id }) => id), categories.map(({ name }) => name), last],
+  );
 }
 
 export function registerCategories(app: FastifyInstance, database: Database): void {

@@ -143,7 +143,7 @@ async function countChange(
 }
 
 /** สาขาของจุดคิดเงินที่ใช้อยู่ มือถือที่ไม่ได้จับคู่ใช้สาขาแรก เพราะยังมีได้สาขาเดียว */
-async function readBranchId(tx: ShopTransaction, request: FastifyRequest): Promise<string> {
+export async function readBranchId(tx: ShopTransaction, request: FastifyRequest): Promise<string> {
   const { device } = request.identity;
   const { rows } =
     device?.status === 'active'

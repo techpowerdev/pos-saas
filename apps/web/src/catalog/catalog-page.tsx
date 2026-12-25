@@ -5,6 +5,7 @@ import { type DeviceDatabase, syncNow, useLocalStock } from '../sync/index.ts';
 import styles from './catalog.module.css';
 import { CategoryPage } from './category-page.tsx';
 import { type Connection, codeOf, createClient } from './connection.ts';
+import { ImportPage } from './import-page.tsx';
 import { readLocalCatalog } from './local-catalog.ts';
 import { countUses, ModifierGroupPage } from './modifier-group-page.tsx';
 import { ProductForm } from './product-form.tsx';
@@ -25,7 +26,7 @@ type CatalogPageProps = {
 
 type Loaded = { catalog: Catalog; source: 'server' | 'device' };
 type View =
-  | { name: 'list' | 'categories' | 'modifiers' }
+  | { name: 'list' | 'categories' | 'modifiers' | 'import' }
   | { name: 'product'; product: CatalogProduct | null };
 
 /** ลองใหม่เองระหว่างที่ไปไม่ถึงเซิร์ฟเวอร์ เพราะเบราว์เซอร์รู้แค่ว่ามีสัญญาณ ไม่รู้ว่าใช้ได้จริง */
@@ -187,6 +188,7 @@ export function CatalogPage(props: CatalogPageProps) {
           client={client}
           messageOf={connection.messageOf}
           onOpen={(product) => open({ name: 'product', product })}
+          onImport={() => open({ name: 'import' })}
           onCategories={() => open({ name: 'categories' })}
           onModifiers={() => open({ name: 'modifiers' })}
           onChanged={(product) => replace(product.id, product)}
@@ -214,6 +216,17 @@ export function CatalogPage(props: CatalogPageProps) {
           onChanged={replaceGroup}
           reload={load}
           onBack={close}
+        />
+      )}
+      {view.name === 'import' && (
+        <ImportPage
+          catalog={catalog}
+          offline={offline}
+          client={client}
+          messageOf={connection.messageOf}
+          onLeaveStateChange={onLeaveStateChange}
+          reload={load}
+          onBack={() => leave(close)}
         />
       )}
       {view.name === 'product' && (

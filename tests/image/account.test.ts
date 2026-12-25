@@ -895,6 +895,16 @@ describe('ใครเรียก API ไหนได้', () => {
       '/v1/products',
       { id: randomUUID(), name: 'ใหม่', priceSatang: 100, categoryId: shop.categoryId },
     ],
+    'POST /v1/product-imports': (shop) => [
+      '/v1/product-imports',
+      {
+        id: randomUUID(),
+        categories: [],
+        products: [
+          { id: randomUUID(), name: 'ใหม่', priceSatang: 100, categoryId: shop.categoryId },
+        ],
+      },
+    ],
     'PATCH /v1/products/:id': (shop) => [
       `/v1/products/${shop.productId}`,
       { rev: 1, name: 'ถูกแก้' },
