@@ -13,8 +13,11 @@ import {
   LocalError,
   type OpenShift,
   openShift,
+  useMembership,
   useSyncStatus,
 } from '../sync/index.ts';
+import type { Seller } from './discount.ts';
+import { MembershipLock } from './membership-limit.tsx';
 import { OfflineLock } from './offline-limit.tsx';
 import styles from './sale.module.css';
 import { ignoreScan, useScanner } from './use-scanner.ts';
@@ -30,8 +33,9 @@ function applyKey(digits: string, key: KeypadKey): string {
 
 type OpenShiftPageProps = {
   database: DeviceDatabase;
-  sellerId: string;
-  /** บิลที่ทำค้างไว้ยังปิดได้แม้ไม่ได้ต่อเน็ตนาน จึงต้องเปิดกะได้ด้วย */
+  seller: Seller;
+  onRenew: () => void;
+  /** บิลที่ทำค้างไว้ยังปิดได้แม้ไม่ได้ต่อเน็ตนานหรือค่าสมาชิกหมด จึงต้องเปิดกะได้ด้วย */
   hasCart: boolean;
   onOpened: (shift: OpenShift) => void;
   onTabReplaced: () => void;
@@ -39,13 +43,14 @@ type OpenShiftPageProps = {
 
 /** ใส่เงินทอนตั้งต้นก่อนขาย ครั้งเดียวต่อกะ */
 export function OpenShiftPage(props: OpenShiftPageProps) {
-  const { database, sellerId, hasCart, onOpened, onTabReplaced } = props;
+  const { database, seller, hasCart, onRenew, onOpened, onTabReplaced } = props;
   const [digits, setDigits] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const isBusy = useRef(false);
   const lastTap = useRef<MouseEvent | null>(null);
   const status = useSyncStatus(database);
+  const membership = useMembership(database);
   // Enter ของเครื่องสแกนต้องไม่กดปุ่มที่เพิ่งแตะ
   useScanner(ignoreScan);
   const openingFloatSatang = Number(digits) * 100;
@@ -57,7 +62,11 @@ export function OpenShiftPage(props: OpenShiftPageProps) {
     setError(null);
     try {
       const openedAt = new Date().toISOString();
-      const shift = await openShift(database, { openedBy: sellerId, openedAt, openingFloatSatang });
+      const shift = await openShift(database, {
+        openedBy: seller.id,
+        openedAt,
+        openingFloatSatang,
+      });
       // หน้าขายมาแทนที่ปุ่มนี้ทันที การแตะซ้ำจึงอาจไปโดนสินค้า
       if (lastTap.current) ignoreRepeatTap(lastTap.current);
       onOpened(shift);
@@ -76,6 +85,9 @@ export function OpenShiftPage(props: OpenShiftPageProps) {
   };
 
   if (status?.offline.level === 'blocked' && !hasCart) return <OfflineLock status={status} />;
+  if (membership?.status === 'blocked' && !hasCart) {
+    return <MembershipLock membership={membership} role={seller.role} onRenew={onRenew} />;
+  }
   return (
     <div className={styles.message}>
       <Card>

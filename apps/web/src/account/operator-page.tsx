@@ -11,6 +11,7 @@ import {
   Card,
   ChoiceGroup,
   Dialog,
+  dateText,
   formatBaht,
   ignoreRepeatTap,
   Notice,
@@ -21,7 +22,6 @@ import { ApiError, api } from './api.ts';
 import styles from './membership.module.css';
 import { Facts, PageHeading, PaymentRow, type Plan, PlanChoice } from './membership-parts.tsx';
 import {
-  dateText,
   entitlementText,
   fromTimeInput,
   momentText,

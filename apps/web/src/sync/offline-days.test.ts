@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { offlineMs, offlineState } from './offline-days.ts';
+import { offlineMs, offlineState, serverMs } from './offline-days.ts';
 
 const DAY_MS = 86_400_000;
 const start = Date.UTC(2026, 11, 1);
@@ -33,5 +33,20 @@ describe('นับวันที่ไม่ได้ต่อเน็ต', (
     const fixed = { offlineMs: offlineMs(seen, start), seenAt: start };
     expect(offlineState(fixed, start + 13 * DAY_MS).level).toBe('warning');
     expect(offlineState(fixed, start + 14 * DAY_MS).level).toBe('blocked');
+  });
+});
+
+describe('เวลาเซิร์ฟเวอร์ที่เครื่องนับต่อเอง', () => {
+  it('ใช้เวลาที่ผ่านไป ไม่ใช่นาฬิกาเครื่องที่ตั้งผิด', () => {
+    const record = { serverMs: start, seenAt: start + 40 * DAY_MS };
+    expect(serverMs(record, record.seenAt + 3 * DAY_MS)).toBe(start + 3 * DAY_MS);
+  });
+
+  it('หมุนนาฬิกาย้อนแล้วเวลาไม่ถอย', () => {
+    expect(serverMs({ serverMs: start, seenAt: start }, start - 5 * DAY_MS)).toBe(start);
+  });
+
+  it('ยังไม่เคยได้เวลาจากเซิร์ฟเวอร์ คือไม่รู้', () => {
+    expect(serverMs({ seenAt: start }, start)).toBeUndefined();
   });
 });

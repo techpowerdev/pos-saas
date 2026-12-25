@@ -1,8 +1,8 @@
 import { type Membership, membershipPlanSchema } from '@pos/core';
 import type { ReactNode } from 'react';
-import { ChoiceGroup, formatBaht, IconButton } from '../platform/index.ts';
+import { ChoiceGroup, dateText, formatBaht, IconButton } from '../platform/index.ts';
 import styles from './membership.module.css';
-import { dateText, momentText, PLAN_NAMES, paymentText } from './membership-text.ts';
+import { momentText, PLAN_NAMES, paymentText } from './membership-text.ts';
 
 export function PageHeading({ children, onBack }: { children: string; onBack: () => void }) {
   return (

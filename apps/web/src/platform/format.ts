@@ -16,3 +16,8 @@ const quantity = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 });
 /** จำนวนของ เช่น 1,200 หรือ 0.85 ใช้เครื่องหมายลบตัวเต็มเพื่อให้อ่านออกในข้อความ */
 export const formatQuantity = (milli: number) =>
   quantity.format(milli / 1000).replace('-', '\u2212');
+
+const dateFormat = new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeZone: 'UTC' });
+
+/** วันที่ตามปฏิทินแบบ 2027-01-23 เป็น "23 ม.ค. 2570" ไม่มีเวลาจึงไม่แปลงเขตเวลา */
+export const dateText = (date: string) => dateFormat.format(new Date(`${date}T00:00:00Z`));

@@ -36,6 +36,7 @@ export {
   recallBill,
 } from './held-bills.ts';
 export { LocalError, type LocalErrorCode } from './local-error.ts';
+export type { DeviceMembership } from './membership.ts';
 export { countPending, readPending, recordOperations } from './operations.ts';
 export { buildOrder, type Checkout } from './order.ts';
 export type { OwnerConnection } from './quarantine-client.ts';
@@ -75,4 +76,4 @@ export { SyncPill, useOffline } from './sync-pill.tsx';
 export { useHeldBills } from './use-held-bills.ts';
 export { useSaleTab } from './use-sale-tab.ts';
 export { useOpenShift, useShiftProblem } from './use-shift.ts';
-export { useSyncStatus } from './use-sync-status.ts';
+export { useMembership, useSyncStatus } from './use-sync-status.ts';

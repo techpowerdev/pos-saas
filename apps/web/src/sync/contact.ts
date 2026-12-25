@@ -1,6 +1,6 @@
 import type { DeviceDatabase, SyncRecord } from './database.ts';
 import { withLocalErrors } from './local-error.ts';
-import { type OfflineState, offlineMs, offlineState } from './offline-days.ts';
+import { type OfflineState, offlineMs, offlineState, serverMs } from './offline-days.ts';
 
 export type { OfflineState } from './offline-days.ts';
 
@@ -16,6 +16,17 @@ const newRecord = (now: number): SyncRecord => ({
   stuck: 0,
 });
 
+/** ย้ายจุดเริ่มนับเวลามาที่ตอนนี้โดยไม่ลืมเวลาที่ผ่านไปแล้ว */
+export function countUntil(record: SyncRecord, now: number): SyncRecord {
+  const server = serverMs(record, now);
+  return {
+    ...record,
+    offlineMs: offlineMs(record, now),
+    seenAt: now,
+    ...(server !== undefined && { serverMs: server }),
+  };
+}
+
 export const readRecord = async (database: DeviceDatabase, now: number): Promise<SyncRecord> =>
   (await database.readState('sync')) ?? newRecord(now);
 
@@ -25,12 +36,7 @@ export function noteClock(database: DeviceDatabase): Promise<void> {
     database.transaction('rw', database.state, async () => {
       await database.requireActiveDevice();
       const now = Date.now();
-      const record = await readRecord(database, now);
-      await database.writeState('sync', {
-        ...record,
-        offlineMs: offlineMs(record, now),
-        seenAt: now,
-      });
+      await database.writeState('sync', countUntil(await readRecord(database, now), now));
     }),
   );
 }

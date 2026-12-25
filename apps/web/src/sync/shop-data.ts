@@ -1,6 +1,6 @@
 import { type PullResponse, pullResponseSchema } from '@pos/core';
 import { liveQuery } from 'dexie';
-import { readRecord } from './contact.ts';
+import { countUntil, readRecord } from './contact.ts';
 import type { DeviceDatabase } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 
@@ -95,15 +95,20 @@ export function applyPull(database: DeviceDatabase, response: unknown): Promise<
       }
 
       const next = { cursor: page.to, complete: current.complete || !page.hasMore };
+      const now = Date.now();
+      const saved = await readRecord(database, now);
+      let record = saved;
       const context = await database.readState('context');
       if (!context || Date.parse(page.serverTime) >= Date.parse(context.serverTime)) {
         await database.writeState('context', { ...page.context, serverTime: page.serverTime });
+        // การดึงไม่ใช่การส่ง จำนวนวันที่ไม่ได้ต่อเน็ตจึงนับต่อ แก้เฉพาะเวลาเซิร์ฟเวอร์
+        record = { ...countUntil(record, now), serverMs: Date.parse(page.serverTime) };
       }
       await database.writeState('pull', { ...next, rowsVersion: ROWS_VERSION });
-      const record = await readRecord(database, Date.now());
       if (page.quarantined !== undefined && page.quarantined !== record.quarantined) {
-        await database.writeState('sync', { ...record, quarantined: page.quarantined });
+        record = { ...record, quarantined: page.quarantined };
       }
+      if (record !== saved) await database.writeState('sync', record);
       return next;
     });
   });
