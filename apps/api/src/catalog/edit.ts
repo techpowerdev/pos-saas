@@ -28,23 +28,30 @@ export function editCatalog<T>(
   database: Database,
   request: FastifyRequest,
   work: (edit: CatalogEdit) => Promise<T>,
+  { heavy } = { heavy: false },
 ): Promise<T> {
   const { shopId, staffId } = ownerOf(request);
-  return database.withShop(shopId, async (tx) => {
-    await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('catalog:' || $1, 0))", [shopId]);
-    return work({
-      tx,
-      shopId,
-      record: ({ action, entity, id, ...values }) =>
-        audit(tx, {
-          shopId,
-          staffId,
-          deviceId: request.identity.device?.deviceId,
-          action: `${entity}.${action}`,
-          entity,
-          entityId: id,
-          ...values,
-        }),
-    });
-  });
+  return database.withShop(
+    shopId,
+    async (tx) => {
+      await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('catalog:' || $1, 0))", [
+        shopId,
+      ]);
+      return work({
+        tx,
+        shopId,
+        record: ({ action, entity, id, ...values }) =>
+          audit(tx, {
+            shopId,
+            staffId,
+            deviceId: request.identity.device?.deviceId,
+            action: `${entity}.${action}`,
+            entity,
+            entityId: id,
+            ...values,
+          }),
+      });
+    },
+    { heavy },
+  );
 }

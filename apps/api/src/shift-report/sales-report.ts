@@ -142,10 +142,14 @@ export function readSalesReport(
   shopId: string,
   query: SalesReportQuery,
 ): Promise<SalesReport> {
-  return database.withShop(shopId, async (tx) => {
-    const scope = await readReportScope(tx, shopId, query);
-    return (await readSales(tx, shopId, scope)).report;
-  });
+  return database.withShop(
+    shopId,
+    async (tx) => {
+      const scope = await readReportScope(tx, shopId, query);
+      return (await readSales(tx, shopId, scope)).report;
+    },
+    { heavy: true },
+  );
 }
 
 type DayProfit = { date: string; grossProfitSatang: number | null };

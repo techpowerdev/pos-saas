@@ -154,33 +154,38 @@ export function registerProductImport(app: FastifyInstance, database: Database):
     async (request, reply) => {
       const sent = parse(productImportSchema, request.body);
       const { id, source, categories, modifierGroups, products } = sent;
-      const result = await editCatalog(database, request, async (edit): Promise<ImportResult> => {
-        const { tx, record } = edit;
-        const saved = await readSent(tx, sent);
-        if (saved) return saved;
-        await requireNoConflict(tx, sent);
+      const result = await editCatalog(
+        database,
+        request,
+        async (edit): Promise<ImportResult> => {
+          const { tx, record } = edit;
+          const saved = await readSent(tx, sent);
+          if (saved) return saved;
+          await requireNoConflict(tx, sent);
 
-        const rows = JSON.stringify(products);
-        await addCategories(edit, categories);
-        await addModifierGroups(edit, modifierGroups);
-        await saveProducts(edit, rows);
-        const branchId = await readBranchId(tx, request);
-        const { staffId } = ownerOf(request);
-        await saveOpeningStock(edit, { importId: id, branchId, staffId }, rows);
-        await record({
-          action: 'import',
-          entity: 'product',
-          id,
-          after: {
-            source,
-            product_count: products.length,
-            category_names: categories.map(({ name }) => name),
-            modifier_group_names: modifierGroups.map(({ name }) => name),
-            opening_count: products.filter(({ openingMilli }) => openingMilli).length,
-          },
-        });
-        return { productCount: products.length };
-      });
+          const rows = JSON.stringify(products);
+          await addCategories(edit, categories);
+          await addModifierGroups(edit, modifierGroups);
+          await saveProducts(edit, rows);
+          const branchId = await readBranchId(tx, request);
+          const { staffId } = ownerOf(request);
+          await saveOpeningStock(edit, { importId: id, branchId, staffId }, rows);
+          await record({
+            action: 'import',
+            entity: 'product',
+            id,
+            after: {
+              source,
+              product_count: products.length,
+              category_names: categories.map(({ name }) => name),
+              modifier_group_names: modifierGroups.map(({ name }) => name),
+              opening_count: products.filter(({ openingMilli }) => openingMilli).length,
+            },
+          });
+          return { productCount: products.length };
+        },
+        { heavy: true },
+      );
       return reply.status(201).send(result);
     },
   );
