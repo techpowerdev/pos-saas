@@ -95,13 +95,14 @@ async function browserProcess(): Promise<number> {
 }
 
 /** บันทึก 1 งาน แล้วปิดด้วย SIGKILL ทันที เบราว์เซอร์จึงไม่มีโอกาสเก็บงานก่อนปิด */
-async function recordAndKill(): Promise<void> {
+async function recordAndKill({ waitMs = 0 } = {}): Promise<void> {
   const pid = await browserProcess();
   await page.evaluate(async () => {
     const database = await storageTest.openCurrentDevice();
     if (!database) throw new Error('ยังไม่ได้จับคู่');
     await storageTest.recordOperations(database, [storageTest.testSale(crypto.randomUUID())]);
   });
+  await page.waitForTimeout(waitMs);
   const closed = context.waitForEvent('close');
   process.kill(pid, 'SIGKILL');
   await closed;
@@ -358,7 +359,8 @@ describe('บันทึกงาน', () => {
 
   it('ปิดขณะเบราว์เซอร์เขียนไฟล์ค้าง แล้วบันทึกต่อ งานอยู่ครบ', async () => {
     // Chromium รุ่น 158 และเก่ากว่าเขียนต่อท้ายส่วนที่ขาด แล้วลบฐานทั้งหมดตอนเปิดครั้งถัดไป
-    await recordAndKill();
+    // รอให้การเก็บกวาดหลังบันทึกลงไฟล์ก่อน ไม่งั้นรายการที่ถูกตัดคือตัวงานเอง
+    await recordAndKill({ waitMs: 500 });
     await cutLastLogRecord();
     await openBrowser();
     expect(await pendingSeqs()).toEqual([1]);
