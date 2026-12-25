@@ -10,6 +10,7 @@ import {
   LocalError,
   type LocalErrorCode,
   readClosedBill,
+  readPayments,
   savePayments,
 } from '../sync/index.ts';
 import { isOverCap, type Seller } from './discount.ts';
@@ -53,6 +54,23 @@ async function closeOrFind(database: DeviceDatabase, request: Checkout): Promise
     if (!closed) throw error;
     return closed;
   }
+}
+
+/** ยอดในเครื่องคือชุดนี้แล้ว อ่านไม่ได้ถือว่าไม่ใช่ เพราะบันทึกซ้ำทั้งชุดได้โดยยอดไม่เพิ่ม */
+async function hasSavedPayments(
+  database: DeviceDatabase,
+  expected: readonly CartPayment[],
+): Promise<boolean> {
+  const saved = await readPayments(database).catch(() => null);
+  return (
+    saved?.length === expected.length &&
+    expected.every(({ method, amountSatang, paidAt }, index) => {
+      const item = saved[index];
+      return (
+        item?.method === method && item.amountSatang === amountSatang && item.paidAt === paidAt
+      );
+    })
+  );
 }
 
 type CheckoutOptions = {
@@ -108,9 +126,15 @@ export function useCheckout(options: CheckoutOptions): CheckoutState {
     try {
       await savePayments(database, cart, next);
     } catch (cause) {
-      if (codeOf(cause) === 'tab_replaced') onTabReplaced();
-      else setError(failed);
-      return false;
+      if (codeOf(cause) === 'tab_replaced') {
+        onTabReplaced();
+        return false;
+      }
+      // เบราว์เซอร์อาจบอกว่าล้มทั้งที่บันทึกแล้ว
+      if (!(await hasSavedPayments(database, next))) {
+        setError(failed);
+        return false;
+      }
     }
     setPayments(next);
     return true;
