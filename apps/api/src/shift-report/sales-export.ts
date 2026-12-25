@@ -44,15 +44,29 @@ export function readSalesExport(
 const IN_RANGE = 'o.shop_id = $1 AND o.business_date BETWEEN $2 AND $3';
 
 /**
- * กรองชนิดหลังอ่านแล้ว ถ้ากรองพร้อมกัน ฐานข้อมูลอาจเลือกดัชนีตามวันและไล่เอกสารทั้งร้านทุกบิล
- * `owner` คือคอลัมน์ที่ชี้ไปหาบิลหรือใบคืน
+ * เลขเอกสารของบิลหรือใบคืนทั้งชุดในคำสั่งเดียว ไม่ค้นทีละใบ
+ * เพราะเมื่อสถิติเก่า ฐานข้อมูลอาจเลือกดัชนีตามวันแล้วไล่เอกสารทั้งร้านทุกใบจนหมดเวลา
  */
-const documentNoSql = (owner: string, types: string) => `(
-         SELECT json_build_object('prefix', ds.prefix, 'docNo', d.doc_no)
-         FROM (SELECT * FROM pos.documents WHERE shop_id = $1 AND ${owner} OFFSET 0) d
-         JOIN pos.doc_series ds ON ds.shop_id = $1 AND ds.id = d.series_id
-         WHERE d.doc_type IN (${types}))`;
-const RECEIPTS = `'receipt', 'tax_abbreviated'`;
+async function readDocumentNos(
+  tx: ShopTransaction,
+  shopId: string,
+  owner: 'order_id' | 'refund_id',
+  ids: readonly string[],
+): Promise<(id: string) => string> {
+  const types = owner === 'order_id' ? ['receipt', 'tax_abbreviated'] : ['refund_slip'];
+  const { rows } = await tx.query<{ id: string } & DocumentNo>(
+    `SELECT d.${owner} AS id, ds.prefix, d.doc_no::int AS "docNo"
+     FROM pos.documents d JOIN pos.doc_series ds ON ds.shop_id = $1 AND ds.id = d.series_id
+     WHERE d.shop_id = $1 AND d.${owner} = ANY($2::uuid[]) AND d.doc_type = ANY($3::text[])`,
+    [shopId, ids, types],
+  );
+  const byId = new Map(rows.map((row) => [row.id, documentNo(row)]));
+  return (id) => {
+    const found = byId.get(id);
+    if (!found) throw new Error(`ไม่พบเอกสารของ ${owner} ${id}`);
+    return found;
+  };
+}
 
 async function countBills(tx: ShopTransaction, shopId: string, { from, to }: ReportRange) {
   const { rows } = await tx.query<{ billCount: number; lineCount: number }>(
@@ -64,7 +78,7 @@ async function countBills(tx: ShopTransaction, shopId: string, { from, to }: Rep
 }
 
 type BillRow = Pick<Bill, 'businessDate' | 'registerName' | 'staffName'> & {
-  receipt: DocumentNo;
+  id: string;
   soldAt: Date;
   shiftOpenedAt: Date;
   amounts: Pick<Bill, 'totalSatang' | 'vatSatang'>;
@@ -74,7 +88,7 @@ type BillRow = Pick<Bill, 'businessDate' | 'registerName' | 'staffName'> & {
 };
 
 /**
- * รายการ การรับเงิน และเลขใบเสร็จอ่านทีละบิลผ่านดัชนี ไม่ใช้ join
+ * รายการและการรับเงินอ่านทีละบิลผ่านดัชนี ไม่ใช้ join
  * เพราะเมื่อฐานข้อมูลยังไม่มีสถิติ แผนของ join ก้อนใหญ่ช้าจนหมดเวลา
  */
 async function readBills(
@@ -83,11 +97,10 @@ async function readBills(
   { from, to }: ReportRange,
 ): Promise<Bill[]> {
   const { rows } = await tx.query<BillRow>(
-    `SELECT o.business_date::text AS "businessDate", o.sold_at AS "soldAt",
+    `SELECT o.id, o.business_date::text AS "businessDate", o.sold_at AS "soldAt",
        g.name AS "registerName", st.name AS "staffName", s.opened_at AS "shiftOpenedAt",
        json_build_object('totalSatang', o.total_satang, 'vatSatang',
          CASE WHEN o.vat_rate_bp IS NOT NULL THEN o.vat_satang END) AS amounts,
-       ${documentNoSql('order_id = o.id', RECEIPTS)} AS receipt,
        (SELECT json_build_object(
           'grossSatang', sum(i.gross_satang),
           'discountSatang', sum(i.line_discount_satang + i.bill_discount_satang),
@@ -109,11 +122,17 @@ async function readBills(
      ORDER BY o.business_date, o.sold_at, o.id`,
     [shopId, from, to],
   );
-  return rows.map(({ receipt, soldAt, shiftOpenedAt, amounts, items, payments, ...bill }) => ({
+  const receiptNo = await readDocumentNos(
+    tx,
+    shopId,
+    'order_id',
+    rows.map(({ id }) => id),
+  );
+  return rows.map(({ id, soldAt, shiftOpenedAt, amounts, items, payments, ...bill }) => ({
     ...bill,
     ...amounts,
     ...items,
-    receiptNo: documentNo(receipt),
+    receiptNo: receiptNo(id),
     soldAt: soldAt.toISOString(),
     shiftOpenedAt: shiftOpenedAt.toISOString(),
     payments: payments ?? [],
@@ -121,8 +140,8 @@ async function readBills(
 }
 
 type RefundRow = Pick<Refund, 'businessDate' | 'staffName' | 'approverName'> & {
-  slip: DocumentNo;
-  receipt: DocumentNo;
+  id: string;
+  orderId: string;
   refundedAt: Date;
   detail: Pick<Refund, 'method' | 'reason' | 'totalSatang' | 'items'>;
 };
@@ -133,10 +152,8 @@ async function readRefunds(
   { from, to }: ReportRange,
 ): Promise<Refund[]> {
   const { rows } = await tx.query<RefundRow>(
-    `SELECT r.business_date::text AS "businessDate", r.refunded_at AS "refundedAt",
+    `SELECT r.id, r.order_id AS "orderId", r.business_date::text AS "businessDate", r.refunded_at AS "refundedAt",
        st.name AS "staffName", ap.name AS "approverName",
-       ${documentNoSql('refund_id = r.id', "'refund_slip'")} AS slip,
-       ${documentNoSql('order_id = r.order_id', RECEIPTS)} AS receipt,
        json_build_object('method', r.method, 'reason', r.reason, 'totalSatang', r.total_satang,
          'items', (SELECT json_agg(json_build_object('name', i.name, 'unitName', i.unit_name,
                                                      'qtyMilli', b.qty_milli) ORDER BY b.line_no)
@@ -150,11 +167,23 @@ async function readRefunds(
      ORDER BY r.business_date, r.refunded_at, r.id`,
     [shopId, from, to],
   );
-  return rows.map(({ slip, receipt, refundedAt, detail, ...refund }) => ({
+  const slipNo = await readDocumentNos(
+    tx,
+    shopId,
+    'refund_id',
+    rows.map(({ id }) => id),
+  );
+  const receiptNo = await readDocumentNos(
+    tx,
+    shopId,
+    'order_id',
+    rows.map(({ orderId }) => orderId),
+  );
+  return rows.map(({ id, orderId, refundedAt, detail, ...refund }) => ({
     ...refund,
     ...detail,
-    documentNo: documentNo(slip),
-    receiptNo: documentNo(receipt),
+    documentNo: slipNo(id),
+    receiptNo: receiptNo(orderId),
     refundedAt: refundedAt.toISOString(),
   }));
 }
