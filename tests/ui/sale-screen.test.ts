@@ -610,21 +610,36 @@ describe('เปิดกะ', () => {
     expect(await stored()).toEqual({ openingFloatSatang: 120_000, operations: 1 });
   });
 
-  it('แตะปุ่มเปิดกะรัว ๆ ไม่ไปโดนสินค้าที่ขึ้นมาแทน', async () => {
+  it.each([0, 700])('บันทึกช้า %i ms แตะปุ่มเปิดกะรัว ๆ ไม่ไปโดนสินค้าที่ขึ้นมาแทน', async (delay) => {
     await page.setViewportSize({ width: 360, height: 800 });
     await openWithoutShift();
+    // ถ่วงการบันทึกด้วย transaction อื่นที่จองตารางเดียวกันไว้
+    await page.evaluate(async (ms) => {
+      const names = (await indexedDB.databases()).map(({ name }) => name ?? '');
+      const opening = indexedDB.open(names.find((value) => /^pos-(?!app)/.test(value)) ?? '');
+      await new Promise((resolve) => {
+        opening.onsuccess = resolve;
+      });
+      const store = opening.result.transaction('state', 'readwrite').objectStore('state');
+      const until = performance.now() + ms;
+      const hold = () => {
+        if (performance.now() < until) store.count().onsuccess = hold;
+        else opening.result.close();
+      };
+      hold();
+    }, delay);
     const box = await openShift().boundingBox();
     if (!box) throw new Error('ไม่เห็นปุ่มเปิดกะ');
-    const [x, y] = [box.x + 60, box.y + box.height / 2];
-    await page.mouse.click(x, y);
-    await search().waitFor();
-    const under = await page.evaluate(
-      ([left, top]) => document.elementFromPoint(left, top)?.closest('[class*="tile"]') !== null,
-      [x, y] as const,
-    );
-    expect(under, 'ใต้นิ้วเป็นสินค้า').toBe(true);
-    await page.mouse.click(x, y);
+    const [x, y] = [box.x + box.width * 0.85, box.y + box.height / 2];
+    for (let count = 0; count < 14; count += 1) {
+      await page.mouse.click(x, y);
+      await page.waitForTimeout(100);
+    }
     await button(/^ดูบิล 0 รายการ/).waitFor();
+    // หยุดแตะแล้วที่เดิมคือสินค้าที่ขายได้
+    await pauseTaps();
+    await page.mouse.click(x, y);
+    await button(/^ดูบิล 1 รายการ/).waitFor();
   });
 
   it('ยอดเกินเพดานไม่เปลี่ยน ไม่ใส่ยอดคือ 0 และเครื่องสแกนไม่กดปุ่มที่แตะไว้', async () => {

@@ -10,14 +10,22 @@ const isRepeat = (first: Tap, next: Tap) =>
   next.timeStamp - first.timeStamp < REPEAT_MS &&
   Math.hypot(next.clientX - first.clientX, next.clientY - first.clientY) < REPEAT_DISTANCE_PX;
 
-/** แตะซ้ำเร็ว ๆ บนปุ่มที่ปิดหน้าต่าง ครั้งที่สองต้องไม่ไปกดสิ่งที่อยู่ข้างหลัง */
+/**
+ * แตะซ้ำเร็ว ๆ บนปุ่มที่เปลี่ยนจอหรือปิดหน้าต่าง ต้องไม่ไปกดสิ่งที่ขึ้นมาแทน
+ * นับใหม่ทุกครั้งที่แตะซ้ำ ที่เดิมจึงรับการแตะเมื่อหยุดแตะครบเวลาแล้ว
+ */
 export function ignoreRepeatTap(tap: Tap): void {
+  let last = tap;
   const onClick = (event: MouseEvent) => {
     // กดด้วยแป้นพิมพ์ได้ detail เป็น 0 และไม่มีตำแหน่ง
-    if (event.detail === 0 || !isRepeat(tap, event)) return;
+    if (event.detail === 0 || !isRepeat(last, event)) return;
+    last = event;
+    clearTimeout(timer);
+    timer = setTimeout(stop, LISTEN_MS);
     event.preventDefault();
     event.stopPropagation();
   };
   window.addEventListener('click', onClick, true);
-  setTimeout(() => window.removeEventListener('click', onClick, true), LISTEN_MS);
+  const stop = () => window.removeEventListener('click', onClick, true);
+  let timer = setTimeout(stop, LISTEN_MS);
 }

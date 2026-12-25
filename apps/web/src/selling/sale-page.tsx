@@ -251,7 +251,7 @@ export function SalePage(props: SalePageProps) {
     message === null ? null : { message, ...(sale.beforeRemove && { onUndo: undo }) };
   // อยู่ตั้งแต่บิลว่าง ถ้าเพิ่งโผล่มาตอนใส่ชิ้นแรก การแตะสินค้ารัว ๆ จะไปโดนปุ่มนี้
   const openBill = (
-    <div className={`${styles.wideButton} ${styles.phoneOnly}`}>
+    <div className={`${styles.wideButton} ${styles.openBill} ${styles.phoneOnly}`}>
       <Button variant="next" disabled={lines.length === 0} onClick={() => setView('bill')}>
         <span>ดูบิล {piecesInCart(lines)} รายการ</span>
         {totals.status === 'ok' && (

@@ -579,6 +579,24 @@ describe('เปิดกะ', () => {
     expect(operation?.entityId).toBe(await run('return (await database.readState("shift")).id;'));
   });
 
+  it('รู้ว่านาฬิกาคลาด เตือนให้ตั้งเวลาก่อน แต่ยังเปิดกะได้', async () => {
+    await pair();
+    await useShop({ hasShift: false });
+    expect(await syncNow()).toBe(true);
+    await enter();
+    await openShift().waitFor();
+    const warning = page.getByText('เวลาในเครื่องนี้ไม่ตรงกับเวลาจริง');
+    expect(await warning.count()).toBe(0);
+    api.online = false;
+    await run(`const record = await database.readState('sync');
+      await database.writeState('sync', { ...record, clockSkewMs: ${3 * DAY_MS} });`);
+    await warning.waitFor();
+    await page.setViewportSize({ width: 360, height: 800 });
+    await expectAccessible(page);
+    await openShift().click();
+    await button(/โซดา/).waitFor();
+  });
+
   it('ไม่ได้ต่อเน็ตครบ 14 วัน บอกให้ต่อเน็ตก่อน แต่มีบิลค้างเปิดกะเพื่อขายบิลนั้นต่อได้', async () => {
     await pair();
     await useShop({ hasShift: false });

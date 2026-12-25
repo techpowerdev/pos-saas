@@ -1,4 +1,4 @@
-import { type MouseEvent, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Button,
   Card,
@@ -46,12 +46,13 @@ export function OpenShiftPage(props: OpenShiftPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const isBusy = useRef(false);
+  const lastTap = useRef<MouseEvent | null>(null);
   const status = useSyncStatus(database);
   // Enter ของเครื่องสแกนต้องไม่กดปุ่มที่เพิ่งแตะ
   useScanner(ignoreScan);
   const openingFloatSatang = Number(digits) * 100;
 
-  const open = async ({ nativeEvent: tap }: MouseEvent) => {
+  const open = async () => {
     if (isBusy.current) return;
     isBusy.current = true;
     setIsSaving(true);
@@ -60,7 +61,7 @@ export function OpenShiftPage(props: OpenShiftPageProps) {
       const openedAt = new Date().toISOString();
       const shift = await openShift(database, { openedBy: sellerId, openedAt, openingFloatSatang });
       // หน้าขายมาแทนที่ปุ่มนี้ทันที การแตะซ้ำจึงอาจไปโดนสินค้า
-      if (tap.detail > 0) ignoreRepeatTap(tap);
+      if (lastTap.current) ignoreRepeatTap(lastTap.current);
       onOpened(shift);
     } catch (cause) {
       const code = cause instanceof LocalError ? cause.code : null;
@@ -80,9 +81,20 @@ export function OpenShiftPage(props: OpenShiftPageProps) {
   return (
     <div className={styles.message}>
       <Card>
-        <div className={styles.openShift}>
+        <div
+          className={styles.openShift}
+          // รวมการแตะซ้ำระหว่างรอบันทึก การกดด้วยแป้นพิมพ์ได้ detail เป็น 0
+          onClickCapture={({ nativeEvent }) => {
+            lastTap.current = nativeEvent.detail > 0 ? nativeEvent : null;
+          }}
+        >
           <h1>เปิดกะ</h1>
           <p>นับเงินทอนในลิ้นชักตอนนี้แล้วใส่ยอด ถ้าไม่มีให้เปิดกะด้วยยอด 0</p>
+          {status !== null && status.clockSkewMs !== null && (
+            <Notice tone="error">
+              เวลาในเครื่องนี้ไม่ตรงกับเวลาจริง ตั้งเวลาให้ตรงก่อนเปิดกะ ไม่งั้นบิลในกะนี้อาจตรวจไม่ผ่าน
+            </Notice>
+          )}
           <div className={styles.weight}>
             <span>เงินทอนตั้งต้น (บาท)</span>
             <output aria-label="เงินทอนตั้งต้น">{formatBaht(openingFloatSatang)}</output>

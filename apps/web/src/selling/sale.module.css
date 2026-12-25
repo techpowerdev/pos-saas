@@ -256,6 +256,15 @@
   line-height: 1.2;
 }
 
+/* จองที่สองบรรทัดไว้ ถ้าปุ่มสูงขึ้นตอนยอดยาว รายการสินค้าจะขยับระหว่างที่แตะรัว ๆ */
+.openBill > button[data-variant="next"] {
+  min-height: max(72px, calc(2lh + 15px));
+}
+
+.openBill .total {
+  white-space: nowrap;
+}
+
 /* บิล */
 
 .bill {
