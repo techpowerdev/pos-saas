@@ -106,11 +106,17 @@ export function DayTable({ days }: Pick<SalesReport, 'days'>) {
             </tr>
           </thead>
           <tbody>
-            {days.toReversed().map(({ date, billCount, totalSatang }) => (
+            {days.toReversed().map(({ date, billCount, totalSatang, refundSatang }) => (
               <tr key={date}>
                 <th scope="row">{dayName(date)}</th>
                 <td>{billCount.toLocaleString('en')}</td>
-                <td>{formatBaht(totalSatang)}</td>
+                <td>
+                  {formatBaht(totalSatang)}
+                  {/* อยู่ใต้ยอดขาย เพราะจอ 360 px ไม่พอสำหรับช่องที่สี่ */}
+                  {refundSatang > 0 && (
+                    <span className={styles.refund}>คืน {formatBaht(-refundSatang)}</span>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

@@ -66,6 +66,7 @@ export const salesReportQuerySchema = z
 
 const satang = z.int();
 const count = z.int().min(0);
+const paymentMethod = z.enum(['cash', 'promptpay', 'transfer', 'card']);
 
 export const salesReportSchema = z.object({
   from: z.iso.date(),
@@ -73,21 +74,37 @@ export const salesReportSchema = z.object({
   /** เวลาที่อ่านข้อมูล */
   readAt: z.iso.datetime(),
   billCount: count,
-  /** หลังหักส่วนลด รวม VAT ยังไม่หักคืนเงินจนกว่า D3 เสร็จ */
+  /** หลังหักส่วนลด รวม VAT ก่อนหักคืนเงิน ยอดแยกทุกแบบด้านล่างก็ก่อนหักคืนเงิน */
   totalSatang: satang,
+  /** หลังหักคืนเงิน ติดลบได้ */
+  netSatang: satang,
+  /** ใบที่คืนในช่วงนี้ บิลเดิมอาจขายก่อนหน้า */
+  refunds: z.object({
+    count,
+    totalSatang: satang,
+    /** เฉพาะวิธีที่มียอด เรียงจากมาก */
+    methods: z.array(z.object({ method: paymentMethod, amountSatang: satang })),
+  }),
   averageSatang: satang.nullable(),
-  /** `null` คือไม่มีรายการไหนมีต้นทุน */
+  /** หลังหักคืนเงิน `null` คือไม่มีรายการไหนมีต้นทุน */
   grossProfitSatang: satang.nullable(),
   /** ยอดขายของสินค้าที่ไม่มีต้นทุน ซึ่งไม่ได้นับในกำไร */
   uncosted: z.object({ productCount: count, totalSatang: satang }),
   /** ครบทุกวันในช่วง วันที่ไม่มีบิลเป็น 0 */
-  days: z.array(z.object({ date: z.iso.date(), billCount: count, totalSatang: satang })),
+  days: z.array(
+    z.object({
+      date: z.iso.date(),
+      billCount: count,
+      totalSatang: satang,
+      refundSatang: satang,
+    }),
+  ),
   /** มีเฉพาะเมื่อดูวันเดียว */
   hours: z.array(z.object({ hour: z.int().min(0).max(23), totalSatang: satang })),
   /** เฉพาะวิธีที่มียอด เรียงจากมาก */
   payments: z.array(
     z.object({
-      method: z.enum(['cash', 'promptpay', 'transfer', 'card']),
+      method: paymentMethod,
       amountSatang: satang,
     }),
   ),

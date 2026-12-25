@@ -6,6 +6,8 @@ import {
   orderCreateSchema,
   type PushedOperation,
   pushRequestSchema,
+  type RefundCreate,
+  refundCreateSchema,
 } from './push.ts';
 
 const id = (n: number) => `01900000-0000-7000-8000-${n.toString().padStart(12, '0')}`;
@@ -141,5 +143,42 @@ describe('เงินเข้า-ออก', () => {
     ['มีช่องที่ไม่รู้จัก', { shopId: id(9) }],
   ])('ไม่รับเมื่อ%s', (_name, overrides) => {
     expect(cashMoveSchema.safeParse({ ...move, ...overrides }).success).toBe(false);
+  });
+});
+
+describe('ใบคืนเงิน', () => {
+  const line = {
+    lineNo: 1,
+    qtyMilli: 1000,
+    netSatang: 6000,
+    restock: true,
+    refundedQtyMilli: 0,
+    refundedSatang: 0,
+  };
+  const refund: RefundCreate = {
+    orderId: id(2),
+    shiftId: id(3),
+    kind: 'void',
+    reason: 'wrong_item',
+    method: 'cash',
+    staffId: id(4),
+    approvedBy: id(6),
+    refundedAt: at,
+    businessDate: '2026-12-24',
+    totalSatang: 6000,
+    lines: [line],
+    document: { id: id(7), seriesId: id(8), docNo: 1, taxProfileId: id(9), issuedAt: at },
+  };
+  it.each<[string, object, boolean]>([
+    ['ครบ', {}, true],
+    ['ไม่ได้เลือกรายการ', { lines: [] }, false],
+    ['รายการซ้ำ', { lines: [line, line] }, false],
+    ['เงินที่คืนไปแล้วไม่มีจำนวน', { lines: [{ ...line, refundedSatang: 1 }] }, false],
+    ['ไม่มีผู้อนุมัติ', { approvedBy: null }, false],
+    ['เหตุผลนอกรายการ', { reason: 'อื่น ๆ' }, false],
+    ['คืนด้วยพร้อมเพย์', { method: 'promptpay' }, false],
+    ['ส่ง VAT มาเอง', { vatSatang: 1 }, false],
+  ])('%s', (_name, change, isValid) => {
+    expect(refundCreateSchema.safeParse({ ...refund, ...change }).success).toBe(isValid);
   });
 });

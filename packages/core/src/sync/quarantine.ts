@@ -14,6 +14,7 @@ const ACCEPTABLE_CODES: readonly SyncErrorCode[] = [
   'wrong_document_no',
   'wrong_time',
   'vat_rate_mismatch',
+  'approval_required',
 ];
 
 /** เรื่องที่ข้ามเมื่อเจ้าของรับงานที่ติดเรื่องนี้ ว่างคือรับเองไม่ได้ */
@@ -36,7 +37,7 @@ export const quarantinedItemSchema = z.object({
   // เนื้อหางานอาจผิดรูปแบบ ช่องต่อไปนี้จึงว่างได้
   staffName: z.string().nullable(),
   receiptNo: z.string().nullable(),
-  /** มีเฉพาะบิล */
+  /** มีเฉพาะบิลและใบคืนเงิน */
   totalSatang: z.int().nonnegative().nullable(),
 });
 export type QuarantinedItem = z.infer<typeof quarantinedItemSchema>;
@@ -80,7 +81,7 @@ export const quarantineDetailSchema = z.object({
   item: quarantinedItemSchema,
   /** เนื้อหาเต็มตามที่เครื่องส่งมา */
   payload: z.unknown(),
-  /** เวลาขายของบิลที่ใช้เลขหรือรหัสเดียวกันไปแล้ว */
+  /** เวลาขายหรือเวลาคืนของใบที่ใช้เลขเดียวกันไปแล้ว */
   existingSoldAt: time.nullable(),
 });
 export type QuarantineDetail = z.infer<typeof quarantineDetailSchema>;

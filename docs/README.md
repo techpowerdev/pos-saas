@@ -43,7 +43,7 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | ADR | [service worker ที่เขียนเอง](adr/sync/A3-02-offline-app-shell.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [รับทีละงาน และกักแทนการปฏิเสธ](adr/sync/A4-01-receive-operations.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [บิลค้างจากเครื่องที่ถูกถอด](adr/sync/A4-02-revoked-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
-| ADR | [ใบคืนเงินและลำดับ](adr/sync/A4-03-refund-order.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
+| ADR | [ใบคืนเงินและลำดับ](adr/sync/A4-03-refund-order.md) | ใช้อยู่ ยกเว้นข้อที่ต้องได้คำตอบ `applied` ก่อนจ่ายและข้อที่กักใบถัดไปตามใบก่อนหน้า ซึ่ง [ADR D3-01](../shift-report/D3-01-refund-vat-on-server.md) แทนแล้ว |
 | ADR | [ออกเลขเอกสารในเครื่อง](adr/sync/A5-01-local-document-number.md) | ข้อเสนอ (มีผลเมื่อรวม PR เลขบิล #18) |
 | ADR | [ขายได้ทีละแท็บ](adr/sync/A5-02-single-sale-tab.md) | ข้อเสนอ (มีผลเมื่อรวม PR เลขบิล #18) |
 | ADR | [บันทึกในเครื่องแบบ strict](adr/sync/T4-04-strict-durability.md) | ยอมรับ |
@@ -86,7 +86,9 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | ชนิด | เรื่อง | สถานะ |
 |---|---|---|
 | spec | [D2 ปิดกะและนับเงิน](specs/shift-report/D2-close-shift.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (25 ธ.ค. 2026) |
+| spec | [D3 คืนเงินและยกเลิกบิล](specs/shift-report/D3-refunds.md) | อนุมัติแผนแล้ว (25 ธ.ค. 2026) ส่วนที่ 1 เขียนใน PR นี้ |
 | spec | [D5 เงินเข้า-ออกลิ้นชัก](specs/shift-report/D5-cash-movements.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (25 ธ.ค. 2026) |
 | spec | [E1 รายงานยอดขายรายวัน](specs/shift-report/E1-daily-sales-report.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (25 ธ.ค. 2026) |
 | ADR | [กะเป็นของเครื่อง](adr/shift-report/B5-01-shift-per-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [คิดยอดที่ควรมีในเครื่อง](adr/shift-report/D2-01-expected-cash-on-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
+| ADR | [เซิร์ฟเวอร์คิด VAT ของใบคืน](adr/shift-report/D3-01-refund-vat-on-server.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |

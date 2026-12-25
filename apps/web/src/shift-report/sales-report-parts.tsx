@@ -42,14 +42,28 @@ export function Completeness({ report }: { report: SalesReport }) {
 }
 
 export function Totals({ report }: { report: SalesReport }) {
-  const { totalSatang, billCount, averageSatang, grossProfitSatang, uncosted } = report;
+  const { netSatang, totalSatang, refunds, billCount, averageSatang, uncosted } = report;
+  const { grossProfitSatang } = report;
+  const hasSales = billCount > 0 || refunds.count > 0;
   return (
     <Card>
       <dl className={styles.totals}>
         <div data-main="">
-          <dt>ยอดขาย (บาท)</dt>
-          <dd>{formatBaht(totalSatang)}</dd>
+          <dt>ยอดขายสุทธิ (บาท)</dt>
+          <dd>{formatBaht(netSatang)}</dd>
         </div>
+        {refunds.count > 0 && (
+          <>
+            <div>
+              <dt>ขายก่อนหักคืน</dt>
+              <dd>{formatBaht(totalSatang)}</dd>
+            </div>
+            <div>
+              <dt>คืนเงิน {refunds.count.toLocaleString('en')} ใบ</dt>
+              <dd>{formatBaht(-refunds.totalSatang)}</dd>
+            </div>
+          </>
+        )}
         <div>
           <dt>จำนวนบิล</dt>
           <dd>{billCount.toLocaleString('en')}</dd>
@@ -60,7 +74,7 @@ export function Totals({ report }: { report: SalesReport }) {
             <dd>{formatBaht(averageSatang)}</dd>
           </div>
         )}
-        {billCount > 0 && (
+        {hasSales && (
           <div>
             <dt>กำไรขั้นต้น</dt>
             <dd>{grossProfitSatang === null ? 'ยังบอกไม่ได้' : formatBaht(grossProfitSatang)}</dd>
@@ -74,21 +88,25 @@ export function Totals({ report }: { report: SalesReport }) {
         </p>
       )}
       <p className={styles.detail}>
-        {billCount > 0 ? 'ยอดขายหักส่วนลดแล้ว ยังไม่หักคืนเงิน' : 'ยังไม่มีบิลในช่วงนี้'}
+        {hasSales ? 'หักส่วนลดและคืนเงินแล้ว' : 'ยังไม่มีบิลในช่วงนี้'}
+        {billCount > 0 && refunds.count > 0 && ' ยอดด้านล่างยังไม่หักคืนเงิน'}
       </p>
     </Card>
   );
 }
 
-export function Payments({ payments }: Pick<SalesReport, 'payments'>) {
-  if (payments.length === 0) return null;
-  const most = Math.max(...payments.map(({ amountSatang }) => amountSatang));
+type MethodAmounts = { rows: SalesReport['payments']; title: string; note: string };
+
+/** ยอดแยกตามวิธีรับเงินหรือวิธีคืนเงิน */
+export function MethodAmounts({ rows, title, note }: MethodAmounts) {
+  if (rows.length === 0) return null;
+  const most = Math.max(...rows.map(({ amountSatang }) => amountSatang));
   return (
     <Card>
       <div className={styles.section}>
-        <h2>วิธีรับเงิน</h2>
+        <h2>{title}</h2>
         <ul className={styles.list}>
-          {payments.map(({ method, amountSatang }) => (
+          {rows.map(({ method, amountSatang }) => (
             <li key={method}>
               <div className={styles.row}>
                 <span>{METHOD_NAMES[method]}</span>
@@ -98,7 +116,7 @@ export function Payments({ payments }: Pick<SalesReport, 'payments'>) {
             </li>
           ))}
         </ul>
-        <p className={styles.detail}>พร้อมเพย์ โอน และบัตร คนขายเป็นผู้ยืนยันว่าเงินเข้า</p>
+        <p className={styles.detail}>{note}</p>
       </div>
     </Card>
   );
