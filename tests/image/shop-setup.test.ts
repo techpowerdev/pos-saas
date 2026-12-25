@@ -140,6 +140,22 @@ describe('ประเภทร้านและเลขคิว', () => {
     expect((await settings()).businessType).toBe('service');
   });
 
+  it('แก้ค่าร้านและพร้อมเพย์พร้อมกับแก้พนักงาน ไม่รอกันเองจนล้ม', async () => {
+    const { body: person } = await owner.post('/v1/staff', { name: 'ฝน', pin: '4829' });
+    for (let round = 0; round < 15; round += 1) {
+      const replies = await Promise.all([
+        change({ usesQueue: round % 2 === 0 }, owner.copy()),
+        owner.copy().put('/v1/shop/promptpay', {
+          promptpay: { id: '0000000000001', accountName: `ร้านสมมติ ${round}` },
+        }),
+        ...['ก', 'ข', 'ค'].map((name) =>
+          owner.copy().patch(`/v1/staff/${person.id}`, { name: `${name}${round}` }),
+        ),
+      ]);
+      expect(replies.map(({ status }) => status)).toEqual([200, 200, 200, 200, 200]);
+    }
+  });
+
   it('สองคนแก้คนละช่องพร้อมกัน ได้ครบทั้งสองช่อง', async () => {
     await Promise.all([
       change({ businessType: 'retail' }, owner.copy()),

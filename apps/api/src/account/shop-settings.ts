@@ -20,7 +20,7 @@ type ShopRow = { businessType: string; modules: { queue?: unknown }; settings: u
 async function readSettings(
   tx: ShopTransaction,
   shopId: string,
-  lock: '' | 'FOR UPDATE' = '',
+  lock: '' | 'FOR NO KEY UPDATE' = '',
 ): Promise<ShopSettings> {
   const { rows } = await tx.query<ShopRow>(
     `SELECT business_type AS "businessType", modules, settings FROM pos.shops
@@ -54,7 +54,8 @@ export function registerShopSettings(app: FastifyInstance, { database }: Account
     const change = parse(updateShopSettingsSchema, request.body);
     const { shopId, staffId } = ownerOf(request);
     return database.withShop(shopId, async (tx): Promise<ShopSettings> => {
-      const before = await readSettings(tx, shopId, 'FOR UPDATE');
+      // FOR UPDATE ชนกับงานอื่นที่เขียนประวัติ ซึ่งล็อกแถวร้านผ่าน foreign key แล้วรอกันเองได้
+      const before = await readSettings(tx, shopId, 'FOR NO KEY UPDATE');
       const changed = FIELDS.filter(
         (field) => change[field] !== undefined && change[field] !== before[field],
       );
