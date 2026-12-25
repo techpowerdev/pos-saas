@@ -230,6 +230,21 @@ describe('รายงานยอดขาย', () => {
     expect(await from.inputValue()).toBe('2026-12-22');
   });
 
+  it('แตะช่วงใหม่แล้วยอดเดิมหายในการวาดจอครั้งเดียวกัน', async () => {
+    await openReport();
+    await text('5,750.00').waitFor();
+    for (const name of ['เมื่อวาน', 'เลือกวัน']) {
+      await text('5,750.00').waitFor();
+      const after = await button(name).evaluate(async (element: HTMLElement) => {
+        element.click();
+        await Promise.resolve();
+        return { pressed: element.ariaPressed, page: document.body.textContent };
+      });
+      expect(after.pressed).toBe('true');
+      expect(after.page).not.toContain('5,750.00');
+    }
+  });
+
   it('เปลี่ยนช่วงระหว่างโหลด ไม่มีผลของช่วงเดิมขึ้นมาทับ', async () => {
     await openReport();
     await text('5,750.00').waitFor();

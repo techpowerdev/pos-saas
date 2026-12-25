@@ -147,8 +147,10 @@ function RangeForm({ initial, onSubmit }: RangeFormProps) {
 type Loaded = {
   report: SalesReport | null;
   error: { isOffline: boolean; message: string } | null;
+  /** คำขอที่ได้ผลนี้มา */
+  query: SalesReportQuery | null;
 };
-const NOTHING: Loaded = { report: null, error: null };
+const NOTHING: Loaded = { report: null, error: null, query: null };
 
 /** เอายอดเดิมออกก่อนโหลดเสมอ ยอดเก่าจึงไม่ถูกอ่านเป็นยอดของช่วงใหม่ */
 function useSalesReport(connection: OwnerConnection, query: SalesReportQuery | null) {
@@ -161,10 +163,18 @@ function useSalesReport(connection: OwnerConnection, query: SalesReportQuery | n
     let next: Loaded;
     try {
       const url = `/v1/reports/sales?${new URLSearchParams(query)}`;
-      next = { report: await connection.request(salesReportSchema, 'GET', url), error: null };
+      next = {
+        report: await connection.request(salesReportSchema, 'GET', url),
+        error: null,
+        query,
+      };
     } catch (error) {
       const isOffline = error instanceof Error && 'code' in error && error.code === 'offline';
-      next = { report: null, error: { isOffline, message: connection.messageOf(error) } };
+      next = {
+        report: null,
+        error: { isOffline, message: connection.messageOf(error) },
+        query,
+      };
     }
     // เลือกช่วงใหม่หรือออกจากหน้านี้ระหว่างรอแล้ว
     if (mine === latest.current) setLoaded(next);
@@ -175,5 +185,7 @@ function useSalesReport(connection: OwnerConnection, query: SalesReportQuery | n
       latest.current += 1;
     };
   }, [load]);
-  return { ...loaded, reload: load };
+  // ไม่รอให้ effect ล้างค่า เพราะจอจะวาดยอดเดิมคู่กับช่วงใหม่ก่อนหนึ่งครั้ง
+  const { report, error } = loaded.query === query ? loaded : NOTHING;
+  return { report, error, reload: load };
 }
