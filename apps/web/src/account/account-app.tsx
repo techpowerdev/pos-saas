@@ -12,6 +12,7 @@ import { DatabaseOpening } from './database-opening.tsx';
 import { deviceStore } from './device-store.ts';
 import { DevicesPage } from './devices-page.tsx';
 import { ChooseDevice, PairDevice, RevokedDevice } from './enroll.tsx';
+import { OfflineMembershipPage, RenewReminder } from './known-membership.tsx';
 import { LockScreen, type Seller } from './lock-screen.tsx';
 import { MembershipPage } from './membership-page.tsx';
 import { OperatorPage } from './operator-page.tsx';
@@ -211,6 +212,8 @@ type DeviceAppProps = {
 /** เครื่องขายที่จับคู่แล้ว ล็อกไว้จนกว่าจะใส่ PIN */
 function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
   const [seller, setSeller] = useState<Seller | null>(null);
+  /** ล็อกเพื่อให้เจ้าของใส่ PIN แล้วไปหน้าค่าสมาชิกเลย */
+  const [isRenewing, setIsRenewing] = useState(false);
 
   const refresh = async () => {
     try {
@@ -243,8 +246,13 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
   }, []);
 
   const lock = () => {
+    setIsRenewing(false);
     setSeller(null);
     refresh();
+  };
+  const lockToRenew = () => {
+    lock();
+    setIsRenewing(true);
   };
   if (!seller) {
     return (
@@ -281,6 +289,8 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
         }}
         exitLabel="เปลี่ยนคนขาย"
         onExit={lock}
+        firstTab={isRenewing ? 'membership' : undefined}
+        onSignInToRenew={lockToRenew}
       />
     );
   }
@@ -291,6 +301,7 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
       sellerId={seller.id}
       discountCapBp={profile.shop.discountCapBp}
       onExit={lock}
+      onRenew={lockToRenew}
       onRevoked={onRevoked}
     />
   );
@@ -302,11 +313,12 @@ type CashierPagesProps = {
   sellerId: string;
   discountCapBp: number;
   onExit: () => void;
+  onRenew: () => void;
   onRevoked: () => void;
 };
 
 function CashierPages(props: CashierPagesProps) {
-  const { title, detail, sellerId, discountCapBp, onExit, onRevoked } = props;
+  const { title, detail, sellerId, discountCapBp, onExit, onRenew, onRevoked } = props;
   const [tab, setTab] = useState<'sale' | 'catalog' | 'shift'>('sale');
   return (
     <Page
@@ -328,7 +340,9 @@ function CashierPages(props: CashierPagesProps) {
         />
       }
     >
-      {tab === 'sale' && <DeviceSale seller={{ id: sellerId, role: 'cashier', discountCapBp }} />}
+      {tab === 'sale' && (
+        <DeviceSale seller={{ id: sellerId, role: 'cashier', discountCapBp }} onRenew={onRenew} />
+      )}
       {tab === 'catalog' && <StockTab sellerId={sellerId} onRevoked={onRevoked} />}
       {tab === 'shift' && <DeviceShift sellerId={sellerId} onSell={() => setTab('sale')} />}
     </Page>
@@ -347,13 +361,13 @@ function DeviceShift({ sellerId, onSell }: { sellerId: string; onSell: () => voi
   return <ShiftScreen database={database} sellerId={sellerId} onSell={onSell} />;
 }
 
-function DeviceSale({ seller }: { seller: SaleSeller }) {
+function DeviceSale({ seller, onRenew }: { seller: SaleSeller; onRenew: () => void }) {
   const { database, failed, retry } = useDeviceDatabase();
   const { askOwner, approvalDialog } = useOwnerApproval();
   if (!database) return <DatabaseOpening failed={failed} onRetry={retry} what="หน้าขาย" />;
   return (
     <>
-      <SaleScreen database={database} seller={seller} askOwner={askOwner} />
+      <SaleScreen database={database} seller={seller} askOwner={askOwner} onRenew={onRenew} />
       {approvalDialog}
     </>
   );
@@ -373,6 +387,9 @@ type OwnerPagesProps = {
   signIn: OwnerSignIn;
   exitLabel: string;
   onExit: () => void;
+  firstTab?: Tab | undefined;
+  /** กลับไปใส่ PIN ใหม่ตอนต่อเน็ตแล้ว มีเฉพาะเครื่องขาย */
+  onSignInToRenew?: () => void;
 };
 
 type Tab =
@@ -380,7 +397,7 @@ type Tab =
 
 function OwnerPages(props: OwnerPagesProps) {
   const { title, detail, currentDeviceId, onEnded, onStaffChanged, online } = props;
-  const [tab, setTab] = useState<Tab>(online ? 'devices' : 'sale');
+  const [tab, setTab] = useState<Tab>(props.firstTab ?? (online ? 'devices' : 'sale'));
   const { leave, onLeaveStateChange, leaveDialog } = useLeaveGuard();
   const { count, setCount } = useQuarantineCount(online);
   const tabs: [Tab, string][] = [
@@ -394,10 +411,11 @@ function OwnerPages(props: OwnerPagesProps) {
           ['staff', 'พนักงาน'],
           ['promptpay', 'พร้อมเพย์'],
           ['quarantine', count > 0 ? `บิลที่ต้องตรวจ (${count})` : 'บิลที่ต้องตรวจ'],
-          ['membership', 'ค่าสมาชิก'],
         ] satisfies [Tab, string][])
       : []),
+    ['membership', 'ค่าสมาชิก'],
   ];
+  const renew = () => leave(() => setTab('membership'));
   return (
     <Page
       title={title}
@@ -416,12 +434,14 @@ function OwnerPages(props: OwnerPagesProps) {
             current={tab}
             onSelect={(id) => leave(() => setTab(id))}
           />
+          {online && tab !== 'sale' && tab !== 'membership' && <RenewReminder onRenew={renew} />}
         </>
       }
     >
       {tab === 'sale' && props.sellerId && (
         <DeviceSale
           seller={{ id: props.sellerId, role: 'owner', discountCapBp: props.discountCapBp }}
+          onRenew={renew}
         />
       )}
       {tab === 'shift' && props.sellerId && (
@@ -440,7 +460,10 @@ function OwnerPages(props: OwnerPagesProps) {
       )}
       {tab === 'staff' && <StaffPage onEnded={onEnded} onChanged={onStaffChanged} />}
       {tab === 'promptpay' && <PromptpayPage onEnded={onEnded} />}
-      {tab === 'membership' && <MembershipPage onEnded={onEnded} />}
+      {tab === 'membership' && online && <MembershipPage onEnded={onEnded} />}
+      {tab === 'membership' && !online && props.onSignInToRenew && (
+        <OfflineMembershipPage onSignIn={props.onSignInToRenew} />
+      )}
       {tab === 'quarantine' && <QuarantineTab onEnded={onEnded} onCount={setCount} />}
       {leaveDialog}
     </Page>

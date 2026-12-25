@@ -46,6 +46,11 @@
   flex: 1 1 260px;
 }
 
+/* ให้ปุ่มต่ออายุอยู่บรรทัดเดียวกันบนมือถือ */
+.membership > :first-child {
+  flex-basis: 200px;
+}
+
 .sale {
   position: relative;
   display: flex;

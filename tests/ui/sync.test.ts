@@ -477,7 +477,11 @@ describe('ป้ายรอส่ง', () => {
     await page.setViewportSize({ width, height: 800 });
     await openShop();
     api.online = false;
-    await sellReal(25, '2026-12-24T07:05:00.000Z');
+    // เกิน 24 ชั่วโมงแล้วป้ายเปลี่ยนเป็นคำเตือน จึงนับเวลาจากตอนรัน
+    const soldAt = new Date(Date.now() - 3_600_000);
+    const soldText = (options: Intl.DateTimeFormatOptions) =>
+      new Intl.DateTimeFormat('th-TH', { ...options, timeZone: 'Asia/Bangkok' }).format(soldAt);
+    await sellReal(25, soldAt.toISOString());
     await pill('รอส่ง 25 รายการ').waitFor();
     await expectAccessible(page);
     await page.screenshot({ path: `test-results/ui/sync-pill-${width}.png` });
@@ -486,8 +490,8 @@ describe('ป้ายรอส่ง', () => {
     await expect.poll(() => bills.count()).toBe(20);
     const first = await bills.first().innerText();
     expect(first).toContain('R01A-000001');
-    expect(first).toContain('24 ธ.ค.');
-    expect(first).toContain('14:05');
+    expect(first).toContain(soldText({ day: 'numeric', month: 'short' }));
+    expect(first).toContain(soldText({ hour: '2-digit', minute: '2-digit' }));
     expect(first).toContain('12.00');
     await panel().getByText('แสดง 20 บิลแรก จากทั้งหมด 25 รายการ').waitFor();
     await panel()

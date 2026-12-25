@@ -1,15 +1,12 @@
 import type { Membership } from '@pos/core';
+import { dateText } from '../platform/index.ts';
 
-// วันที่ของค่าสมาชิกเป็นวันตามปฏิทิน ไม่มีเวลา จึงไม่แปลงเขตเวลา
-const dateFormat = new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeZone: 'UTC' });
 const momentFormat = new Intl.DateTimeFormat('th-TH', {
   dateStyle: 'medium',
   timeStyle: 'short',
   timeZone: 'Asia/Bangkok',
 });
 
-/** วันที่แบบ 2027-01-23 เป็น "23 ม.ค. 2570" */
-export const dateText = (date: string) => dateFormat.format(new Date(`${date}T00:00:00Z`));
 export const momentText = (iso: string) => momentFormat.format(new Date(iso));
 
 export const PLAN_NAMES = { month: '1 เดือน', year: '1 ปี' };

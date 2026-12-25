@@ -38,7 +38,12 @@ function SaleTest({ database }: { database: DeviceDatabase }) {
   return (
     <AppShell items={navItems} current={page} onNavigate={setPage}>
       {page === 'sale' ? (
-        <SaleScreen database={database} seller={seller} askOwner={askOwner} />
+        <SaleScreen
+          database={database}
+          seller={seller}
+          askOwner={askOwner}
+          onRenew={() => setPage('settings')}
+        />
       ) : (
         <p>หน้านี้ยังไม่มีในหน้าลองขาย</p>
       )}

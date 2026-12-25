@@ -1,6 +1,6 @@
 import './ui/theme.css';
 
-export { formatBaht, formatPrice, formatQuantity } from './format.ts';
+export { dateText, formatBaht, formatPrice, formatQuantity } from './format.ts';
 export { fetchJson, type JsonReply } from './http.ts';
 export { type ApplyUpdate, startOfflineApp } from './offline/offline-app.ts';
 export { AppShell, type NavItem } from './ui/app-shell.tsx';

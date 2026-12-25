@@ -70,6 +70,7 @@ type SaleScreenProps = {
   /** คนที่กำลังขาย เปลี่ยนได้ทั้งที่บิลเดิมค้างอยู่ */
   seller: Seller;
   askOwner: AskOwner;
+  onRenew: () => void;
 };
 
 /** หน้าขาย อ่านข้อมูลจากในเครื่องเท่านั้น จึงใช้ได้ตอนไม่มีเน็ต */
@@ -128,7 +129,8 @@ function LoadedSale(props: LoadedSaleProps) {
       return (
         <OpenShiftPage
           database={database}
-          sellerId={person.seller.id}
+          seller={person.seller}
+          onRenew={person.onRenew}
           hasCart={shop.savedCart.lines.length > 0}
           onOpened={(opened) =>
             setState((now) => (now.name === 'ready' ? { ...now, shift: opened } : now))

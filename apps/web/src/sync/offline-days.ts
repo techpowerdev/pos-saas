@@ -15,8 +15,18 @@ export type OfflineState = {
 type Elapsed = Pick<SyncRecord, 'offlineMs' | 'seenAt'>;
 
 /** ช่วงที่นาฬิกาถอยหลังนับเป็นศูนย์ จึงหมุนย้อนเพื่อลดวันไม่ได้ */
+const sinceSeen = ({ seenAt }: Pick<SyncRecord, 'seenAt'>, now: number) =>
+  Math.max(0, now - seenAt);
+
 export const offlineMs = (record: Elapsed, now: number): number =>
-  record.offlineMs + Math.max(0, now - record.seenAt);
+  record.offlineMs + sinceSeen(record, now);
+
+/** เวลาเซิร์ฟเวอร์โดยประมาณ นาฬิกาเครื่องที่ตั้งผิดจึงไม่มีผล `undefined` คือยังไม่รู้ */
+export const serverMs = (
+  record: Pick<SyncRecord, 'seenAt' | 'serverMs'>,
+  now: number,
+): number | undefined =>
+  record.serverMs === undefined ? undefined : record.serverMs + sinceSeen(record, now);
 
 export function offlineState(record: Elapsed, now: number): OfflineState {
   const days = Math.floor(offlineMs(record, now) / DAY_MS);

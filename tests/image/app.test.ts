@@ -26,6 +26,8 @@ it('ฐานข้อมูลล่มแล้ว API ไม่ล่ม แ�
   await compose('stop', 'db');
   expect(await status('/readyz')).toBe(503);
   expect(await status('/healthz')).toBe(200);
+  // บางครั้ง Docker ยังบอกว่าฐานข้อมูลรันอยู่หลังหยุดเสร็จ คำสั่งเปิดจะไม่ทำอะไร
+  await expect.poll(() => compose('ps', '-a', '--format', '{{.State}}', 'db')).toBe('exited');
   await compose('up', '-d', '--no-build', '--wait', 'db');
   await expect.poll(() => status('/readyz'), { timeout: 20_000 }).toBe(200);
 });

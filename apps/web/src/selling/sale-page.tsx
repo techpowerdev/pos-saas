@@ -29,6 +29,7 @@ import {
   recallBill,
   useHeldBills,
   useLocalStock,
+  useMembership,
   useShiftProblem,
   useSyncStatus,
 } from '../sync/index.ts';
@@ -54,6 +55,7 @@ import { type AskOwner, calculateCart, needsApproval, type Seller } from './disc
 import { DiscountDialog } from './discount-dialog.tsx';
 import { heldTotal, newHeldBill } from './held-bill.ts';
 import { DiscardDialog, HeldBar, HeldBillsDialog, SwitchFailedDialog } from './held-bills.tsx';
+import { MembershipLock, MembershipNotice } from './membership-limit.tsx';
 import { OfflineLock, OfflineNotice } from './offline-limit.tsx';
 import { OptionsDialog } from './options-dialog.tsx';
 import { PaymentPage } from './payment-page.tsx';
@@ -86,6 +88,8 @@ type SalePageProps = {
   onTabReplaced: () => void;
   seller: Seller;
   askOwner: AskOwner;
+  /** ไปต่ออายุค่าสมาชิก คนขายต้องให้เจ้าของใส่ PIN ก่อน */
+  onRenew: () => void;
 };
 
 /** จอกว้างเห็นสินค้ากับบิลพร้อมกัน ส่วนมือถือเห็นทีละส่วน หน้ารับเงินและปิดบิลแล้วเต็มจอเสมอ */
@@ -140,7 +144,7 @@ function saveWarning(problem: LocalErrorCode | null): string | null {
 
 export function SalePage(props: SalePageProps) {
   const { catalog, tax, hasChannel, promptpay, savedCart, savedPayments } = props;
-  const { database, seller, askOwner, onTabReplaced } = props;
+  const { database, seller, askOwner, onRenew, onTabReplaced } = props;
   const [sale, setSale] = useState<Sale>({
     cart: savedCart,
     message: null,
@@ -171,7 +175,9 @@ export function SalePage(props: SalePageProps) {
   const warningText = saveWarning(useSavedCart(database, cart, savedCart, onTabReplaced));
   const status = useSyncStatus(database);
   const hasShiftProblem = useShiftProblem(database);
-  const isBlocked = status?.offline.level === 'blocked';
+  const membership = useMembership(database);
+  const isOffline = status?.offline.level === 'blocked';
+  const isBlocked = isOffline || membership?.status === 'blocked';
   // บิลที่ทำค้างปิดได้ และรายการสุดท้ายที่เพิ่งลบยังย้อนกลับได้
   const isLocked = isBlocked && lines.length === 0 && !sale.beforeRemove;
   // อัตราเปลี่ยนตอนเที่ยงคืนของร้านเท่านั้น จึงหาใหม่ชั่วโมงละครั้งแทนทุกครั้งที่แตะ
@@ -500,7 +506,13 @@ export function SalePage(props: SalePageProps) {
   if (isLocked) {
     return (
       <>
-        <OfflineLock status={status}>{heldBar}</OfflineLock>
+        {/* เครื่องที่ไม่ได้ต่อเน็ตนานอาจยังไม่รู้ว่าร้านต่ออายุแล้ว จึงให้ต่อเน็ตก่อน */}
+        {status && isOffline && <OfflineLock status={status}>{heldBar}</OfflineLock>}
+        {membership && !isOffline && (
+          <MembershipLock membership={membership} role={seller.role} onRenew={onRenew}>
+            {heldBar}
+          </MembershipLock>
+        )}
         {heldDialogs}
       </>
     );
@@ -521,6 +533,9 @@ export function SalePage(props: SalePageProps) {
   return (
     <div className={styles.frame}>
       {status && status.offline.level !== 'ok' && <OfflineNotice status={status} />}
+      {membership && !isOffline && (
+        <MembershipNotice membership={membership} role={seller.role} onRenew={onRenew} />
+      )}
       {hasShiftProblem && (
         <div className={styles.offline}>
           <Notice tone="error">

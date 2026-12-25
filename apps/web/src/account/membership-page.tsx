@@ -4,6 +4,7 @@ import {
   Button,
   Card,
   Dialog,
+  dateText,
   formatBaht,
   Notice,
   QrCode,
@@ -12,10 +13,10 @@ import {
 } from '../platform/index.ts';
 import accountStyles from './account.module.css';
 import { ApiError, api } from './api.ts';
+import { KnownMembership } from './known-membership.tsx';
 import styles from './membership.module.css';
 import { Facts, PageHeading, PaymentRow, type Plan, PlanChoice } from './membership-parts.tsx';
 import {
-  dateText,
   entitlementText,
   fromTimeInput,
   momentText,
@@ -101,7 +102,12 @@ export function MembershipPage({ onEnded }: { onEnded: () => void }) {
     <>
       <h1>ค่าสมาชิก</h1>
       {error && <Notice tone="error">{error}</Notice>}
-      {!membership && error && <Button onClick={load}>ลองใหม่</Button>}
+      {!membership && error && (
+        <>
+          <KnownMembership />
+          <Button onClick={load}>ลองใหม่</Button>
+        </>
+      )}
       {membership && (
         <MembershipHome
           membership={membership}

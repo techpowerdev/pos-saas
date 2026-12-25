@@ -68,6 +68,7 @@ export function saveResults(
         contactAt: now,
         offlineMs: 0,
         seenAt: now,
+        serverMs: Date.parse(serverTime),
         clockSkewMs: now - Date.parse(serverTime),
         quarantined: quarantined ?? record.quarantined + added,
       });
