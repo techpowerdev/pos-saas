@@ -316,6 +316,23 @@ describe.each([360, 1280])('จอกว้าง %i px', (width) => {
     await page.getByRole('banner').getByText('ร้านชื่อใหม่').waitFor();
   });
 
+  it('คำตอบตอนบันทึกชื่อหายและโหลดซ้ำไม่ได้ กดลองใหม่แล้วหัวแอปใช้ชื่อที่บันทึกจริง', async () => {
+    api.signInAs('otp');
+    await open();
+    await button('ร้าน').click();
+    await button('เปลี่ยนชื่อ').click();
+    await field('ชื่อร้าน').fill('ร้านชื่อใหม่');
+    api.loseReplyTo = 'PUT /v1/shop/name';
+    await button('บันทึกชื่อ').click();
+    await alert().waitFor();
+    api.online = false;
+    await button('ไม่เปลี่ยนชื่อ').click();
+    await button('ลองใหม่').waitFor();
+    api.online = true;
+    await button('ลองใหม่').click();
+    await page.getByRole('banner').getByText('ร้านชื่อใหม่').waitFor();
+  });
+
   it('ร้านที่จด VAT เห็นเลขแต่แก้จากแท็บร้านไม่ได้', async () => {
     api.taxProfile = { vatRegistered: true, taxId: '1234567890121' };
     await openEnrolled();

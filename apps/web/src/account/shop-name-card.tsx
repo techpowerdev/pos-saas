@@ -19,29 +19,29 @@ export function ShopNameCard({ onEnded, onRenamed }: ShopNameCardProps) {
   const [isEditing, setIsEditing] = useState(false);
   const { busy, error, run, confirm } = useOwnerTask(onEnded);
 
+  /** ใช้หลังชื่ออาจเปลี่ยน เครื่องนี้ได้ชื่อใหม่ทันที เครื่องอื่นได้ตอนรับข้อมูลร้านรอบถัดไป */
   const show = async (next: ShopName) => {
     setShop(next);
+    void syncNow();
     await onRenamed(next.name);
   };
-  const load = () => run(async () => setShop(await api.shopName()));
+  /** การบันทึกที่คำตอบหายอาจสำเร็จแล้ว จึงให้ทั้งแอปใช้ชื่อที่โหลดได้ */
+  const reload = () => run(async () => show(await api.shopName()));
   // biome-ignore lint/correctness/useExhaustiveDependencies: โหลดครั้งเดียวเมื่อเปิดหน้า
   useEffect(() => {
-    load();
+    run(async () => setShop(await api.shopName()));
   }, []);
 
   const save = (name: string) =>
     run(async () => {
       const saved = await api.updateShopName(name);
       setIsEditing(false);
-      // เครื่องนี้ใช้ชื่อใหม่ทันที เครื่องอื่นได้ตอนรับข้อมูลร้านรอบถัดไป
-      void syncNow();
       await show(saved);
     });
-  /** เซิร์ฟเวอร์อาจบันทึกแล้วแต่คำตอบหาย จึงโหลดใหม่แทนการแสดงชื่อที่จำไว้ */
   const cancel = () => {
     setIsEditing(false);
     setShop(null);
-    run(async () => show(await api.shopName()));
+    reload();
   };
 
   if (!shop) {
@@ -49,7 +49,7 @@ export function ShopNameCard({ onEnded, onRenamed }: ShopNameCardProps) {
       error && (
         <>
           <Notice tone="error">{error}</Notice>
-          <Button onClick={load}>ลองใหม่</Button>
+          <Button onClick={reload}>ลองใหม่</Button>
         </>
       )
     );
