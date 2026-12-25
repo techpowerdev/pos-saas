@@ -10,7 +10,7 @@ const isRepeat = (first: Tap, next: Tap) =>
   next.timeStamp - first.timeStamp < REPEAT_MS &&
   Math.hypot(next.clientX - first.clientX, next.clientY - first.clientY) < REPEAT_DISTANCE_PX;
 
-/** แตะซ้ำเร็ว ๆ บนปุ่มที่ปิดหน้าต่าง ครั้งที่สองต้องไม่ไปกดสิ่งที่อยู่ข้างหลัง */
+/** แตะซ้ำเร็ว ๆ บนปุ่มที่ปิดหรือเปิดหน้าต่าง ครั้งที่สองต้องไม่ไปกดสิ่งที่โผล่มาแทนที่ปุ่มนั้น */
 export function ignoreRepeatTap(tap: Tap): void {
   const onClick = (event: MouseEvent) => {
     // กดด้วยแป้นพิมพ์ได้ detail เป็น 0 และไม่มีตำแหน่ง

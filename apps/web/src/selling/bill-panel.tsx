@@ -1,4 +1,4 @@
-import type { Bill } from '@pos/core';
+import type { Bill, Discount } from '@pos/core';
 import { type ReactNode, useEffect, useRef } from 'react';
 import {
   Button,
@@ -6,12 +6,14 @@ import {
   formatBaht,
   Icon,
   IconButton,
+  ignoreRepeatTap,
   Notice,
   QuantityStepper,
   Snackbar,
 } from '../platform/index.ts';
 import type { CartChannel, CartLine } from '../sync/index.ts';
 import { formatQuantity, modifierNames } from './cart.ts';
+import { discountText } from './discount.ts';
 import styles from './sale.module.css';
 import { type OnHandByProduct, oversoldText } from './stock.ts';
 
@@ -19,6 +21,7 @@ export type Snack = { message: string; onUndo?: () => void };
 
 const FAILED_TEXTS = {
   'no-vat-rate': 'คิดเงินไม่ได้ เพราะเครื่องไม่มีอัตรา VAT ของวันนี้ รายการในบิลยังอยู่ครบ ต่อเน็ตเพื่อรับข้อมูลร้านล่าสุด',
+  'bad-discount': 'คิดเงินไม่ได้ เพราะแอปรุ่นนี้อ่านส่วนลดทั้งบิลไม่ได้ เอาส่วนลดออกแล้วใส่ใหม่ หรือเปิดด้วยแอปรุ่นล่าสุด',
   'bad-line': 'คิดเงินไม่ได้ เพราะมีรายการที่แอปรุ่นนี้อ่านไม่ได้ ลบรายการนั้นแล้วใส่ใหม่ หรือเปิดด้วยแอปรุ่นล่าสุด',
 };
 
@@ -46,12 +49,20 @@ type BillPanelProps = {
   onChannel: (channel: CartChannel) => void;
   onQuantity: (id: number, qtyMilli: number) => void;
   onRemove: (line: CartLine) => void;
+  /** ส่วนลดทั้งบิล */
+  discount: Discount | null;
+  /** ส่วนลดเกินเพดานและเจ้าของยังไม่ได้อนุมัติบิลนี้ */
+  isApprovalMissing: boolean;
+  /** `null` คือลดทั้งบิล */
+  onDiscount: (line: CartLine | null) => void;
+  onClearDiscount: () => void;
   onPay: () => void;
 };
 
 export function BillPanel(props: BillPanelProps) {
   const { lines, channel, totals, oversold, snack, warning } = props;
   const { onBack, onChannel, onQuantity, onRemove, onPay } = props;
+  const { discount, isApprovalMissing, onDiscount, onClearDiscount } = props;
   const bill = totals.status === 'ok' ? totals.bill : null;
   const vatRateBp = bill?.vatRateBp ?? null;
 
@@ -90,7 +101,8 @@ export function BillPanel(props: BillPanelProps) {
       ) : (
         <ul ref={list} className={styles.lines}>
           {lines.map((line, index) => {
-            const amount = bill?.lines[index]?.netSatang;
+            // ราคาเต็ม ส่วนลดอยู่บรรทัดของตัวเอง ยอดในแถวจึงไม่ขยับตามส่วนลดทั้งบิล
+            const amounts = bill?.lines[index];
             const options = modifierNames(line);
             // เมนูเดียวกันอยู่ได้หลายแถว ปุ่มจึงบอกตัวเลือกด้วย
             const title = options ? `${line.name} ${options}` : line.name;
@@ -103,9 +115,15 @@ export function BillPanel(props: BillPanelProps) {
               <li key={line.id} className={styles.line}>
                 <div className={styles.lineHead}>
                   <span>{line.name}</span>
-                  <span>{amount === undefined ? '–' : formatBaht(amount)}</span>
+                  <span>{amounts ? formatBaht(amounts.grossSatang) : '–'}</span>
                 </div>
                 {options && <p className={styles.lineOptions}>{options}</p>}
+                {line.discount && amounts && (
+                  <p className={styles.discountRow}>
+                    <span>ลด {discountText(line.discount)}</span>
+                    <span>−{formatBaht(amounts.lineDiscountSatang)}</span>
+                  </p>
+                )}
                 <div className={styles.lineTools}>
                   {line.sellBy === 'weight' ? (
                     <span>
@@ -121,7 +139,15 @@ export function BillPanel(props: BillPanelProps) {
                   {vatRateBp !== null && line.taxCategory === 'exempt' && (
                     <span className={styles.lineNote}>ยกเว้น VAT</span>
                   )}
-                  <span className={styles.lineRemove}>
+                  <span className={styles.lineButtons}>
+                    <IconButton
+                      icon="tag"
+                      label={`ลดราคา ${title}`}
+                      variant="plain"
+                      size="small"
+                      disabled={!bill}
+                      onClick={() => onDiscount(line)}
+                    />
                     <IconButton
                       icon="bin"
                       label={`ลบ ${title}`}
@@ -144,14 +170,37 @@ export function BillPanel(props: BillPanelProps) {
         <Snackbar message={snack?.message ?? null} onUndo={snack?.onUndo} />
         {warning}
         {totals.status === 'failed' && <Notice tone="error">{FAILED_TEXTS[totals.reason]}</Notice>}
+        {totals.status === 'failed' && totals.reason === 'bad-discount' && (
+          <Button size="small" onClick={onClearDiscount}>
+            เอาส่วนลดออก
+          </Button>
+        )}
+        {bill && (
+          <div className={styles.discountRow}>
+            <Button size="small" onClick={() => onDiscount(null)}>
+              <Icon name="tag" size={20} />
+              ส่วนลด{discount && ` ${discountText(discount)}`}
+            </Button>
+            {discount && <span>−{formatBaht(bill.billDiscountSatang)}</span>}
+          </div>
+        )}
         {bill && vatRateBp !== null && (
           <div className={styles.vat}>
             <span>VAT {vatRateBp / 100}% รวมในราคาแล้ว</span>
             <span>{formatBaht(bill.vatSatang)}</span>
           </div>
         )}
+        {isApprovalMissing && <Notice icon="lock">ต้องให้เจ้าของอนุมัติส่วนลดก่อนรับเงิน</Notice>}
         <div className={styles.wideButton}>
-          <Button variant="next" disabled={!bill} onClick={onPay}>
+          <Button
+            variant="next"
+            disabled={!bill}
+            onClick={({ nativeEvent }) => {
+              // หน้าใส่ PIN อาจเปิดทับตรงปุ่มนี้พอดี
+              ignoreRepeatTap(nativeEvent);
+              onPay();
+            }}
+          >
             <span>รับเงิน</span>
             <span className={styles.total}>
               {totals.status === 'failed' ? '–' : formatBaht(bill?.totalSatang ?? 0)}

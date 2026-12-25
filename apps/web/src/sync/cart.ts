@@ -5,24 +5,31 @@ import { withLocalErrors } from './local-error.ts';
  * บันทึกบิลที่ทำอยู่ทับของเดิม อยู่ในเครื่องเท่านั้น ไม่ส่งขึ้นเซิร์ฟเวอร์
  * สั่งซ้อนกันโดยไม่รอได้ เบราว์เซอร์เขียนตามลำดับที่สั่ง แท็บที่ไม่มีสิทธิ์ขายได้ `tab_replaced`
  */
-export function saveCart(database: DeviceDatabase, { lines, channel }: Cart): Promise<void> {
+export function saveCart(database: DeviceDatabase, cart: Cart): Promise<void> {
+  const { lines, channel, discount, approval } = cart;
   return withLocalErrors(() =>
     database.transaction('rw', database.state, async () => {
       await database.requireSaleTab();
       await database.writeState('cart', lines);
       await database.writeState('cartChannel', channel);
+      await database.writeState('cartDiscount', { discount, approval });
     }),
   );
 }
 
-/** ได้บิลว่างและกลับบ้านเมื่อยังไม่เคยบันทึก */
+/** ได้บิลว่าง กลับบ้าน และไม่ลดเมื่อยังไม่เคยบันทึก */
 export function readCart(database: DeviceDatabase): Promise<Cart> {
   return withLocalErrors(() =>
     database.transaction('r', database.state, async () => {
       await database.requireDevice();
+      const saved = await database.readState('cartDiscount');
+      const lines = (await database.readState('cart')) ?? [];
       return {
-        lines: (await database.readState('cart')) ?? [],
+        lines,
         channel: (await database.readState('cartChannel')) ?? 'takeaway',
+        // แอปรุ่นก่อนล้างบิลโดยไม่ล้างส่วนลด บิลถัดไปต้องไม่ถูกลดตาม
+        discount: (lines.length > 0 && saved?.discount) || null,
+        approval: saved?.approval ?? null,
       };
     }),
   );

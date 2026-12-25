@@ -1,7 +1,7 @@
 import type { DeviceProfile } from '@pos/core';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Notice, useLeaveGuard } from '../platform/index.ts';
-import { SaleScreen } from '../selling/index.ts';
+import { SaleScreen, type Seller as SaleSeller } from '../selling/index.ts';
 import { SyncPill, startSync } from '../sync/index.ts';
 import styles from './account.module.css';
 import { ApiError, api, messageOf } from './api.ts';
@@ -12,6 +12,7 @@ import { deviceStore } from './device-store.ts';
 import { DevicesPage } from './devices-page.tsx';
 import { ChooseDevice, PairDevice, RevokedDevice } from './enroll.tsx';
 import { LockScreen, type Seller } from './lock-screen.tsx';
+import { useOwnerApproval } from './owner-approval.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
 import { QuarantineTab, useQuarantineCount } from './quarantine-tab.tsx';
 import { Screen } from './screen.tsx';
@@ -148,6 +149,7 @@ export function AccountApp() {
           title={view.shopName}
           detail="เครื่องของเจ้าของ"
           currentDeviceId={null}
+          discountCapBp={0}
           onEnded={start}
           onStaffChanged={async () => {}}
           online
@@ -237,6 +239,7 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
         title={profile.shop.name}
         detail={detail}
         currentDeviceId={profile.device.id}
+        discountCapBp={profile.shop.discountCapBp}
         onEnded={lock}
         onStaffChanged={refresh}
         online={seller.online}
@@ -255,6 +258,7 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
       title={profile.shop.name}
       detail={detail}
       sellerId={seller.id}
+      discountCapBp={profile.shop.discountCapBp}
       onExit={lock}
       onRevoked={onRevoked}
     />
@@ -265,11 +269,13 @@ type CashierPagesProps = {
   title: string;
   detail: string;
   sellerId: string;
+  discountCapBp: number;
   onExit: () => void;
   onRevoked: () => void;
 };
 
-function CashierPages({ title, detail, sellerId, onExit, onRevoked }: CashierPagesProps) {
+function CashierPages(props: CashierPagesProps) {
+  const { title, detail, sellerId, discountCapBp, onExit, onRevoked } = props;
   const [tab, setTab] = useState<'sale' | 'catalog'>('sale');
   return (
     <Page
@@ -290,7 +296,11 @@ function CashierPages({ title, detail, sellerId, onExit, onRevoked }: CashierPag
         />
       }
     >
-      {tab === 'sale' ? <DeviceSale /> : <StockTab sellerId={sellerId} onRevoked={onRevoked} />}
+      {tab === 'sale' ? (
+        <DeviceSale seller={{ role: 'cashier', discountCapBp }} />
+      ) : (
+        <StockTab sellerId={sellerId} onRevoked={onRevoked} />
+      )}
     </Page>
   );
 }
@@ -301,16 +311,23 @@ function DeviceSyncPill() {
 }
 
 /** หน้าขายบนฐานข้อมูลที่แอปเปิดไว้แล้ว */
-function DeviceSale() {
+function DeviceSale({ seller }: { seller: SaleSeller }) {
   const { database, failed, retry } = useDeviceDatabase();
-  if (database) return <SaleScreen database={database} />;
-  return <DatabaseOpening failed={failed} onRetry={retry} what="หน้าขาย" />;
+  const { askOwner, approvalDialog } = useOwnerApproval();
+  if (!database) return <DatabaseOpening failed={failed} onRetry={retry} what="หน้าขาย" />;
+  return (
+    <>
+      <SaleScreen database={database} seller={seller} askOwner={askOwner} />
+      {approvalDialog}
+    </>
+  );
 }
 
 type OwnerPagesProps = {
   title: string;
   detail: string;
   currentDeviceId: string | null;
+  discountCapBp: number;
   onEnded: () => void;
   onStaffChanged: () => Promise<void>;
   /** ได้สิทธิ์เจ้าของจากเซิร์ฟเวอร์แล้ว ถ้ายังจะใช้ได้เฉพาะงานที่ทำในเครื่องได้ */
@@ -360,7 +377,9 @@ function OwnerPages(props: OwnerPagesProps) {
         </>
       }
     >
-      {tab === 'sale' && <DeviceSale />}
+      {tab === 'sale' && (
+        <DeviceSale seller={{ role: 'owner', discountCapBp: props.discountCapBp }} />
+      )}
       {tab === 'catalog' && (
         <CatalogTab
           signIn={props.signIn}
