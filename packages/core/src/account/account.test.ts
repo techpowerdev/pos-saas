@@ -4,6 +4,7 @@ import {
   hashPin,
   isThaiTaxId,
   pinSchema,
+  taxIdSchema,
   thaiMobileSchema,
   updateStaffSchema,
   verifyPin,
@@ -29,6 +30,26 @@ it('ร้านที่จด VAT ต้องมีข้อมูลผู�
   const shop = { name: 'ร้าน', businessType: 'cafe', ownerName: 'ก', pin: '482915' };
   expect(createShopSchema.safeParse({ ...shop, vat: { registered: false } }).success).toBe(true);
   expect(createShopSchema.safeParse({ ...shop, vat: { registered: true } }).success).toBe(false);
+});
+
+it('รับเลขผู้เสียภาษีที่มีขีดหรือเว้นวรรค และไม่รับเลขผิด', () => {
+  for (const typed of ['1234567890121', '1-2345-67890-12-1', ' 1 2345 67890 12 1 ']) {
+    expect(taxIdSchema.parse(typed)).toBe('1234567890121');
+  }
+  for (const wrong of ['', '1234567890122', '123456789012', '๑๒๓๔๕๖๗๘๙๐๑๒๑', '12345678901a1']) {
+    expect(taxIdSchema.safeParse(wrong).success, wrong).toBe(false);
+  }
+});
+
+it('ร้านที่ไม่จด VAT ใส่เลขหรือไม่ก็ได้ แต่เลขที่ใส่ต้องถูก', () => {
+  const vat = (value: object) =>
+    createShopSchema.shape.vat.safeParse({ registered: false, ...value }).data;
+  expect(vat({})).toEqual({ registered: false });
+  expect(vat({ taxId: '1-2345-67890-12-1' })).toEqual({
+    registered: false,
+    taxId: '1234567890121',
+  });
+  expect(vat({ taxId: '1234567890122' })).toBeUndefined();
 });
 
 it('PIN ต้องครบหลักตามบทบาทและไม่ใช่เลขที่เดาง่าย', () => {

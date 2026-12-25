@@ -15,10 +15,12 @@ import {
   registerListSchema,
   registerSchema,
   type ShopPromptpay,
+  type ShopTaxProfile,
   shopPromptpaySchema,
   shopSettingsSchema,
   staffListSchema,
   staffSchema,
+  taxProfileSchema,
   toJsonNames,
   type UpdateShopSettings,
 } from '@pos/core';
@@ -130,6 +132,9 @@ export const api = {
   promptpay: async () => (await call(shopPromptpaySchema, 'GET', '/v1/shop/promptpay')).promptpay,
   updatePromptpay: async (promptpay: ShopPromptpay['promptpay']) =>
     (await call(shopPromptpaySchema, 'PUT', '/v1/shop/promptpay', { promptpay })).promptpay,
+  taxProfile: () => call(taxProfileSchema, 'GET', '/v1/shop/tax-profile'),
+  updateTaxId: (taxId: ShopTaxProfile['taxId']) =>
+    call(taxProfileSchema, 'PUT', '/v1/shop/tax-profile', { taxId }),
   membership: () => call(membershipSchema, 'GET', '/v1/shop/membership'),
   notifyTransfer: (notice: CreateMembershipNotice) =>
     call(membershipSchema, 'POST', '/v1/shop/membership/notices', notice),

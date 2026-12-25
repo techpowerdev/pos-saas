@@ -67,6 +67,20 @@ describe('สมัครและสร้างร้าน', () => {
     expect(rows).toEqual([{ vat_registered: false, tax_id: null }]);
   });
 
+  it('ร้านที่ยังไม่จด VAT ใส่เลขผู้เสียภาษีตอนสมัครได้ และเลขผิดไม่สร้างร้าน', async () => {
+    const owner = new Client(app);
+    await signIn(owner, newPhone());
+    const shop = (taxId: string) => ({ ...newShop, vat: { registered: false, taxId } });
+    const refused = await owner.post('/v1/shops', shop('1234567890122'));
+    expect(refused.status).toBe(400);
+    expect(refused.body.message).toBe('เลขประจำตัวผู้เสียภาษีไม่ถูกต้อง');
+    expect((await owner.post('/v1/shops', shop('1-2345-67890-12-1'))).status).toBe(201);
+    expect((await owner.get('/v1/shop/tax-profile')).body).toEqual({
+      vatRegistered: false,
+      taxId: '1234567890121',
+    });
+  });
+
   it('กดสร้างพร้อมกันหลายครั้งได้ร้านเดียว', async () => {
     const owner = new Client(app);
     await signIn(owner, newPhone());
@@ -831,6 +845,11 @@ describe('ใครเรียก API ไหนได้', () => {
       `/v1/shop/promptpay?shop_id=${shop.shopId}`,
       { promptpay: { id: '0812345678', accountName: 'ถูกแก้' } },
     ],
+    'GET /v1/shop/tax-profile': (shop) => [`/v1/shop/tax-profile?shop_id=${shop.shopId}`],
+    'PUT /v1/shop/tax-profile': (shop) => [
+      `/v1/shop/tax-profile?shop_id=${shop.shopId}`,
+      { taxId: '0000000000001' },
+    ],
     'GET /v1/shop/membership': (shop) => [`/v1/shop/membership?shop_id=${shop.shopId}`],
     'POST /v1/shop/membership/notices': (shop) => [
       '/v1/shop/membership/notices',
@@ -951,6 +970,7 @@ describe('ใครเรียก API ไหนได้', () => {
             'subscription_notices',
             'subscription_payments',
             'entitlements',
+            'shop_tax_profiles',
           ].map((table) => `${table} WHERE shop_id`),
           'shops WHERE id',
           'sync_quarantine WHERE shop_id',
