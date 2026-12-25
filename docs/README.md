@@ -78,4 +78,6 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 
 | ชนิด | เรื่อง | สถานะ |
 |---|---|---|
+| spec | [D2 ปิดกะและนับเงิน](specs/shift-report/D2-close-shift.md) | รอเจ้าของโปรเจกต์อนุมัติแผน |
 | ADR | [กะเป็นของเครื่อง](adr/shift-report/B5-01-shift-per-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
+| ADR | [คิดยอดที่ควรมีในเครื่อง](adr/shift-report/D2-01-expected-cash-on-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
