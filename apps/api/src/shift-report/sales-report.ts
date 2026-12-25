@@ -56,7 +56,7 @@ const SALES_SQL = `
     WHERE r.shop_id = $1 AND r.business_date BETWEEN $2 AND $3
   ), refunded_costs AS (
     SELECT f.business_date, f.vat_rate_bp,
-           -- ของที่เสียไม่กลับเข้าสต๊อก ร้านจึงไม่ได้ต้นทุนคืน
+           -- ของที่ทำหรือใช้ไปแล้วเกิดต้นทุนแล้ว จึงไม่ได้ต้นทุนคืน
            coalesce(sum(i.unit_cost_satang * b.qty_milli) FILTER (WHERE b.restock), 0)
              AS cost_milli_satang,
            count(i.unit_cost_satang) AS costed_lines,

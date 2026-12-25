@@ -24,6 +24,8 @@ export { sumModifiers } from './modifier-total.ts';
 export { MoneyError, type MoneyErrorCode } from './money-error.ts';
 export {
   composeReceipt,
+  type DocumentHeader,
+  quantityText,
   type ReceiptLine,
   type ReceiptSource,
   type ReceiptStyle,
@@ -37,5 +39,7 @@ export {
   type RefundQuantity,
   refundTax,
 } from './refund.ts';
+export { REFUND_METHOD_NAMES, REFUND_REASON_NAMES } from './refund-names.ts';
+export { composeRefundSlip, type RefundedBill, type RefundSlipSource } from './refund-slip.ts';
 export { findTaxProfile, findVatRate, type TaxProfile, type VatRate } from './vat-rate.ts';
 export { verifyBill } from './verify.ts';

@@ -1,4 +1,5 @@
 import type { PaymentAmount } from '../selling/index.ts';
+import type { RefundMethod } from '../sync/index.ts';
 
 /** สิ่งที่ต้องใช้จากบิลหนึ่งใบ */
 export type ShiftOrder = {
@@ -47,6 +48,15 @@ export function sumCashMovements(
   }
   return totals;
 }
+
+/** โอนคืนและคืนเข้าบัตรไม่ออกจากลิ้นชัก */
+export const sumCashRefunds = (
+  refunds: readonly { method: RefundMethod; totalSatang: number }[],
+): number =>
+  refunds.reduce(
+    (total, { method, totalSatang }) => (method === 'cash' ? total + totalSatang : total),
+    0,
+  );
 
 type DrawerCash = {
   openingFloatSatang: number;

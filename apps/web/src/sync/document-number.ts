@@ -1,4 +1,4 @@
-import type { DocType } from '@pos/core';
+import type { DocType, RefundedBill } from '@pos/core';
 import type { DeviceDatabase, IssuedDocument, NewOperation, Operation } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 import { addOperations } from './operations.ts';
@@ -9,6 +9,8 @@ type DocumentRequest = {
   docType: DocType;
   /** ประกอบงานจากเลขที่ได้ ข้อมูลอื่นรวมถึงเวลาต้องเหมือนเดิมเมื่อสั่งซ้ำ ไม่งั้นได้ `operation_conflict` */
   build: (document: IssuedDocument) => readonly [NewOperation, ...NewOperation[]];
+  /** เก็บคู่กับงานในเครื่องเมื่อเอกสารเป็นใบคืนเงิน */
+  refundedBill?: RefundedBill;
   /** เขียน `state` ส่วนอื่นพร้อมกัน เช่น ล้างบิลที่ทำอยู่ ไม่เรียกเมื่อสั่งซ้ำ เพราะตอนนั้นอาจเป็นบิลใหม่แล้ว */
   alsoWrite?: (database: DeviceDatabase) => Promise<void>;
 };
@@ -29,7 +31,7 @@ async function nextDocument(database: DeviceDatabase, docType: DocType): Promise
  */
 export function recordWithDocument(
   database: DeviceDatabase,
-  { opId, docType, build, alsoWrite }: DocumentRequest,
+  { opId, docType, build, refundedBill, alsoWrite }: DocumentRequest,
 ): Promise<{ document: IssuedDocument; operations: Operation[] }> {
   return withLocalErrors(() =>
     database.transaction('rw', database.state, database.operations, async () => {
@@ -42,7 +44,10 @@ export function recordWithDocument(
       const input = build(document);
       if (input[0].opId !== opId) throw new LocalError('operation_conflict');
       const lastSeq = await database.readState('lastSeq');
-      const operations = await addOperations(database, input, document);
+      const operations = await addOperations(database, input, {
+        document,
+        ...(refundedBill && { refundedBill }),
+      });
       if (!existing) await alsoWrite?.(database);
       // สั่งซ้ำแล้วมีงานเพิ่ม แปลว่าผู้เรียกสร้างรหัสงานใหม่ ถ้าปล่อยไว้งานพ่วงจะถูกบันทึกสองครั้ง
       else if ((await database.readState('lastSeq')) !== lastSeq) {

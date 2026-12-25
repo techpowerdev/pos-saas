@@ -264,6 +264,7 @@ const refundLine = z
     lineNo: z.int().positive(),
     qtyMilli: z.int().positive(),
     netSatang: satang,
+    /** ยังไม่ได้ทำหรือขายต่อได้ จึงไม่คิดต้นทุน และกลับเข้าสต๊อกถ้าสินค้าตัดสต๊อก */
     restock: z.boolean(),
     refundedQtyMilli: z.int().nonnegative(),
     refundedSatang: satang,

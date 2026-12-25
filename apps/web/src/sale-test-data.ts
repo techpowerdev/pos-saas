@@ -152,7 +152,13 @@ export function shopData(scenario: Scenario, deviceId: string, total: number): P
     context: {
       ...page.context,
       ...(scenario === 'no-rate' && { vatRates: [] }),
-      ...(scenario === 'no-series' && { docSeries: [] }),
+      docSeries:
+        scenario === 'no-series'
+          ? []
+          : [
+              ...page.context.docSeries,
+              { id: testId(5, 2), docType: 'refund_slip', prefix: 'V01A' },
+            ],
     },
     shops: [
       {

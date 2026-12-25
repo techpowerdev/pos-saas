@@ -242,14 +242,13 @@ async function insertRefund(
     ],
   );
   await tx.query(
-    // สินค้าที่ไม่ตัดสต๊อกไม่มีของให้กลับเข้า
+    // `restock` ของสินค้าที่ไม่ตัดสต๊อกบอกว่ายังไม่ได้ทำ รายงานจึงไม่คิดต้นทุน (spec D3)
     `INSERT INTO pos.refund_items
        (shop_id, refund_id, order_id, line_no, qty_milli, net_satang, restock)
      SELECT $1, $2, $3, line.line_no, line.qty_milli, line.net_satang,
-            line.restock AND i.track_stock
+            line.restock
      FROM jsonb_to_recordset($4) AS line (
-       line_no integer, qty_milli bigint, net_satang bigint, restock boolean)
-     JOIN pos.order_items i ON i.shop_id = $1 AND i.order_id = $3 AND i.line_no = line.line_no`,
+       line_no integer, qty_milli bigint, net_satang bigint, restock boolean)`,
     [shopId, refundId, orderId, JSON.stringify(toJsonNames(lines))],
   );
   await tx.query(
@@ -271,7 +270,7 @@ async function insertRefund(
   );
 }
 
-/** ของกลับเข้าสาขาที่รับคืน ซึ่งอาจไม่ใช่สาขาที่ขาย */
+/** ของที่ตัดสต๊อกและยังไม่ได้ใช้กลับเข้าสาขาที่รับคืน ซึ่งอาจไม่ใช่สาขาที่ขาย */
 async function returnStock(
   tx: ShopTransaction,
   shopId: string,
@@ -288,7 +287,7 @@ async function returnStock(
      FROM pos.refunds r
      JOIN pos.refund_items b ON b.shop_id = $1 AND b.refund_id = r.id
      JOIN pos.order_items i ON i.shop_id = $1 AND i.order_id = b.order_id AND i.line_no = b.line_no
-     WHERE r.shop_id = $1 AND r.id = $2 AND b.restock
+     WHERE r.shop_id = $1 AND r.id = $2 AND b.restock AND i.track_stock
      ORDER BY i.product_id, b.line_no`,
     [shopId, refundId, branchId],
   );

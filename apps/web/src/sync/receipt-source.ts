@@ -1,32 +1,71 @@
-import { orderCreateSchema, type ReceiptSource } from '@pos/core';
-import type { DeviceDatabase } from './database.ts';
+import {
+  type DocumentHeader,
+  orderCreateSchema,
+  type ReceiptSource,
+  type RefundSlipSource,
+  refundCreateSchema,
+} from '@pos/core';
+import type { DeviceDatabase, Operation } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
+import { nameOf } from './shift.ts';
 
-/** ข้อมูลบนใบเสร็จของบิลที่ปิดแล้ว ใช้ได้ตอนไม่มีเน็ต ไม่มีแถวผู้เสียภาษีที่เอกสารอ้างให้หยุด ไม่ใช้แถวอื่นแทน */
-export function readReceiptSource(database: DeviceDatabase, opId: string): Promise<ReceiptSource> {
+type HeaderRequest = { operation: Operation | undefined; taxProfileId: string; staffId: string };
+
+/** ไม่มีแถวผู้เสียภาษีที่เอกสารอ้างให้หยุด ไม่ใช้แถวอื่นแทน */
+async function readHeader(
+  database: DeviceDatabase,
+  { operation, taxProfileId, staffId }: HeaderRequest,
+): Promise<DocumentHeader> {
+  const { registerId } = await database.requireDevice();
+  const shop = await database.shops.toCollection().first();
+  const taxProfile = await database.taxProfiles.get(taxProfileId);
+  if (!operation?.document || !shop || !taxProfile) throw new LocalError('invalid_data');
+  return {
+    document: operation.document,
+    shopName: shop.name,
+    timeZone: shop.timezone,
+    taxProfile,
+    registerCode: (await database.registers.get(registerId))?.code ?? null,
+    staffName: await nameOf(database, staffId),
+  };
+}
+
+function readDocument<T>(
+  database: DeviceDatabase,
+  opId: string,
+  describe: (operation: Operation | undefined) => Promise<T>,
+): Promise<T> {
   const { state, operations, shops, taxProfiles, registers, staff } = database;
+  const tables = [state, operations, shops, taxProfiles, registers, staff];
   return withLocalErrors(() =>
-    database.transaction(
-      'r',
-      [state, operations, shops, taxProfiles, registers, staff],
-      async () => {
-        const { registerId } = await database.requireDevice();
-        const operation = await operations.get({ opId });
-        const order = orderCreateSchema.safeParse(operation?.payload);
-        const shop = await shops.toCollection().first();
-        if (!order.success || !operation?.document || !shop) throw new LocalError('invalid_data');
-        const taxProfile = await taxProfiles.get(order.data.document.taxProfileId);
-        if (!taxProfile) throw new LocalError('invalid_data');
-        return {
-          order: order.data,
-          document: operation.document,
-          shopName: shop.name,
-          timeZone: shop.timezone,
-          taxProfile,
-          registerCode: (await registers.get(registerId))?.code ?? null,
-          staffName: (await staff.get(order.data.staffId))?.name ?? null,
-        };
-      },
-    ),
+    database.transaction('r', tables, async () => describe(await operations.get({ opId }))),
   );
 }
+
+/** ข้อมูลบนใบเสร็จของบิลที่ปิดแล้ว ใช้ได้ตอนไม่มีเน็ต */
+export const readReceiptSource = (database: DeviceDatabase, opId: string): Promise<ReceiptSource> =>
+  readDocument(database, opId, async (operation) => {
+    const order = orderCreateSchema.safeParse(operation?.payload).data;
+    if (!order) throw new LocalError('invalid_data');
+    const { staffId, document } = order;
+    const { taxProfileId } = document;
+    return { ...(await readHeader(database, { operation, taxProfileId, staffId })), order };
+  });
+
+/** ข้อมูลบนใบคืนเงิน ใช้ได้แม้บิลเดิมถูกล้างจากเครื่องแล้ว */
+export const readRefundSlipSource = (
+  database: DeviceDatabase,
+  opId: string,
+): Promise<RefundSlipSource> =>
+  readDocument(database, opId, async (operation) => {
+    const refund = refundCreateSchema.safeParse(operation?.payload).data;
+    if (!refund || !operation?.refundedBill) throw new LocalError('invalid_data');
+    const { staffId, document } = refund;
+    const { taxProfileId } = document;
+    return {
+      ...(await readHeader(database, { operation, taxProfileId, staffId })),
+      refund,
+      bill: operation.refundedBill,
+      approverName: await nameOf(database, refund.approvedBy),
+    };
+  });
