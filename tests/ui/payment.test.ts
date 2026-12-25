@@ -394,10 +394,10 @@ describe('บันทึกไม่ได้', () => {
   const breakStorage = (kind: Fault) =>
     page.evaluate((fault) => {
       const store = IDBObjectStore.prototype;
-      const { put, add, get } = store;
+      const { put, get } = store;
       Object.assign(globalThis, {
         faults: 0,
-        repairStorage: () => Object.assign(store, { put, add, get }),
+        repairStorage: () => Object.assign(store, { put, get }),
       });
       const fail = (name: string) => () => {
         Object.assign(globalThis, { faults: 1 });
@@ -406,13 +406,16 @@ describe('บันทึกไม่ได้', () => {
       if (fault === 'full') store.put = fail('QuotaExceededError');
       if (fault === 'blocked') store.get = fail('UnknownError');
       if (fault === 'lost-reply') {
-        store.add = function (this: IDBObjectStore, ...args) {
+        // ทั้งการเก็บยอดที่รับและการปิดบิลเขียนแถวนี้
+        store.put = function (this: IDBObjectStore, ...args) {
+          const [row] = args;
+          if (row?.key !== 'cartPayments') return put.apply(this, args);
           const { transaction } = this;
           transaction.oncomplete = () => {
             Object.assign(globalThis, { faults: 1 });
             transaction.onabort?.(new Event('abort'));
           };
-          return add.apply(this, args);
+          return put.apply(this, args);
         };
       }
     }, kind);
@@ -441,6 +444,25 @@ describe('บันทึกไม่ได้', () => {
     await pauseTaps();
     await press('รับ 500.00');
     await received().waitFor();
+  });
+
+  it('เก็บและลบยอดได้แล้วแต่เบราว์เซอร์บอกว่าล้ม จอตรวจเจอเองและยอดไม่ซ้ำ', async () => {
+    await press('500');
+    await breakStorage('lost-reply');
+    await press('รับ 500.00');
+    await received().waitFor();
+    await repair();
+    expect(await payment().getByText('ยังไม่ได้บันทึกยอดที่รับ').count()).toBe(0);
+    expect((await saved()).state.cartPayments).toHaveLength(1);
+
+    await pauseTaps();
+    await press('ลบเงินสด 500.00');
+    await breakStorage('lost-reply');
+    await press('คืนเงินแล้ว ลบยอดนี้');
+    await expect.poll(() => received().count()).toBe(0);
+    await repair();
+    expect(await payment().getByText('ยังไม่ได้ลบยอดที่รับ').count()).toBe(0);
+    expect((await saved()).state.cartPayments).toEqual([]);
   });
 
   it('พื้นที่เต็มตอนปิดบิล บิลและยอดที่รับอยู่ครบ ไม่กินเลข แล้วปิดได้', async () => {
