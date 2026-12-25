@@ -21,6 +21,21 @@ describe('ตัดบรรทัดใบเสร็จ', () => {
     }
   });
 
+  it('สระหน้าไม่หลุดจากพยัญชนะ', () => {
+    const word = 'เกเกแกแกโกโกใกใกไกไก';
+    for (const width of [2, 3, 5]) {
+      const lines = wrap(word, width);
+      expect(lines.join('')).toBe(word);
+      for (const line of lines) expect(line).not.toMatch(/[เแโใไ]$/);
+    }
+  });
+
+  it('ไม้ยมกและไปยาลไม่ขึ้นบรรทัดใหม่ตัวเดียว', () => {
+    expect(wrap('ขนมอื่น ๆ', 6)).toEqual(['ขนม', 'อื่น ๆ']);
+    for (const line of wrap('ไปกรุงเทพฯ', 8)) expect(line).not.toMatch(/^ฯ/);
+    expect(wrap('ๆ', 5)).toEqual(['ๆ']);
+  });
+
   it('ข้อความว่างยังได้หนึ่งบรรทัด', () => {
     expect(wrap('', 5)).toEqual(['']);
   });

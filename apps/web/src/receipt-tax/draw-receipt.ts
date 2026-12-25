@@ -121,8 +121,13 @@ function drawBand(rows: readonly Row[], width: number): ImageData {
   const image = context.getImageData(0, 0, width, height);
   const { data } = image;
   for (let index = 0; index < data.length; index += 4) {
-    const [red = 0, green = 0, blue = 0] = data.subarray(index, index + 3);
-    data.fill(0.3 * red + 0.59 * green + 0.11 * blue < BLACK_BELOW ? 0 : 255, index, index + 3);
+    const red = data[index] ?? 0;
+    const green = data[index + 1] ?? 0;
+    const blue = data[index + 2] ?? 0;
+    const color = 0.3 * red + 0.59 * green + 0.11 * blue < BLACK_BELOW ? 0 : 255;
+    data[index] = color;
+    data[index + 1] = color;
+    data[index + 2] = color;
   }
   return image;
 }
