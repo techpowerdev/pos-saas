@@ -19,6 +19,13 @@ export {
 } from './document-no.ts';
 export { sumModifiers } from './modifier-total.ts';
 export { MoneyError, type MoneyErrorCode } from './money-error.ts';
+export {
+  composeReceipt,
+  type ReceiptLine,
+  type ReceiptSource,
+  type ReceiptStyle,
+  receiptText,
+} from './receipt.ts';
 export { calculateRefund, type Refund, type RefundQuantity } from './refund.ts';
 export { findTaxProfile, findVatRate, type TaxProfile, type VatRate } from './vat-rate.ts';
 export { verifyBill } from './verify.ts';

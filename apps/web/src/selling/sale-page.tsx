@@ -50,7 +50,7 @@ import {
   type ModifierGroup,
   type Product,
 } from './catalog.ts';
-import { ClosedPage } from './closed-page.tsx';
+import { ClosedPage, type ReceiptView } from './closed-page.tsx';
 import { type AskOwner, calculateCart, needsApproval, type Seller } from './discount.ts';
 import { DiscountDialog } from './discount-dialog.tsx';
 import { heldTotal, newHeldBill } from './held-bill.ts';
@@ -153,6 +153,7 @@ export function SalePage(props: SalePageProps) {
   });
   const [view, setView] = useState<View>(savedPayments.length > 0 ? 'payment' : 'products');
   const [closed, setClosed] = useState<ClosedBill | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptView>('closed');
   const [scannedInPayment, setScannedInPayment] = useState(false);
   const [popup, setPopup] = useState<Popup | null>(null);
   const [category, setCategory] = useState<string | null>(null);
@@ -380,6 +381,7 @@ export function SalePage(props: SalePageProps) {
     if (isLocked || isApproving || isDeciding) return;
     if (view === 'payment') return setScannedInPayment(true);
     if (isFilling) return setPopup({ ...popup, scanRejected: true });
+    if (receipt !== 'closed') return setReceipt('scanned');
     // เริ่มบิลใหม่เลย คนขายยังต้องเห็นเงินทอนของบิลก่อน
     const change = closed ? `บิลก่อนทอน ${formatBaht(closed.changeSatang)} ` : '';
     setClosed(null);
@@ -502,7 +504,17 @@ export function SalePage(props: SalePageProps) {
     </>
   );
 
-  if (closed) return <ClosedPage closed={closed} onNext={() => setClosed(null)} />;
+  if (closed) {
+    return (
+      <ClosedPage
+        database={database}
+        closed={closed}
+        receipt={receipt}
+        onReceipt={setReceipt}
+        onNext={() => setClosed(null)}
+      />
+    );
+  }
   if (isLocked) {
     return (
       <>

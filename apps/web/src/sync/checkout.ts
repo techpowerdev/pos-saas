@@ -14,16 +14,19 @@ import { takeQueueNo } from './queue-no.ts';
 
 /** สิ่งที่หน้าปิดบิลแล้วแสดง */
 export type ClosedBill = Pick<OrderCreate, 'channel' | 'queueNo' | 'totalSatang'> & {
+  /** รหัสงานในเครื่อง ใช้เปิดใบเสร็จของบิลนี้ */
+  opId: string;
   /** เช่น `R01A-000593` */
   documentNo: string;
   changeSatang: number;
 };
 
-function describeBill({ payload, document }: Operation): ClosedBill {
+function describeBill({ opId, payload, document }: Operation): ClosedBill {
   const order = orderCreateSchema.safeParse(payload);
   if (!order.success || !document) throw new LocalError('operation_conflict');
   const { channel, queueNo, totalSatang, payments } = order.data;
   return {
+    opId,
     channel,
     queueNo,
     totalSatang,
