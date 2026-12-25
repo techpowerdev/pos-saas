@@ -288,7 +288,7 @@ describe('บันทึกไม่แน่นอน', () => {
     expect(await operations('cash.move')).toHaveLength(1);
   });
 
-  it('ตรวจในเครื่องไม่ได้ ล็อกสิ่งที่กรอก แล้วกดซ้ำได้รายการเดียว', async () => {
+  it.each(['กดบันทึกซ้ำ', 'กดกลับ'])('ตรวจในเครื่องไม่ได้ ล็อกสิ่งที่กรอก แล้ว%s ได้รายการเดียว', async (next) => {
     await fillForm();
     await breakOnce('after');
     // หลังการเขียนจบ การค้นด้วยรหัสงานเพื่อตรวจล้มจนกว่าจะซ่อม
@@ -312,14 +312,41 @@ describe('บันทึกไม่แน่นอน', () => {
     await button('บันทึกเงินออก 200.00').click();
     await page.getByText('ยังไม่แน่ใจว่าบันทึกแล้วหรือยัง').waitFor();
     expect(await amount().isDisabled()).toBe(true);
+    if (next === 'กดกลับ') {
+      // ยังอ่านไม่ได้ จึงยังออกไม่ได้
+      await button('กลับ').click();
+      await page.getByText('กดกลับหรือบันทึกอีกครั้งเพื่อตรวจ').waitFor();
+    }
     await page.evaluate(() =>
       (globalThis as unknown as { repairReading: () => void }).repairReading(),
     );
     await pauseTaps();
-    await button('บันทึกเงินออก 200.00').click();
+    await button(next === 'กดกลับ' ? 'กลับ' : 'บันทึกเงินออก 200.00').click();
     await page.getByText('บันทึกเงินออก 200.00 แล้ว').waitFor();
+    await page.getByText('เงินออก: ซื้อของ').waitFor();
     expect(await operations('cash.move')).toHaveLength(1);
   });
+});
+
+it('จอเล็กตัวหนังสือใหญ่ บันทึกแล้วเห็นข้อความยืนยันโดยไม่ต้องเลื่อน', async () => {
+  await openShop();
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.evaluate(() => {
+    document.documentElement.dataset.textSize = 'large';
+  });
+  await button('กะ').click();
+  await openForm();
+  await pauseTaps();
+  await amount().fill('200');
+  await button('อื่น ๆ').click();
+  await page.getByLabel('บอกเหตุผล').fill('ค่าส่งของ');
+  await pauseTaps();
+  await button('บันทึกเงินออก 200.00').click();
+  const message = page.getByText('บันทึกเงินออก 200.00 แล้ว');
+  await message.waitFor();
+  await expect.poll(() => page.evaluate('scrollY')).toBe(0);
+  const box = await message.boundingBox();
+  expect(box && box.y >= 0 && box.y + box.height <= 640).toBe(true);
 });
 
 it('รายการในเครื่องที่อ่านไม่ได้ ไม่แสดงยอดที่ควรมี', async () => {
@@ -329,6 +356,9 @@ it('รายการในเครื่องที่อ่านไม่�
     occurredAt: new Date().toISOString(), payload: { kind: 'pay_out' },
   }]);`);
   await button('กะ').click();
+  await page.getByText('ยังแสดงรายการไม่ได้').waitFor();
+  await button('อ่านรายการอีกครั้ง').waitFor();
+  expect(await page.getByText('ยังไม่มีรายการ').count()).toBe(0);
   await pieces('ธนบัตร 1,000').fill('1');
   await pauseTaps();
   await button('ยืนยันยอดที่นับ').click();

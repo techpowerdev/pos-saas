@@ -87,5 +87,5 @@ export { startSync, syncNow } from './sync-loop.ts';
 export { SyncPill, useOffline } from './sync-pill.tsx';
 export { useHeldBills } from './use-held-bills.ts';
 export { useSaleTab } from './use-sale-tab.ts';
-export { useCashMovements, useOpenShift, useShiftProblem } from './use-shift.ts';
+export { useOpenShift, useShiftProblem } from './use-shift.ts';
 export { useSyncStatus } from './use-sync-status.ts';

@@ -4,6 +4,7 @@ import { Button, formatBaht, ignoreRepeatTap, Notice } from '../platform/index.t
 import { ignoreScan, SaleTabGate, settleCart, useScanner } from '../selling/index.ts';
 import {
   CASH_KIND_NAMES,
+  type CashMovement,
   type CashMoveRequest,
   type ClosedShift,
   closeShift,
@@ -12,6 +13,7 @@ import {
   hasCashMovement,
   LocalError,
   type LocalErrorCode,
+  readCashMovements,
   readClosedShift,
   readHeldBills,
   readLatestClosedShift,
@@ -19,7 +21,6 @@ import {
   readShift,
   recordCashMovement,
   type ShiftReport,
-  useCashMovements,
 } from '../sync/index.ts';
 import { CashMovePage, type CashMoveValues } from './cash-move-page.tsx';
 import { CashMovementsCard } from './cash-movements.tsx';
@@ -107,7 +108,8 @@ function LoadedShift(props: LoadedShiftProps) {
   const lastTap = useRef<MouseEvent | null>(null);
   /** คงเดิมจนรู้ว่าบันทึกแล้ว ลองซ้ำจึงไม่นับเพิ่ม */
   const countId = useRef(crypto.randomUUID());
-  const movements = useCashMovements(database);
+  /** แท็บนี้เป็นแท็บเดียวที่บันทึกได้ จึงอ่านใหม่เฉพาะตอนเปิดหน้าและหลังบันทึก */
+  const [movements, setMovements] = useState<CashMovement[] | null>(null);
   /** รายการที่ยังไม่รู้ว่าบันทึกแล้วหรือยัง ลองซ้ำด้วยรหัสและเวลาเดิมจึงไม่ได้สองรายการ */
   const [unconfirmed, setUnconfirmed] = useState<CashMoveRequest | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
@@ -121,13 +123,20 @@ function LoadedShift(props: LoadedShiftProps) {
     setView(next);
   }, []);
   const reload = useCallback(async () => {
-    show(
-      await load(database, isResumed).catch((cause) => ({ name: 'failed', code: codeOf(cause) })),
+    const next = await load(database, isResumed).catch(
+      (cause): View => ({ name: 'failed', code: codeOf(cause) }),
     );
+    setMovements(await readCashMovements(database).catch(() => null));
+    show(next);
   }, [database, isResumed, show]);
   useEffect(() => {
     void reload();
   }, [reload]);
+  // หน้าก่อนอาจเลื่อนลงไปแล้ว ผลของการบันทึกอยู่ด้านบน
+  // biome-ignore lint/correctness/useExhaustiveDependencies: เลื่อนทุกครั้งที่เปลี่ยนหน้า
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [view]);
 
   const once = async (work: () => Promise<void>) => {
     if (working.current) return;
@@ -188,6 +197,14 @@ function LoadedShift(props: LoadedShiftProps) {
       }
     });
 
+  /** `null` คือตรวจไม่ได้ ยังไม่รู้ว่าบันทึกแล้วหรือยัง */
+  const checkSaved = ({ opId }: CashMoveRequest) =>
+    hasCashMovement(database, opId).catch(() => null);
+  const finishCashMove = async ({ kind, amountSatang }: CashMoveRequest) => {
+    setUnconfirmed(null);
+    setSavedMessage(`บันทึก${CASH_KIND_NAMES[kind]} ${formatBaht(amountSatang)} แล้ว`);
+    await reload();
+  };
   const saveCashMove = (shiftId: string, values: CashMoveValues) =>
     once(async () => {
       const request = unconfirmed ?? {
@@ -201,24 +218,32 @@ function LoadedShift(props: LoadedShiftProps) {
       const failure = await recordCashMovement(database, request).then(() => null, codeOf);
       if (failure === 'tab_replaced') return onTabReplaced();
       // เบราว์เซอร์อาจบอกว่าล้มทั้งที่บันทึกแล้ว จึงดูในเครื่องก่อนบอกผล
-      const isSaved =
-        failure === null || (await hasCashMovement(database, request.opId).catch(() => null));
+      const isSaved = failure === null || (await checkSaved(request));
+      if (isSaved) return finishCashMove(request);
       setUnconfirmed(isSaved === null ? request : null);
       if (isSaved === null) {
         setError('ยังไม่แน่ใจว่าบันทึกแล้วหรือยัง กดบันทึกอีกครั้งเพื่อตรวจ จะไม่ได้รายการซ้ำ');
-      } else if (isSaved) {
-        const { kind, amountSatang } = request;
-        setSavedMessage(`บันทึก${CASH_KIND_NAMES[kind]} ${formatBaht(amountSatang)} แล้ว`);
-        await reload();
       } else if (failure) {
         await fail(failure, 'ยังไม่ได้บันทึกเงินเข้า-ออก');
       }
+    });
+  /** ออกโดยไม่รู้ผลไม่ได้ เพราะคนขายจะบันทึกรายการเดิมเป็นรายการใหม่ */
+  const leaveCashMove = () =>
+    once(async () => {
+      const isSaved = unconfirmed && (await checkSaved(unconfirmed));
+      if (unconfirmed && isSaved) return finishCashMove(unconfirmed);
+      if (unconfirmed && isSaved === null) {
+        return setError('ยังไม่แน่ใจว่าบันทึกแล้วหรือยัง กดกลับหรือบันทึกอีกครั้งเพื่อตรวจ');
+      }
+      setUnconfirmed(null);
+      await reload();
     });
   const movementsCard = (shiftId: string) => (
     <CashMovementsCard
       movements={movements}
       message={savedMessage}
       isBusy={isBusy}
+      onRetry={() => once(reload)}
       onRecord={() => {
         setSavedMessage(null);
         show({ name: 'cash-move', shiftId });
@@ -270,10 +295,7 @@ function LoadedShift(props: LoadedShiftProps) {
             isBusy={isBusy}
             error={error}
             isUnconfirmed={unconfirmed !== null}
-            onBack={() => {
-              setUnconfirmed(null);
-              void reload();
-            }}
+            onBack={leaveCashMove}
             onSave={(values) => saveCashMove(view.shiftId, values)}
           />
         );
