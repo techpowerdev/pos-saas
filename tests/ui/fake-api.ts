@@ -20,6 +20,7 @@ import {
   type QuarantineDetail,
   type QuarantineResult,
   type Register,
+  type SalesReport,
   type ShopPromptpay,
   type Staff,
   type StockHistory,
@@ -95,6 +96,10 @@ export class FakeApi {
   auditLogs: AuditLog[] = [];
   /** ตัวกรองของคำขอประวัติล่าสุด */
   auditQuery: Record<string, string> = {};
+  /** ตัวเลือกของคำขอรายงานทุกครั้ง */
+  readonly reportQueries: Record<string, string>[] = [];
+  /** `null` คือตอบว่าไม่พบ ใช้กับชุดทดสอบที่ไม่ได้ดูรายงาน */
+  salesReport: ((query: Record<string, string>) => SalesReport) | null = null;
   private last = 100;
 
   async attach(context: BrowserContext): Promise<void> {
@@ -573,6 +578,11 @@ export class FakeApi {
       return { json: { discountCapBp: this.discountCapBp } };
     }
     if (path === 'GET /v1/shop/promptpay') return { json: { promptpay: this.promptpay } };
+    if (path === 'GET /v1/reports/sales') {
+      this.reportQueries.push(Object.fromEntries(query));
+      const report = this.salesReport?.(Object.fromEntries(query));
+      return report ? { json: report } : FakeApi.refuse(404, 'not_found', path);
+    }
     if (path === 'GET /v1/audit-logs') {
       this.auditQuery = Object.fromEntries(query);
       const start = this.auditLogs.findIndex((entry) => entry.id === query.get('cursor')) + 1;

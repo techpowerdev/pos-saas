@@ -85,6 +85,14 @@ const toTotals = (row: TotalsRow | undefined) => ({
   totalSatang: Number(row?.total_satang ?? 0),
 });
 
+/** ยอดที่ยังไม่จบของทั้งร้าน */
+export async function readQuarantineTotals(tx: ShopTransaction, shopId: string) {
+  const { rows } = await tx.query<TotalsRow>(`WITH i AS (${OPEN_ITEMS}) SELECT ${TOTALS} FROM i`, [
+    shopId,
+  ]);
+  return toTotals(rows[0]);
+}
+
 /** ใหม่สุดอยู่บน ถ้าระบุเครื่องจะได้เฉพาะงานค้างของเครื่องที่ถูกถอดเครื่องนั้น */
 export async function listQuarantine(
   database: Database,
@@ -92,10 +100,7 @@ export async function listQuarantine(
   { deviceId, cursor }: QuarantineQuery,
 ): Promise<QuarantinePage> {
   return database.withShop(shopId, async (tx) => {
-    const { rows: totals } = await tx.query<TotalsRow>(
-      `WITH i AS (${OPEN_ITEMS}) SELECT ${TOTALS} FROM i`,
-      [shopId],
-    );
+    const totals = await readQuarantineTotals(tx, shopId);
     const { rows: devices } = await tx.query<
       TotalsRow & { device_id: string; label: string; last_id: string }
     >(
@@ -122,7 +127,7 @@ export async function listQuarantine(
     );
     const items = rows.slice(0, PAGE_SIZE).map(toItem);
     return {
-      ...toTotals(totals[0]),
+      ...totals,
       revokedDevices: devices.map((row) => ({
         deviceId: row.device_id,
         label: row.label,

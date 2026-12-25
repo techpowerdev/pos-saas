@@ -15,6 +15,8 @@ import { acceptRevoked, resolveQuarantined } from './quarantine-resolve.ts';
 import type { OnInternalError } from './receive.ts';
 import { pullStock } from './stock-pull.ts';
 
+export { readQuarantineTotals } from './quarantine-list.ts';
+
 /** คำขอที่ใหญ่กว่านี้เครื่องต้องแบ่งส่ง */
 const PUSH_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 
