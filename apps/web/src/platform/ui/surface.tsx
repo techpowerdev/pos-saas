@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Icon, type IconName } from './icon.tsx';
+import { ignoreRepeatTap } from './repeat-tap.ts';
 import styles from './surface.module.css';
 
 export function Card({ children }: { children: ReactNode }) {
@@ -36,7 +37,15 @@ export function Snackbar({ message, onUndo }: SnackbarProps) {
         <div className={styles.snackbar}>
           <span className={styles.snackbarText}>{message}</span>
           {onUndo && (
-            <button type="button" className={styles.undo} onClick={onUndo}>
+            <button
+              type="button"
+              className={styles.undo}
+              onClick={({ nativeEvent }) => {
+                // ข้อความหายแล้วปุ่มอื่นอาจขึ้นมาแทนตรงนี้
+                ignoreRepeatTap(nativeEvent);
+                onUndo();
+              }}
+            >
               ย้อนกลับ
             </button>
           )}

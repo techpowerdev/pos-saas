@@ -6,6 +6,7 @@ import {
   type LocalErrorCode,
   readHeldBills,
 } from '../sync/index.ts';
+import { replaceCart, UncertainError } from './use-saved-cart.ts';
 
 export type SwitchName = 'hold' | 'recall' | 'discard';
 
@@ -28,7 +29,25 @@ type Switch<T> = {
 };
 
 const codeOf = (error: unknown): LocalErrorCode =>
-  error instanceof LocalError ? error.code : 'storage_failed';
+  error instanceof LocalError || error instanceof UncertainError ? error.code : 'storage_failed';
+
+/** เบราว์เซอร์อาจบอกว่าล้มทั้งที่บันทึกแล้ว จึงดูในเครื่องก่อนบอกว่าไม่สำเร็จ */
+async function workOrFind<T>(database: DeviceDatabase, request: Switch<T>): Promise<T> {
+  const isDone = async () => request.isDone(await readHeldBills(database));
+  try {
+    return await request.work();
+  } catch (error) {
+    if (codeOf(error) === 'tab_replaced') throw error;
+    const uncertain = new UncertainError(codeOf(error), isDone);
+    const isSaved = await isDone().catch(() => {
+      throw uncertain;
+    });
+    if (!isSaved) throw error;
+    return request.work().catch((again) => {
+      throw codeOf(again) === 'tab_replaced' ? again : uncertain;
+    });
+  }
+}
 
 /** พัก เรียก และลบบิลทีละอย่าง แตะซ้ำระหว่างบันทึกไม่มีผล */
 export function useBillSwitch(database: DeviceDatabase, onTabReplaced: () => void) {
@@ -41,25 +60,16 @@ export function useBillSwitch(database: DeviceDatabase, onTabReplaced: () => voi
     running.current = true;
     setIsRunning(true);
     try {
-      let result: T;
-      try {
-        result = await request.work();
-      } catch (error) {
-        if (codeOf(error) === 'tab_replaced') throw error;
-        const held = await readHeldBills(database).catch(() => null);
-        if (!held || !request.isDone(held)) {
-          const retry = () => void run(request);
-          const { name } = request;
-          return setFailure({ name, code: codeOf(error), isUnknown: !held, retry });
-        }
-        result = await request.work();
-      }
+      const work = () => workOrFind(database, request);
+      // การลบไม่แตะบิลบนจอ
+      const result = await (request.name === 'discard' ? work() : replaceCart(database, work));
       setFailure(null);
       request.onDone(result);
     } catch (error) {
       if (codeOf(error) === 'tab_replaced') return onTabReplaced();
       const retry = () => void run(request);
-      setFailure({ name: request.name, code: codeOf(error), isUnknown: true, retry });
+      const isUnknown = error instanceof UncertainError;
+      setFailure({ name: request.name, code: codeOf(error), isUnknown, retry });
     } finally {
       running.current = false;
       setIsRunning(false);

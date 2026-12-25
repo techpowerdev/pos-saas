@@ -18,35 +18,56 @@ export function readHeldBills(database: DeviceDatabase): Promise<readonly HeldBi
   );
 }
 
+/**
+ * ใช้เมื่อสั่งซ้ำงานที่สำเร็จไปแล้ว ครั้งก่อนเบราว์เซอร์อาจบอกว่าล้ม จอที่ฟังแถวนี้อยู่จึงยังไม่รู้
+ * เขียนค่าเดิมเพื่อให้จออ่านใหม่ เขียนไม่ได้ก็ไม่เป็นไร เพราะข้อมูลถูกอยู่แล้ว
+ */
+async function announceHeldBills(database: DeviceDatabase): Promise<void> {
+  try {
+    await database.transaction('rw', database.state, async () => {
+      await database.requireSaleTab();
+      await database.writeState('heldBills', await readRows(database));
+    });
+  } catch {
+    // จออ่านใหม่เองเมื่อบิลที่พักเปลี่ยนครั้งถัดไป
+  }
+}
+
 /** พักบิลและล้างบิลที่ทำอยู่ในครั้งเดียว คืนบิลที่ทำอยู่หลังพัก สั่งซ้ำด้วยรหัสเดิมได้บิลเดียว */
-export function holdBill(database: DeviceDatabase, bill: HeldBill): Promise<Cart> {
-  return withLocalErrors(() =>
+export async function holdBill(database: DeviceDatabase, bill: HeldBill): Promise<Cart> {
+  let isRepeat = false;
+  const cart = await withLocalErrors(() =>
     database.transaction('rw', database.state, async () => {
       await database.requireSaleTab();
       const held = await readRows(database);
-      if (held.some(({ id }) => id === bill.id)) return readCartRows(database);
+      isRepeat = held.some(({ id }) => id === bill.id);
+      if (isRepeat) return readCartRows(database);
       if (held.length >= MAX_HELD_BILLS) throw new LocalError('too_many_held_bills');
       await database.writeState('heldBills', [...held, bill]);
       await writeCart(database, EMPTY_CART);
       return EMPTY_CART;
     }),
   );
+  if (isRepeat) await announceHeldBills(database);
+  return cart;
 }
 
 /**
  * เอาบิลที่พักกลับมาเป็นบิลที่ทำอยู่ในครั้งเดียว และพัก `current` แทนถ้ามี คืนบิลที่ทำอยู่หลังเรียก
  * บิลที่ไม่อยู่ในรายการแล้วคือเรียกสำเร็จไปก่อนหน้า สั่งซ้ำจึงได้บิลเดิม
  */
-export function recallBill(
+export async function recallBill(
   database: DeviceDatabase,
   billId: string,
   current: HeldBill | null,
 ): Promise<Cart> {
-  return withLocalErrors(() =>
+  let isRepeat = false;
+  const cart = await withLocalErrors(() =>
     database.transaction('rw', database.state, async () => {
       await database.requireSaleTab();
       const held = await readRows(database);
       const wanted = held.find(({ id }) => id === billId);
+      isRepeat = !wanted;
       if (!wanted) return readCartRows(database);
       const rest = held.filter(({ id }) => id !== billId);
       await database.writeState('heldBills', current ? [...rest, current] : rest);
@@ -55,6 +76,8 @@ export function recallBill(
       return cart;
     }),
   );
+  if (isRepeat) await announceHeldBills(database);
+  return cart;
 }
 
 /**

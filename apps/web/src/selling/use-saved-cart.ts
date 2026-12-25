@@ -18,31 +18,73 @@ const generations = new WeakMap<DeviceDatabase, number>();
 const generationOf = (database: DeviceDatabase) => generations.get(database) ?? 0;
 const replacing = new WeakMap<DeviceDatabase, Promise<unknown>>();
 
+/** บันทึกแล้วไม่รู้ผล และอ่านในเครื่องเพื่อตรวจก็ไม่ได้ */
+export class UncertainError extends Error {
+  readonly code: LocalErrorCode;
+  /** ตรวจในเครื่องอีกครั้งว่าบันทึกไปแล้วหรือยัง */
+  readonly isDone: () => Promise<boolean>;
+
+  constructor(code: LocalErrorCode, isDone: () => Promise<boolean>) {
+    super(code);
+    this.code = code;
+    this.isDone = isDone;
+  }
+}
+
+/** งานที่แทนบิลบนจอแต่ยังไม่รู้ผล ระหว่างนี้หยุดเก็บบิลซ้ำ แต่ไม่ทิ้งสำเนา เพราะงานอาจยังไม่สำเร็จ */
+const inDoubt = new WeakMap<DeviceDatabase, UncertainError>();
+
+function dropReplacedCart(database: DeviceDatabase): void {
+  unsaved.delete(database);
+  inDoubt.delete(database);
+  generations.set(database, generationOf(database) + 1);
+}
+
 export async function loadCart(database: DeviceDatabase): Promise<Cart> {
   // ไปหน้าอื่นแล้วกลับมาระหว่างพักบิล ต้องไม่ได้บิลที่กำลังถูกพัก
   await replacing.get(database)?.catch(() => {});
+  const doubt = inDoubt.get(database);
+  if (doubt) {
+    if (await doubt.isDone()) dropReplacedCart(database);
+    else inDoubt.delete(database);
+  }
   return unsaved.get(database) ?? readCart(database);
 }
 
 /**
  * ทำงานที่เอาบิลบนจอออกจากหน้าขาย เช่น พักบิล โดยหยุดการลองเก็บซ้ำของบิลนั้น
  * ถ้าไม่หยุด การลองซ้ำที่ค้างอยู่จะเขียนบิลที่พักหรือจ่ายแล้วกลับมาเป็นบิลที่ทำอยู่
+ * ถ้างานล้มด้วย `UncertainError` จะหยุดต่อไปจนสั่งซ้ำแล้วรู้ผล
  */
 export async function replaceCart<T>(database: DeviceDatabase, work: () => Promise<T>): Promise<T> {
-  const working = work();
+  const settle = async () => {
+    try {
+      const result = await work();
+      dropReplacedCart(database);
+      return result;
+    } catch (error) {
+      if (error instanceof UncertainError) inDoubt.set(database, error);
+      // แท็บอื่นขายแทนไม่ได้บอกว่าครั้งก่อนสำเร็จหรือไม่
+      else if (!(error instanceof LocalError && error.code === 'tab_replaced')) {
+        inDoubt.delete(database);
+      }
+      throw error;
+    }
+  };
+  const working = settle();
   replacing.set(database, working);
   try {
-    const result = await working;
-    unsaved.delete(database);
-    generations.set(database, generationOf(database) + 1);
-    return result;
+    return await working;
   } finally {
     replacing.delete(database);
   }
 }
 
 /** ใช้เมื่อแท็บอื่นขายคั่นแล้ว บิลที่ค้างในแท็บนี้จึงเก่ากว่าในเครื่อง */
-export const forgetUnsavedCart = (database: DeviceDatabase) => void unsaved.delete(database);
+export function forgetUnsavedCart(database: DeviceDatabase): void {
+  unsaved.delete(database);
+  inDoubt.delete(database);
+}
 
 async function save(database: DeviceDatabase, cart: Cart): Promise<LocalErrorCode | null> {
   unsaved.set(database, cart);
@@ -77,7 +119,7 @@ export function useSavedCart(
     const generation = generationOf(database);
     const run = async () => {
       if (generationOf(database) !== generation) return;
-      if (replacing.has(database)) {
+      if (replacing.has(database) || inDoubt.has(database)) {
         timer = setTimeout(run, RETRY_MS);
         return;
       }

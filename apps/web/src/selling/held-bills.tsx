@@ -1,5 +1,13 @@
 import type { ReactNode } from 'react';
-import { Button, Dialog, formatBaht, Icon, IconButton, Notice } from '../platform/index.ts';
+import {
+  Button,
+  Dialog,
+  formatBaht,
+  Icon,
+  IconButton,
+  ignoreRepeatTap,
+  Notice,
+} from '../platform/index.ts';
 import type { HeldBill, LocalErrorCode } from '../sync/index.ts';
 import { piecesInCart } from './cart.ts';
 import { heldAtText, heldItemsText, heldTotal } from './held-bill.ts';
@@ -12,7 +20,15 @@ type HeldBarProps = { bills: readonly HeldBill[] | null; onOpen: () => void };
 export function HeldBar({ bills, onOpen }: HeldBarProps) {
   if (!bills?.length) return null;
   return (
-    <button type="button" className={styles.heldBar} onClick={onOpen}>
+    <button
+      type="button"
+      className={styles.heldBar}
+      onClick={({ nativeEvent }) => {
+        // จอเตี้ย ปุ่มปิดหน้าต่างขึ้นมาตรงแถบนี้พอดี
+        ignoreRepeatTap(nativeEvent);
+        onOpen();
+      }}
+    >
       <span>พักไว้ {bills.length} บิล</span>
       <span>เปิดดู</span>
     </button>

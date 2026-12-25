@@ -55,7 +55,7 @@ import styles from './sale.module.css';
 import type { CameraMode } from './scan.ts';
 import { lowOnHand, type OnHandByProduct, oversoldOnHand, oversoldText } from './stock.ts';
 import { useBillSwitch } from './use-bill-switch.ts';
-import { replaceCart, useSavedCart } from './use-saved-cart.ts';
+import { useSavedCart } from './use-saved-cart.ts';
 import { useScanner } from './use-scanner.ts';
 import { WeightDialog } from './weight-dialog.tsx';
 
@@ -277,7 +277,7 @@ export function SalePage(props: SalePageProps) {
     const total = heldTotal(bill);
     void billSwitch.run({
       name: 'hold',
-      work: () => replaceCart(database, () => holdBill(database, bill)),
+      work: () => holdBill(database, bill),
       isDone: (held) => held.some(({ id }) => id === bill.id),
       onDone: (next) =>
         showCart(next, `พักบิล ${total === null ? '' : `${formatBaht(total)} `}แล้ว`, bill.id),
@@ -287,7 +287,7 @@ export function SalePage(props: SalePageProps) {
     const current = lines.length > 0 ? newHeldBill(cart) : null;
     void billSwitch.run({
       name: 'recall',
-      work: () => replaceCart(database, () => recallBill(database, id, current)),
+      work: () => recallBill(database, id, current),
       isDone: (held) => held.every((bill) => bill.id !== id),
       onDone: (next) => showCart(next, current ? 'พักบิลที่ทำอยู่แทนแล้ว' : null),
     });

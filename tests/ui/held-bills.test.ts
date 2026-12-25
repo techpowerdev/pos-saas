@@ -292,6 +292,38 @@ describe('แตะรัว', () => {
     expect(now.held).toHaveLength(1);
   });
 
+  it('แตะย้อนกลับซ้ำหลังพัก บิลไม่ถูกพักอีก', async () => {
+    await openSale();
+    await holdOne('โซดา', '12.00');
+    await tapAt(button('ย้อนกลับ'), 2);
+    await pay('12.00').waitFor();
+    await pauseTaps();
+    const { cart, held } = await saved();
+    expect([cart.lines.length, held.length]).toEqual([1, 0]);
+  });
+
+  it('แตะแถบบิลที่พักซ้ำตรงที่ปุ่มปิดขึ้นมา หน้าต่างยังเปิดอยู่', async () => {
+    // ความสูงนี้ทำให้ปุ่มปิดหน้าต่างอยู่ตรงแถบพอดี
+    await page.setViewportSize({ width: 360, height: 972 });
+    await openSale();
+    await seed([31, 32]);
+    const barBox = await bar(2).boundingBox();
+    await bar(2).click();
+    const close = await list().getByRole('button', { name: 'ปิด', exact: true }).boundingBox();
+    if (!barBox || !close) throw new Error('ไม่เห็นแถบหรือปุ่มปิด');
+    const x = close.x + close.width / 2;
+    const y = barBox.y + barBox.height / 2;
+    expect(y).toBeGreaterThan(close.y);
+    expect(y).toBeLessThan(close.y + close.height);
+    await page.keyboard.press('Escape');
+    await pauseTaps();
+    for (let tap = 0; tap < 2; tap += 1) {
+      await page.mouse.click(x, y);
+      await page.waitForTimeout(150);
+    }
+    expect(await list().count()).toBe(1);
+  });
+
   it('แตะสินค้าระหว่างที่ยังพักไม่เสร็จ ไม่ทำให้บิลซ้ำ', async () => {
     await openSale();
     await tile('โซดา').click();
@@ -354,36 +386,128 @@ describe('บันทึกไม่ได้', () => {
     expect([cart.lines.length, held.length]).toEqual([0, 1]);
   });
 
+  /** บันทึกครบแล้วแต่เบราว์เซอร์บอกว่าล้มหนึ่งครั้ง `blockReads` คืออ่านเพื่อตรวจก็ไม่ได้ จนกว่าจะเรียก `repairReply` */
+  const loseReply = (blockReads: boolean) =>
+    page.evaluate((isBlocked) => {
+      const store = IDBObjectStore.prototype;
+      const { put, get } = store;
+      Object.assign(globalThis, {
+        lostReplies: 0,
+        repairReply: () => Object.assign(store, { put, get }),
+      });
+      store.put = function (this: IDBObjectStore, ...args) {
+        const { transaction } = this;
+        if ((args[0] as { key?: string }).key === 'heldBills') {
+          store.put = put;
+          // Dexie ฟังผลทางนี้ ตัวดักใน addEventListener ทำงานหลัง จึงใช้ไม่ได้
+          transaction.oncomplete = () => {
+            Object.assign(globalThis, { lostReplies: 1 });
+            if (isBlocked) {
+              store.get = () => {
+                throw new DOMException('', 'UnknownError');
+              };
+            }
+            transaction.onabort?.(new Event('abort'));
+          };
+        }
+        return put.apply(this, args);
+      };
+    }, blockReads);
+  /** ตรวจด้วยว่าคำตอบหายจริง ไม่ใช่ผ่านเพราะไม่ได้ทำให้เสีย */
+  const repairReply = async () => {
+    const lost = await page.evaluate(() => {
+      const broken = globalThis as unknown as { lostReplies: number; repairReply(): void };
+      broken.repairReply();
+      return broken.lostReplies;
+    });
+    expect(lost).toBe(1);
+  };
+  const unsure = () => page.getByRole('dialog', { name: 'ยังไม่แน่ใจว่าบันทึกแล้ว' });
+  const namesOf = ({ cart, held }: { cart: Cart; held: HeldBill[] }) => ({
+    cart: cart.lines.map(({ name }) => name),
+    held: held.map(({ lines }) => lines.map(({ name }) => name)),
+  });
+  /** บิลบนจอเก็บลงเครื่องไม่ได้และรอลองใหม่ */
+  const leaveUnsaved = async (name: string) => {
+    await breakSaving();
+    await tile(name).click();
+    await page.getByText('ถ้าปิดแอปตอนนี้รายการจะหาย').filter({ visible: true }).waitFor();
+    await repairSaving();
+  };
+
   it('บันทึกสำเร็จแต่ได้คำตอบว่าล้ม จอแสดงผลที่สำเร็จ และแก้ต่อไม่ได้บิลซ้ำ', async () => {
     await openSale();
     await tile('โซดา').click();
     await pay('12.00').waitFor();
-    // พักใบเดียวกันจากนอกจอไปก่อน แล้วให้การเขียนจากจอล้ม
-    await page.evaluate(() => {
-      const { put } = IDBObjectStore.prototype;
-      let failed = false;
-      IDBObjectStore.prototype.put = function (...input) {
-        const row = input[0] as { key: string };
-        if (row.key !== 'cartDiscount' || failed) return put.apply(this, input);
-        const request = put.apply(this, input);
-        failed = true;
-        // Dexie ได้ยินว่าล้ม ทั้งที่เบราว์เซอร์บันทึกครบ
-        this.transaction.addEventListener(
-          'complete',
-          (event) => {
-            event.stopImmediatePropagation();
-            this.transaction.dispatchEvent(new Event('abort'));
-          },
-          { capture: true, once: true },
-        );
-        return request;
-      };
-    });
+    await loseReply(false);
     await button('พักบิล').click();
     await bar(1).waitFor();
     await page.getByText('บิลยังว่าง').waitFor();
-    const { cart, held } = await saved();
-    expect([cart.lines.length, held.length]).toEqual([0, 1]);
+    await repairReply();
+    expect(await dialogs().count()).toBe(0);
+    expect(namesOf(await saved())).toEqual({ cart: [], held: [['โซดา']] });
+  });
+
+  it.each([
+    ['พัก', 0],
+    ['พัก', 30_000],
+    ['เรียก', 0],
+    ['เรียก', 30_000],
+  ])('%sแล้วไม่รู้ผลขณะบิลรอเก็บซ้ำ รอ %i มิลลิวินาทีแล้วลองใหม่ บิลไม่หายไม่ซ้ำ', async (action, wait) => {
+    await page.clock.install();
+    await openSale();
+    if (action === 'เรียก') {
+      await tile('ปลาเส้น').click();
+      await button('พักบิล').click();
+      await bar(1).waitFor();
+      await page.clock.runFor(3000);
+    }
+    await leaveUnsaved('โซดา');
+    if (action === 'เรียก') await bar(1).click();
+    await loseReply(true);
+    if (action === 'เรียก')
+      await list()
+        .getByRole('button', { name: /^ขายบิลนี้ต่อ/ })
+        .click();
+    else await button('พักบิล').click();
+    await unsure().waitFor();
+    await repairReply();
+    const expected =
+      action === 'เรียก' ? { cart: ['ปลาเส้น'], held: [['โซดา']] } : { cart: [], held: [['โซดา']] };
+    await page.clock.runFor(wait);
+    expect(namesOf(await saved())).toEqual(expected);
+    await unsure().getByRole('button', { name: 'ลองใหม่' }).click();
+    await expect.poll(() => dialogs().count()).toBe(0);
+    await page.clock.runFor(30_000);
+    expect(namesOf(await saved())).toEqual(expected);
+    await pay(action === 'เรียก' ? '10.00' : '0.00').waitFor();
+    await bar(1).waitFor();
+  });
+
+  it('ไม่รู้ผลแล้วพบว่ายังไม่ได้พัก บิลบนจอกลับมาเก็บลงเครื่องเองต่อ', async () => {
+    await page.clock.install();
+    await openSale();
+    await breakSaving();
+    await tile('โซดา').click();
+    await page.getByText('ถ้าปิดแอปตอนนี้รายการจะหาย').filter({ visible: true }).waitFor();
+    await page.evaluate(() => {
+      const { get } = IDBObjectStore.prototype;
+      Object.assign(globalThis, {
+        repairReads: () => Object.assign(IDBObjectStore.prototype, { get }),
+      });
+      IDBObjectStore.prototype.get = () => {
+        throw new DOMException('', 'UnknownError');
+      };
+    });
+    await button('พักบิล').click();
+    await unsure().waitFor();
+    await page.evaluate(() => (globalThis as unknown as { repairReads(): void }).repairReads());
+    await unsure().getByRole('button', { name: 'ลองใหม่' }).click();
+    const failed = page.getByRole('dialog', { name: 'ยังไม่ได้พักบิล' });
+    await failed.getByRole('button', { name: 'ปิด', exact: true }).click();
+    await repairSaving();
+    await page.clock.runFor(30_000);
+    await expect.poll(async () => namesOf(await saved())).toEqual({ cart: ['โซดา'], held: [] });
   });
 
   it('ลบไม่ได้แล้วบิลยังอยู่และไม่มีประวัติ', async () => {
@@ -470,6 +594,7 @@ it.each([360, 1280])('จอ %i px ครบ 14 วันยังเรีย�
   await expectAccessible(page);
   await page.screenshot({ path: `test-results/ui/held-lock-${width}.png` });
   await bar(1).click();
+  await pauseTaps();
   await recall('31.00').click();
   await page.getByText('ปิดบิลนี้ได้ แต่เปิดบิลใหม่ไม่ได้').waitFor();
   expect((await saved()).cart.lines).toHaveLength(1);
