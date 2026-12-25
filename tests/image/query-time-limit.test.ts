@@ -1,14 +1,26 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import type { ShopTransaction } from '../../apps/api/src/platform/index.ts';
+import {
+  createAuthDatabase,
+  createBillingDatabase,
+  createDatabase,
+  type ShopTransaction,
+} from '../../apps/api/src/platform/index.ts';
 import { createHelpers, startApp } from './account-client.ts';
-import { connect } from './database.ts';
+import { connect, databaseUrl } from './database.ts';
 import { addProduct, admin, createTills, sale, saleCounts, send, sendOne } from './till.ts';
 
 const running = startApp();
-const { database, auth, billing } = running;
 const { openShop, enroll } = createHelpers(running);
 const { openTill } = createTills({ openShop, enroll });
-afterAll(running.close);
+
+// แยกจากของ `running` ไม่งั้นข้ออื่นที่รันพร้อมกันอาจหยิบการเชื่อมต่อที่กำลังตรวจไปใช้
+const database = createDatabase(databaseUrl('pos_app'), () => {});
+const reports = createDatabase(databaseUrl('pos_app'), () => {});
+const auth = createAuthDatabase(databaseUrl('pos_auth'), () => {});
+const billing = createBillingDatabase(databaseUrl('pos_billing'), () => {});
+afterAll(() =>
+  Promise.all([running, database, reports, auth, billing].map((item) => item.close())),
+);
 
 const CANCELED = { code: '57014' };
 const backendOf = async (tx: ShopTransaction) =>
@@ -68,7 +80,7 @@ describe.concurrent('คำสั่งที่นานเกิน 10 วิ�
 
   it('ของรายงานถูกยกเลิกเหมือนกัน', async () => {
     const { shopId } = await openShop();
-    const slow = database.withShopSnapshot(shopId, (tx) => tx.query('SELECT pg_sleep(20)'));
+    const slow = reports.withShopSnapshot(shopId, (tx) => tx.query('SELECT pg_sleep(20)'));
     await expect(slow).rejects.toMatchObject(CANCELED);
   });
 
