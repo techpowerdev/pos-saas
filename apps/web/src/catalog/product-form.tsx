@@ -62,6 +62,8 @@ type ProductFormProps = {
   onGroupChanged: (group: CatalogModifierGroup) => void;
   /** โหลดรายการและหมวดใหม่ เมื่อรู้ว่าที่มีอยู่เก่าแล้ว */
   reload: () => Promise<void>;
+  /** ชื่อหน้าที่ `onBack` พากลับไป */
+  backTo: string;
   onBack: () => void;
 };
 
@@ -173,7 +175,9 @@ export function ProductForm(props: ProductFormProps) {
 
   return (
     <>
-      <BackHeading onBack={props.onBack}>{props.product?.name ?? 'เพิ่มสินค้า'}</BackHeading>
+      <BackHeading backTo={props.backTo} onBack={props.onBack}>
+        {props.product?.name ?? 'เพิ่มสินค้า'}
+      </BackHeading>
       {offline && (
         <Notice icon="cloud">
           {readOnly

@@ -147,6 +147,121 @@ describe('นำเข้าสินค้า', () => {
     expect(await imports()).toEqual([]);
   });
 
+  const option = (name: string, priceSatang: number, isDefault = false) => ({
+    id: randomUUID(),
+    name,
+    priceSatang,
+    isDefault,
+    isAvailable: true,
+  });
+  const starterBatch = () => {
+    const size = {
+      id: randomUUID(),
+      name: 'ขนาด',
+      minSelect: 1,
+      maxSelect: 1,
+      modifiers: [option('ปกติ', 0, true), option('ใหญ่', 1000)],
+    };
+    const extra = {
+      id: randomUUID(),
+      name: 'เพิ่มเติม',
+      minSelect: 0,
+      maxSelect: 1,
+      modifiers: [option('เพิ่มช็อต', 1500)],
+    };
+    const drinks = { id: randomUUID(), name: 'กาแฟ' };
+    return {
+      ...batch(
+        [
+          product('ลาเต้', { categoryId: drinks.id, modifierGroupIds: [size.id, extra.id] }),
+          product('เอสเพรสโซ', { categoryId: drinks.id, modifierGroupIds: [extra.id] }),
+          product('บราวนี่'),
+        ],
+        [drinks],
+      ),
+      source: 'starter_menu',
+      modifierGroups: [size, extra],
+    };
+  };
+  const without = (rev: { rev: number }) => ({ ...rev, rev: undefined });
+
+  it('เมนูตัวอย่างเข้าพร้อมตัวเลือกตามลำดับ และประวัติบอกว่ามาจากไหน', async () => {
+    const mine = {
+      id: randomUUID(),
+      name: 'ขนาด',
+      minSelect: 0,
+      maxSelect: 1,
+      modifiers: [option('แก้วใหญ่', 2000)],
+    };
+    await owner.post('/v1/modifier-groups', mine);
+    const body = starterBatch();
+    expect(await send(body)).toMatchObject({ status: 201, body: { productCount: 3 } });
+
+    const saved = await catalog();
+    // กลุ่มเดิมของร้านชื่อเดียวกันไม่ถูกแตะ
+    expect(saved.modifierGroups.map(without)).toEqual(
+      [mine, ...body.modifierGroups].map((group) => ({ ...group, rev: undefined })),
+    );
+    const groupsOf = (name: string) =>
+      saved.products.find((item) => item.name === name)?.modifierGroupIds;
+    const [size, extra] = body.modifierGroups.map(({ id }) => id);
+    expect(groupsOf('ลาเต้')).toEqual([size, extra]);
+    expect(groupsOf('เอสเพรสโซ')).toEqual([extra]);
+    expect(groupsOf('บราวนี่')).toEqual([]);
+    expect(await imports()).toMatchObject([
+      {
+        after: {
+          source: 'starter_menu',
+          product_count: 3,
+          category_names: ['กาแฟ'],
+          modifier_group_names: ['ขนาด', 'เพิ่มเติม'],
+        },
+      },
+    ]);
+
+    const { device } = await enroll(owner, shop.registerId);
+    const pulled = (await device.get('/v1/sync/pull?from=0')).body;
+    expect(pulled.modifiers).toHaveLength(4);
+    expect(pulled.productModifierGroups).toHaveLength(3);
+  });
+
+  it('ส่งเมนูตัวอย่างชุดเดิมพร้อมกันหลายครั้ง ได้ชุดเดียว', async () => {
+    const body = starterBatch();
+    const replies = await Promise.all([1, 2, 3, 4].map(() => send(body, owner.copy())));
+    expect(replies.map(({ status }) => status)).toEqual([201, 201, 201, 201]);
+    const saved = await catalog();
+    expect([saved.products.length, saved.modifierGroups.length, saved.categories.length]).toEqual([
+      3, 2, 1,
+    ]);
+    expect(await imports()).toHaveLength(1);
+  });
+
+  it('กลุ่มตัวเลือกที่ใช้ไม่ได้ทำให้ไม่บันทึกอะไรเลย', async () => {
+    const other = await openShop();
+    const theirs = starterBatch();
+    await send(theirs, other.owner);
+    const empty = await catalog();
+    const [group] = theirs.modifierGroups;
+    for (const modifierGroupIds of [[randomUUID()], [group?.id]]) {
+      const reply = await send(batch([product('ก'), product('ข', { modifierGroupIds })]));
+      expect(reply).toMatchObject({ status: 409, body: { code: 'import_conflict' } });
+    }
+    const first = starterBatch();
+    await send(first);
+    // กลุ่มที่มีอยู่แล้วส่งมาเป็นกลุ่มใหม่ไม่ได้ และตัวเลือกย้ายกลุ่มไม่ได้
+    const again = starterBatch();
+    const reused = { ...again, modifierGroups: [...again.modifierGroups, first.modifierGroups[0]] };
+    reused.products = [product('ใหม่')];
+    expect((await send(reused)).body.code).toBe('import_conflict');
+    const moved = { ...starterBatch(), products: [product('ใหม่')], categories: [] };
+    const [target] = moved.modifierGroups;
+    if (target) target.modifiers = first.modifierGroups[0]?.modifiers ?? [];
+    expect((await send(moved)).status).toBe(400);
+    const now = await catalog();
+    expect([now.products.length, now.modifierGroups.length]).toEqual([3, 2]);
+    expect(empty.products).toEqual([]);
+  });
+
   it('ค่าที่ผิดแม้ตัวเดียว ไม่บันทึกอะไรเลย', async () => {
     for (const wrong of [
       { priceSatang: -1 },

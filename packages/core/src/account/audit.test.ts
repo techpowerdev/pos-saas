@@ -41,6 +41,23 @@ it('ตั้งเพดานได้เฉพาะตัวเลือก�
   expect(updateShopSettingsSchema.safeParse({ discountCapBp: 0, other: 1 }).success).toBe(false);
 });
 
+it('แก้ค่าร้านทีละช่องได้ แต่ต้องมีอย่างน้อยหนึ่งช่องและเป็นค่าที่มี', () => {
+  const accepts = (change: object) => updateShopSettingsSchema.safeParse(change).success;
+  expect(accepts({ businessType: 'retail' })).toBe(true);
+  expect(accepts({ usesQueue: false })).toBe(true);
+  expect(accepts({ businessType: 'cafe', usesQueue: true, discountCapBp: 0 })).toBe(true);
+  for (const wrong of [
+    {},
+    { businessType: 'restaurant' },
+    { businessType: '' },
+    { usesQueue: null },
+    { usesQueue: 'true' },
+    { name: 'ชื่อใหม่' },
+  ]) {
+    expect(accepts(wrong), JSON.stringify(wrong)).toBe(false);
+  }
+});
+
 it('ข้อมูลเข้าใช้ที่แอปรุ่นก่อนเก็บไว้ยังเปิดได้ และใช้เพดาน 10%', () => {
   const stored = {
     shop: { id, name: 'ร้าน', businessType: 'cafe' },

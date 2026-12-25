@@ -84,6 +84,31 @@ async function saveModifiers({ tx, shopId }: CatalogEdit, groupId: string, modif
   );
 }
 
+/** ต่อท้ายกลุ่มเดิมตามลำดับที่ให้มา */
+export async function addModifierGroups(
+  edit: CatalogEdit,
+  groups: readonly (ModifierGroupValues & { id: string })[],
+): Promise<void> {
+  if (groups.length === 0) return;
+  const { tx, shopId } = edit;
+  const { rows } = await tx.query<{ total: number; last: number }>(
+    `SELECT count(*) FILTER (WHERE archived_at IS NULL)::int AS total,
+            coalesce(max(sort_order), 0) AS last FROM pos.modifier_groups`,
+  );
+  const { total = 0, last = 0 } = rows[0] ?? {};
+  if (total + groups.length > MAX_MODIFIER_GROUPS) {
+    throw new AppError(409, 'catalog_full', `มีกลุ่มตัวเลือกได้ไม่เกิน ${MAX_MODIFIER_GROUPS} กลุ่ม`);
+  }
+  for (const [index, { id, name, minSelect, maxSelect, modifiers }] of groups.entries()) {
+    await tx.query(
+      `INSERT INTO pos.modifier_groups (shop_id, id, name, min_select, max_select, sort_order)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [shopId, id, name, minSelect, maxSelect, last + 1 + index],
+    );
+    await saveModifiers(edit, id, modifiers);
+  }
+}
+
 const forAudit = ({ name, minSelect, maxSelect, modifiers }: ModifierGroupValues) => ({
   name,
   min_select: minSelect,
@@ -106,24 +131,11 @@ export function registerModifierGroups(app: FastifyInstance, database: Database)
   app.post('/v1/modifier-groups', { config: { access: 'owner' } }, async (request, reply) => {
     const { id, ...values } = parse(createModifierGroupSchema, request.body);
     const group = await editCatalog(database, request, async (edit) => {
-      const { tx, shopId, record } = edit;
+      const { tx, record } = edit;
       const sent = await tx.query('SELECT 1 FROM pos.modifier_groups WHERE id = $1', [id]);
       if (sent.rowCount) return readGroup(tx, id);
 
-      const { rows } = await tx.query<{ total: number; next: number }>(
-        `SELECT count(*) FILTER (WHERE archived_at IS NULL)::int AS total,
-                coalesce(max(sort_order), 0) + 1 AS next FROM pos.modifier_groups`,
-      );
-      const { total = 0, next = 1 } = rows[0] ?? {};
-      if (total >= MAX_MODIFIER_GROUPS) {
-        throw new AppError(409, 'catalog_full', `มีกลุ่มตัวเลือกได้ไม่เกิน ${MAX_MODIFIER_GROUPS} กลุ่ม`);
-      }
-      await tx.query(
-        `INSERT INTO pos.modifier_groups (shop_id, id, name, min_select, max_select, sort_order)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [shopId, id, values.name, values.minSelect, values.maxSelect, next],
-      );
-      await saveModifiers(edit, id, values.modifiers);
+      await addModifierGroups(edit, [{ id, ...values }]);
       await record({ action: 'create', entity: 'modifier_group', id, after: forAudit(values) });
       return readGroup(tx, id);
     });

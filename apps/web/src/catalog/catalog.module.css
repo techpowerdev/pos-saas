@@ -353,6 +353,53 @@
   overflow-wrap: anywhere;
 }
 
+.starter {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.starterRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.pick {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 56px;
+  margin-left: -10px;
+}
+
+.pick > input {
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  accent-color: var(--brand);
+}
+
+.starterFields {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.starterFields > :first-child {
+  flex: 1 1 8rem;
+}
+
+.starterFields > :last-child {
+  flex: 0 1 5.5rem;
+}
+
 @media (min-width: 600px) {
   .tools > div {
     flex: 1 1 240px;

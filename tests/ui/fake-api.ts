@@ -23,6 +23,8 @@ import {
   type Register,
   type SalesReport,
   type ShopPromptpay,
+  type ShopSettings,
+  type ShopSetup,
   type Staff,
   type StockHistory,
   type StockKind,
@@ -33,6 +35,7 @@ import {
   updateCategorySchema,
   updateModifierGroupSchema,
   updateProductSchema,
+  updateShopSettingsSchema,
 } from '@pos/core';
 import type { BrowserContext, Route } from 'playwright';
 import { FakeMembership } from './fake-membership.ts';
@@ -94,6 +97,10 @@ export class FakeApi {
     { id: id(11), name: 'เจ้าของสมมติ', role: 'owner', pin: '482915' },
   ];
   discountCapBp = 1000;
+  businessType = 'cafe';
+  usesQueue: boolean | null = null;
+  /** ร้านในชุดทดสอบส่วนใหญ่ขายไปแล้ว หน้าเริ่มต้นจึงไม่ขึ้น */
+  hasSold = true;
   promptpay: ShopPromptpay['promptpay'] = null;
   readonly membership = new FakeMembership(id(90), () => this.shopName);
   auditLogs: AuditLog[] = [];
@@ -337,7 +344,7 @@ export class FakeApi {
       shop: {
         id: id(90),
         name: this.shopName,
-        businessType: 'cafe',
+        businessType: this.businessType,
         discountCapBp: this.discountCapBp,
       },
       register: { id: register.id, branchId: id(80), code: register.code, name: register.name },
@@ -478,6 +485,9 @@ export class FakeApi {
       const batch = productImportSchema.parse(body);
       if (!this.imports.has(batch.id)) {
         for (const category of batch.categories) categories.push({ ...category, rev: ++this.rev });
+        for (const group of batch.modifierGroups) {
+          this.catalog.modifierGroups.push({ ...group, rev: ++this.rev });
+        }
         for (const { openingMilli, ...values } of batch.products) {
           this.addProduct({ ...values, onHandMilli: openingMilli ?? 0 });
         }
@@ -586,10 +596,21 @@ export class FakeApi {
       const all = query.get('include_archived') === 'true';
       return { json: { staff: [...this.staff, ...(all ? archived : [])] } };
     }
-    if (path === 'GET /v1/shop/settings') return { json: { discountCapBp: this.discountCapBp } };
-    if (path === 'PATCH /v1/shop/settings') {
-      this.discountCapBp = Number(body.discountCapBp);
-      return { json: { discountCapBp: this.discountCapBp } };
+    if (path.endsWith(' /v1/shop/settings')) {
+      if (path.startsWith('PATCH')) Object.assign(this, updateShopSettingsSchema.parse(body));
+      const { discountCapBp, businessType, usesQueue } = this;
+      return { json: { discountCapBp, businessType, usesQueue } satisfies ShopSettings };
+    }
+    if (path === 'GET /v1/shop/setup') {
+      const setup: ShopSetup = {
+        businessType: this.businessType,
+        productCount: this.catalog.products.length,
+        hasDevice: this.registers.some(({ device }) => device !== null),
+        hasPromptpay: this.promptpay !== null,
+        staffCount: this.staff.length,
+        hasSold: this.hasSold,
+      };
+      return { json: setup };
     }
     if (path === 'GET /v1/shop/promptpay') return { json: { promptpay: this.promptpay } };
     if (path === 'GET /v1/reports/sales') {

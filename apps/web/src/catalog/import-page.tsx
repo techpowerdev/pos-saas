@@ -1,4 +1,4 @@
-import type { Catalog, ProductImport } from '@pos/core';
+import type { Catalog } from '@pos/core';
 import { MAX_PRODUCTS } from '@pos/core';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -12,7 +12,7 @@ import {
 } from '../platform/index.ts';
 import { BackHeading } from './back-heading.tsx';
 import styles from './catalog.module.css';
-import { type CatalogClient, type Connection, codeOf } from './connection.ts';
+import type { CatalogClient, Connection } from './connection.ts';
 import {
   assignColumn,
   type Columns,
@@ -38,7 +38,8 @@ import {
   readRows,
 } from './import-rows.ts';
 import templateUrl from './product-import-template.xlsx?url&no-inline';
-import { useTask } from './use-task.ts';
+import { UnknownResult } from './unknown-result.tsx';
+import { useImport } from './use-import.ts';
 
 type ImportPageProps = {
   catalog: Catalog;
@@ -48,16 +49,13 @@ type ImportPageProps = {
   onLeaveStateChange: (state: LeaveState) => void;
   /** โหลดรายการสินค้าล่าสุด */
   reload: () => Promise<void>;
+  /** ชื่อหน้าที่ `onBack` พากลับไป */
+  backTo: string;
   onBack: () => void;
 };
 
 type Source = { fileName: string; sheets: Sheet[] };
 type Mapping = { sheetIndex: number; headerIndex: number; columns: Columns };
-/** ชุดที่ส่งไปแล้วแต่ยังไม่รู้ผล ต้องส่งชุดเดิมซ้ำ และจอต้องตรงกับชุดนั้น */
-type Pending = { batch: ProductImport; check: ImportCheck };
-
-/** เซิร์ฟเวอร์ตอบแบบนี้เมื่อยังไม่ได้บันทึกชุดนี้แน่นอน */
-const NOT_SAVED = new Set(['import_conflict', 'catalog_full', 'bad_request']);
 const NONE = 'none';
 const count = (value: number) => value.toLocaleString('en');
 
@@ -72,16 +70,25 @@ function mappingOf(sheets: readonly Sheet[], sheetIndex: number, vatRegistered: 
 }
 
 export function ImportPage(props: ImportPageProps) {
-  const { catalog, offline, client, onLeaveStateChange, reload, onBack } = props;
+  const { catalog, offline, client, onLeaveStateChange, reload, backTo, onBack } = props;
   const [step, setStep] = useState<'file' | 'columns' | 'check'>('file');
   const [source, setSource] = useState<Source | null>(null);
   const [mapping, setMapping] = useState<Mapping>({ sheetIndex: 0, headerIndex: 0, columns: {} });
   const [edits, setEdits] = useState<ReadonlyMap<number, RowText>>(new Map());
   const [skipped, setSkipped] = useState<ReadonlySet<number>>(new Set());
   const [imported, setImported] = useState<ReadonlyMap<number, string>>(new Map());
-  const [pending, setPending] = useState<Pending | null>(null);
   const [editing, setEditing] = useState<{ number: number; text: RowText } | null>(null);
-  const { busy, error, setError, run } = useTask(props.messageOf);
+  const { busy, error, setError, run, pending, isUnknown, send } = useImport<ImportCheck>({
+    client,
+    messageOf: props.messageOf,
+    reload,
+    onSaved: ({ batch, shown }) => {
+      const added = shown.fresh.map(
+        ({ number }, index) => [number, batch.products[index]?.id ?? ''] as const,
+      );
+      setImported((now) => new Map([...now, ...added]));
+    },
+  });
 
   const sheet = source?.sheets[mapping.sheetIndex];
   const input = useMemo(
@@ -92,7 +99,7 @@ export function ImportPage(props: ImportPageProps) {
     () => (step === 'check' && input ? checkRows(input) : null),
     [step, input],
   );
-  const check = pending?.check ?? latest;
+  const check = pending?.shown ?? latest;
 
   // นำเข้าแล้วและไม่มีแถวไหนรอเข้าอีก จึงออกได้โดยไม่ต้องถาม
   const isDone = imported.size > 0 && check?.fresh.length === 0;
@@ -127,28 +134,6 @@ export function ImportPage(props: ImportPageProps) {
     setMapping(change);
   };
 
-  const send = (sending: Pending) => {
-    const wasUnknown = pending !== null;
-    setPending(sending);
-    run(async () => {
-      try {
-        await client.importProducts(sending.batch);
-      } catch (caught) {
-        const code = codeOf(caught);
-        const isUnknown = code === 'offline' || (wasUnknown && !NOT_SAVED.has(code ?? ''));
-        if (code === 'import_conflict' || code === 'catalog_full') await reload();
-        if (!isUnknown) setPending(null);
-        throw caught;
-      }
-      const added = sending.check.fresh.map(
-        ({ number }, index) => [number, sending.batch.products[index]?.id ?? ''] as const,
-      );
-      setImported((now) => new Map([...now, ...added]));
-      setPending(null);
-      await reload();
-    });
-  };
-
   if (step === 'file' || !source || !sheet) {
     return (
       <ChooseFile
@@ -160,6 +145,7 @@ export function ImportPage(props: ImportPageProps) {
           setError(null);
           setStep('columns');
         }}
+        backTo={backTo}
         onBack={onBack}
       />
     );
@@ -182,14 +168,13 @@ export function ImportPage(props: ImportPageProps) {
     );
   }
 
-  const isUnknown = pending !== null && !busy;
   const freshCount = check.fresh.length;
   // หลังส่งแล้วไม่รู้ผล ให้กดได้ทันที ไม่ต้องรอรอบถัดไปที่แอปรู้ว่าเน็ตกลับมา
   const canSend = isUnknown || (freshCount > 0 && !check.limitError && !busy && !offline);
   // เปลี่ยนไฟล์หรือคอลัมน์หลังนำเข้าแล้วไม่ได้ เพราะเลขแถวที่จำไว้เป็นของไฟล์นี้
   const back =
     imported.size > 0 || pending
-      ? { onBack }
+      ? { backTo, onBack }
       : {
           backTo: 'จับคู่',
           onBack: () => {
@@ -202,13 +187,7 @@ export function ImportPage(props: ImportPageProps) {
   return (
     <>
       <BackHeading {...back}>{isDone ? 'นำเข้าแล้ว' : 'ตรวจก่อนนำเข้า'}</BackHeading>
-      {isUnknown && (
-        <Notice tone="error" icon="cloud">
-          <strong>ยังไม่รู้ว่านำเข้าสำเร็จหรือไม่</strong>
-          <br />
-          เน็ตหลุดก่อนได้คำตอบ รายการยังอยู่ครบ กดอีกครั้งได้เลย สินค้าจะไม่ซ้ำ
-        </Notice>
-      )}
+      {isUnknown && <UnknownResult />}
       {offline && !isUnknown && (
         <Notice icon="cloud">ตอนนี้ไม่มีเน็ต ตรวจและแก้ต่อได้ กดนำเข้าได้เมื่อเน็ตกลับมา อย่าเพิ่งปิดหน้านี้</Notice>
       )}
@@ -268,7 +247,7 @@ export function ImportPage(props: ImportPageProps) {
         <div className={styles.save}>
           {isDone ? (
             <Button variant="next" onClick={onBack}>
-              ไปหน้าสินค้า
+              ไปหน้า{backTo}
             </Button>
           ) : (
             <>
@@ -277,7 +256,7 @@ export function ImportPage(props: ImportPageProps) {
                 variant="next"
                 disabled={!canSend}
                 onClick={() =>
-                  send(pending ?? { batch: buildImport(check, catalog.categories), check })
+                  send(pending ?? { batch: buildImport(check, catalog.categories), shown: check })
                 }
               >
                 {busy ? 'กำลังนำเข้า' : isUnknown ? 'ลองนำเข้าอีกครั้ง' : `นำเข้า ${count(freshCount)} ตัว`}
@@ -346,10 +325,12 @@ type ChooseFileProps = {
   fileName: string | null;
   onChoose: (file: File) => void;
   onContinue: () => void;
+  backTo: string;
   onBack: () => void;
 };
 
-function ChooseFile({ busy, error, fileName, onChoose, onContinue, onBack }: ChooseFileProps) {
+function ChooseFile(props: ChooseFileProps) {
+  const { busy, error, fileName, onChoose, onContinue, backTo, onBack } = props;
   const picker = useRef<HTMLInputElement>(null);
   const download = () => {
     const link = document.createElement('a');
@@ -359,7 +340,9 @@ function ChooseFile({ busy, error, fileName, onChoose, onContinue, onBack }: Cho
   };
   return (
     <>
-      <BackHeading onBack={onBack}>นำเข้าจาก Excel</BackHeading>
+      <BackHeading backTo={backTo} onBack={onBack}>
+        นำเข้าจาก Excel
+      </BackHeading>
       {error && <Notice tone="error">{error}</Notice>}
       <Card>
         <div className={styles.fields}>

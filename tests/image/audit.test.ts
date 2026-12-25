@@ -34,12 +34,12 @@ describe('เพดานส่วนลดของคนขาย', () => {
     const { device } = await enroll(owner, registerId);
     const capOnDevice = async () =>
       deviceProfileSchema.parse((await device.get('/v1/device')).body).shop.discountCapBp;
-    expect((await owner.get('/v1/shop/settings')).body).toEqual({ discountCapBp: 1000 });
+    expect((await owner.get('/v1/shop/settings')).body).toMatchObject({ discountCapBp: 1000 });
     expect(await capOnDevice()).toBe(1000);
 
     const { body } = await owner.patch('/v1/shop/settings', { discountCapBp: 0 });
-    expect(body).toEqual({ discountCapBp: 0 });
-    expect((await owner.get('/v1/shop/settings')).body).toEqual({ discountCapBp: 0 });
+    expect(body).toMatchObject({ discountCapBp: 0 });
+    expect((await owner.get('/v1/shop/settings')).body).toMatchObject({ discountCapBp: 0 });
     expect(await capOnDevice()).toBe(0);
     // ค่าเดิมซ้ำไม่ใช่การเปลี่ยน
     await owner.patch('/v1/shop/settings', { discountCapBp: 0 });
@@ -77,9 +77,9 @@ describe('เพดานส่วนลดของคนขาย', () => {
         `{"discount_cap_bp":${broken}}`,
       ]);
       expect((await device.get('/v1/device')).body.shop.discountCapBp).toBe(1000);
-      expect((await owner.get('/v1/shop/settings')).body).toEqual({ discountCapBp: 1000 });
+      expect((await owner.get('/v1/shop/settings')).body).toMatchObject({ discountCapBp: 1000 });
       const changed = await owner.patch('/v1/shop/settings', { discountCapBp: 500 });
-      expect(changed.body).toEqual({ discountCapBp: 500 });
+      expect(changed.body).toMatchObject({ discountCapBp: 500 });
     }
   });
 
@@ -91,7 +91,7 @@ describe('เพดานส่วนลดของคนขาย', () => {
     const { device } = await enroll(owner, registerId);
     const refused = await device.patch('/v1/shop/settings', { discountCapBp: 2000 });
     expect(refused.body.code).toBe('owner_required');
-    expect((await owner.get('/v1/shop/settings')).body).toEqual({ discountCapBp: 1000 });
+    expect((await owner.get('/v1/shop/settings')).body).toMatchObject({ discountCapBp: 1000 });
   });
 });
 
@@ -126,7 +126,7 @@ describe('พร้อมเพย์ของร้าน', () => {
     expect(await onDevice()).toEqual(next);
     expect((await owner.put(url, { promptpay: null })).body).toEqual({ promptpay: null });
     expect(await onDevice()).toBeNull();
-    expect((await owner.get('/v1/shop/settings')).body).toEqual({ discountCapBp: 500 });
+    expect((await owner.get('/v1/shop/settings')).body).toMatchObject({ discountCapBp: 500 });
 
     const rows = await sql(
       `SELECT actor_staff_id, before, after FROM pos.audit_logs

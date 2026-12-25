@@ -12,6 +12,7 @@ import { ownerOf, parse } from '../account/index.ts';
 import { AppError, type Database, type ShopTransaction } from '../platform/index.ts';
 import { addCategories, readCategories } from './categories.ts';
 import { type CatalogEdit, editCatalog } from './edit.ts';
+import { addModifierGroups, readModifierGroups } from './modifier-groups.ts';
 import { readProducts } from './products.ts';
 import { readBranchId } from './stock.ts';
 
@@ -47,7 +48,7 @@ async function readSent(
 /** รายการที่แอปตรวจไว้ต้องยังไม่ชนกับที่คนอื่นเพิ่มหรือเลิกใช้หลังจากนั้น */
 async function requireNoConflict(
   tx: ShopTransaction,
-  { categories, products }: ProductImport,
+  { categories, modifierGroups, products }: ProductImport,
 ): Promise<void> {
   const currentCategories = await readCategories(tx);
   const currentProducts = await readProducts(tx, null);
@@ -69,12 +70,21 @@ async function requireNoConflict(
     categories.map(({ id }) => id),
   ]);
   if (rowCount) throw conflict();
+  const { rowCount: knownGroups } = await tx.query(
+    'SELECT 1 FROM pos.modifier_groups WHERE id = ANY($1) LIMIT 1',
+    [modifierGroups.map(({ id }) => id)],
+  );
+  if (knownGroups) throw conflict();
 
   const usable = new Set([...currentCategories, ...categories].map(({ id }) => id.toLowerCase()));
+  const usableGroups = new Set(
+    [...(await readModifierGroups(tx)), ...modifierGroups].map(({ id }) => id),
+  );
   const matcher = createProductMatcher();
   for (const product of currentProducts) matcher.add(product);
   for (const product of products) {
     if (product.categoryId && !usable.has(product.categoryId.toLowerCase())) throw conflict();
+    if (product.modifierGroupIds.some((id) => !usableGroups.has(id))) throw conflict();
     if (matcher.find(product)) throw conflict();
   }
 }
@@ -107,6 +117,13 @@ async function saveProducts({ tx, shopId }: CatalogEdit, rows: string): Promise<
      WHERE "costSatang" IS NOT NULL`,
     [shopId, rows],
   );
+  await tx.query(
+    `INSERT INTO pos.product_modifier_groups (shop_id, product_id, group_id, sort_order)
+     SELECT $1, r.id, g.id, g.position
+     FROM jsonb_to_recordset($2::jsonb) AS r (id uuid, "modifierGroupIds" uuid[]),
+       unnest(r."modifierGroupIds") WITH ORDINALITY AS g (id, position)`,
+    [shopId, rows],
+  );
 }
 
 type Opening = { importId: string; branchId: string; staffId: string };
@@ -136,7 +153,7 @@ export function registerProductImport(app: FastifyInstance, database: Database):
     { config: { access: 'owner' }, bodyLimit: BODY_LIMIT_BYTES },
     async (request, reply) => {
       const sent = parse(productImportSchema, request.body);
-      const { id, categories, products } = sent;
+      const { id, source, categories, modifierGroups, products } = sent;
       const result = await editCatalog(database, request, async (edit): Promise<ImportResult> => {
         const { tx, record } = edit;
         const saved = await readSent(tx, sent);
@@ -145,6 +162,7 @@ export function registerProductImport(app: FastifyInstance, database: Database):
 
         const rows = JSON.stringify(products);
         await addCategories(edit, categories);
+        await addModifierGroups(edit, modifierGroups);
         await saveProducts(edit, rows);
         const branchId = await readBranchId(tx, request);
         const { staffId } = ownerOf(request);
@@ -154,8 +172,10 @@ export function registerProductImport(app: FastifyInstance, database: Database):
           entity: 'product',
           id,
           after: {
+            source,
             product_count: products.length,
             category_names: categories.map(({ name }) => name),
+            modifier_group_names: modifierGroups.map(({ name }) => name),
             opening_count: products.filter(({ openingMilli }) => openingMilli).length,
           },
         });

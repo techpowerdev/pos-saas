@@ -1,5 +1,6 @@
 import type { DeviceProfile } from '@pos/core';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import type { CatalogStart } from '../catalog/index.ts';
 import { Button, Notice, useLeaveGuard } from '../platform/index.ts';
 import { SaleScreen, type Seller as SaleSeller } from '../selling/index.ts';
 import { ShiftScreen } from '../shift-report/index.ts';
@@ -22,9 +23,12 @@ import { PromptpayPage } from './promptpay-page.tsx';
 import { QuarantineTab, useQuarantineCount } from './quarantine-tab.tsx';
 import { ReportTab } from './report-tab.tsx';
 import { Screen } from './screen.tsx';
+import { SetupPage } from './setup-page.tsx';
+import { ShopPage } from './shop-page.tsx';
 import { StaffPage } from './staff-page.tsx';
 import { ROLE_NAMES } from './texts.ts';
 import { useDeviceDatabase } from './use-device-database.ts';
+import { useShopSetup } from './use-shop-setup.ts';
 
 type OwnShop = { id: string; name: string };
 type View =
@@ -394,6 +398,7 @@ type OwnerPagesProps = {
 };
 
 type Tab =
+  | 'start'
   | 'sale'
   | 'catalog'
   | 'shift'
@@ -401,15 +406,21 @@ type Tab =
   | 'devices'
   | 'staff'
   | 'promptpay'
+  | 'shop'
   | 'quarantine'
   | 'membership';
 
 function OwnerPages(props: OwnerPagesProps) {
   const { title, detail, currentDeviceId, onEnded, onStaffChanged, online } = props;
-  const [tab, setTab] = useState<Tab>(props.firstTab ?? (online ? 'devices' : 'sale'));
+  const [chosen, setTab] = useState<Tab>(props.firstTab ?? (online ? 'start' : 'sale'));
+  const { isNew, setup, error, load } = useShopSetup(online, chosen, onEnded);
+  const tab = chosen === 'start' && isNew === false ? 'devices' : chosen;
+  /** วิธีเพิ่มสินค้าที่เลือกจากหน้าเริ่มต้น */
+  const [catalogStart, setCatalogStart] = useState<CatalogStart | undefined>();
   const { leave, onLeaveStateChange, leaveDialog } = useLeaveGuard();
   const { count, setCount } = useQuarantineCount(online);
   const tabs: [Tab, string][] = [
+    ...(isNew ? [['start', 'เริ่มต้น'] satisfies [Tab, string]] : []),
     // เครื่องของเจ้าของที่ไม่ได้จับคู่ไม่มีฐานข้อมูลให้ขาย
     ...(currentDeviceId ? [['sale', 'ขาย'] satisfies [Tab, string]] : []),
     ['catalog', 'สินค้า'],
@@ -420,6 +431,7 @@ function OwnerPages(props: OwnerPagesProps) {
           ['devices', 'เครื่องขาย'],
           ['staff', 'พนักงาน'],
           ['promptpay', 'พร้อมเพย์'],
+          ['shop', 'ร้าน'],
           ['quarantine', count > 0 ? `บิลที่ต้องตรวจ (${count})` : 'บิลที่ต้องตรวจ'],
         ] satisfies [Tab, string][])
       : []),
@@ -442,12 +454,31 @@ function OwnerPages(props: OwnerPagesProps) {
             label="เมนูเจ้าของ"
             tabs={tabs}
             current={tab}
-            onSelect={(id) => leave(() => setTab(id))}
+            onSelect={(id) =>
+              leave(() => {
+                setCatalogStart(undefined);
+                setTab(id);
+              })
+            }
           />
           {online && tab !== 'sale' && tab !== 'membership' && <RenewReminder onRenew={renew} />}
         </>
       }
     >
+      {tab === 'start' && isNew === null && <p role="status">กำลังเปิดหน้าร้าน</p>}
+      {tab === 'start' && isNew && (
+        <SetupPage
+          setup={setup}
+          error={error}
+          onRetry={load}
+          canSell={props.sellerId !== null}
+          onAddProducts={(start) => {
+            setCatalogStart(start);
+            setTab('catalog');
+          }}
+          onOpen={setTab}
+        />
+      )}
       {tab === 'sale' && props.sellerId && (
         <DeviceSale
           seller={{ id: props.sellerId, role: 'owner', discountCapBp: props.discountCapBp }}
@@ -463,6 +494,11 @@ function OwnerPages(props: OwnerPagesProps) {
           onEnded={onEnded}
           onLeaveStateChange={onLeaveStateChange}
           leave={leave}
+          start={catalogStart}
+          onStartClosed={() => {
+            setCatalogStart(undefined);
+            setTab('start');
+          }}
         />
       )}
       {tab === 'report' && <ReportTab onEnded={onEnded} />}
@@ -471,6 +507,7 @@ function OwnerPages(props: OwnerPagesProps) {
       )}
       {tab === 'staff' && <StaffPage onEnded={onEnded} onChanged={onStaffChanged} />}
       {tab === 'promptpay' && <PromptpayPage onEnded={onEnded} />}
+      {tab === 'shop' && <ShopPage onEnded={onEnded} onChanged={onStaffChanged} />}
       {tab === 'membership' && online && <MembershipPage onEnded={onEnded} />}
       {tab === 'membership' && !online && props.onSignInToRenew && (
         <OfflineMembershipPage onSignIn={props.onSignInToRenew} />
