@@ -127,7 +127,9 @@ const addressOf = ({ vat }: CreateShop) => (vat.registered ? vat.address : null)
 
 /** ข้อมูลภาษีแก้ย้อนไม่ได้ จึงเพิ่มแถวเฉพาะเมื่อค่าเปลี่ยน ถ้าวันเริ่มใช้ตรงกันให้ถือแถวที่ id มากกว่า */
 async function addTaxProfile(tx: ShopTransaction, shopId: string, { vat }: CreateShop) {
-  const details = vat.registered ? vat : { legalName: null, taxId: null, address: null };
+  const details = vat.registered
+    ? vat
+    : { legalName: null, taxId: vat.taxId ?? null, address: null };
   await tx.query(
     `INSERT INTO pos.shop_tax_profiles
        (shop_id, id, effective_from, vat_registered, legal_name, tax_id, address)
