@@ -103,6 +103,20 @@ describe('เลขผู้เสียภาษีของร้านที�
     }
   });
 
+  it('แก้เลขพร้อมกับแก้พนักงาน ไม่รอกันเองจนล้ม', async () => {
+    const { owner } = await openShop();
+    const { body: person } = await owner.post('/v1/staff', { name: 'ฝน', pin: '4829' });
+    for (let round = 0; round < 15; round += 1) {
+      const replies = await Promise.all([
+        owner.copy().put(url, { taxId: round % 2 ? first : second }),
+        ...['ก', 'ข', 'ค'].map((name) =>
+          owner.copy().patch(`/v1/staff/${person.id}`, { name: `${name}${round}` }),
+        ),
+      ]);
+      expect(replies.map(({ status }) => status)).toEqual([200, 200, 200, 200]);
+    }
+  });
+
   it('แถวใหม่ใหม่กว่าแถวเดิมเสมอ แม้นาฬิกาเซิร์ฟเวอร์ถอยหลัง', async () => {
     const { owner, shopId } = await openShop();
     await admin(

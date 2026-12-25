@@ -32,7 +32,8 @@ export function registerTaxProfile(app: FastifyInstance, { database }: AccountDe
     const { taxId } = parse(updateTaxProfileSchema, request.body);
     const { shopId, staffId } = ownerOf(request);
     return database.withShop(shopId, async (tx): Promise<ShopTaxProfile> => {
-      await tx.query('SELECT 1 FROM pos.shops WHERE id = $1 FOR UPDATE', [shopId]);
+      // FOR UPDATE ชนกับงานอื่นที่เขียนประวัติ ซึ่งล็อกแถวร้านผ่าน foreign key แล้วรอกันเองได้
+      await tx.query('SELECT 1 FROM pos.shops WHERE id = $1 FOR NO KEY UPDATE', [shopId]);
       const before = await currentProfile(tx);
       if (before.vatRegistered) {
         throw new AppError(409, 'vat_registered', 'ร้านที่จด VAT แก้เลขจากหน้านี้ไม่ได้');

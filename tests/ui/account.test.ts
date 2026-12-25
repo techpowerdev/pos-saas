@@ -839,6 +839,91 @@ describe('เลขผู้เสียภาษีบนใบเสร็จ'
   });
 });
 
+describe('เอาเลขผู้เสียภาษีออก', () => {
+  const openShopTab = async (method: 'otp' | 'pin') => {
+    api.taxProfile = { vatRegistered: false, taxId: '1234567890121' };
+    if (method === 'otp') {
+      api.signInAs('otp');
+      await open();
+    } else {
+      await openEnrolled();
+      await typePin('482915');
+    }
+    await button('ร้าน').click();
+    await button('เอาเลขออก').waitFor();
+  };
+  const dialog = () => page.getByRole('dialog', { name: 'เอาเลขผู้เสียภาษีออก' });
+
+  it.each([
+    [412, 915],
+    [600, 800],
+  ])('จอ %i×%i แตะซ้ำเร็ว ๆ แค่เปิดหน้าต่าง ไม่เอาเลขออก', async (width, height) => {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openShopTab('otp');
+    const box = await button('เอาเลขออก').boundingBox();
+    if (!box) throw new Error('ไม่เห็นปุ่ม');
+    await button('เอาเลขออก').click();
+    const confirm = await dialog().getByRole('button', { name: 'เอาเลขออก' }).boundingBox();
+    if (!confirm) throw new Error('ไม่เห็นปุ่มยืนยัน');
+    const top = Math.max(box.y, confirm.y);
+    const bottom = Math.min(box.y + box.height, confirm.y + confirm.height);
+    expect(bottom, 'ปุ่มต้องทับกัน ไม่งั้นข้อนี้ไม่ได้ทดสอบอะไร').toBeGreaterThan(top);
+    await dialog().getByRole('button', { name: 'ปิด' }).click();
+    await button('เอาเลขออก').waitFor();
+    await page.waitForTimeout(550);
+
+    // จุดในปุ่มเดิมที่ปุ่มยืนยันขึ้นมาทับ
+    const [x, y] = [box.x + box.width / 2, (top + bottom) / 2];
+    await page.mouse.click(x, y);
+    await dialog().waitFor();
+    await page.waitForTimeout(80);
+    await page.mouse.click(x, y, { clickCount: 2 });
+    await page.waitForTimeout(300);
+    expect(api.calls).not.toContain('PUT /v1/shop/tax-profile');
+    await dialog().waitFor();
+    await page.waitForTimeout(550);
+    await dialog().getByRole('button', { name: 'เอาเลขออก' }).click();
+    await page.getByText('ใบเสร็จยังไม่มีเลขผู้เสียภาษี').waitFor();
+  });
+
+  it('ปิดหน้าต่างก่อนเซิร์ฟเวอร์ตอบ การ์ดยังอยู่และเลขไม่เปลี่ยน', async () => {
+    await openShopTab('pin');
+    let reply = () => {};
+    const until = new Promise<void>((resolve) => {
+      reply = resolve;
+    });
+    api.slowReply = { to: 'PUT /v1/shop/tax-profile', until };
+    await button('เอาเลขออก').click();
+    await page.waitForTimeout(550);
+    await dialog().getByRole('button', { name: 'เอาเลขออก' }).click();
+    await dialog().getByRole('button', { name: 'ปิด' }).click();
+    reply();
+    await heading('ยืนยันว่าเป็นเจ้าของ').waitFor();
+    await page.getByRole('dialog').getByRole('button', { name: 'ปิด' }).click();
+    await page.getByText('1234567890121', { exact: true }).waitFor();
+    expect(api.taxProfile.taxId).toBe('1234567890121');
+  });
+
+  it('ปิดหน้าต่างแล้วเน็ตหลุด บอกข้อผิดพลาดและโหลดค่าจริงได้', async () => {
+    await openShopTab('otp');
+    let reply = () => {};
+    const until = new Promise<void>((resolve) => {
+      reply = resolve;
+    });
+    api.slowReply = { to: 'PUT /v1/shop/tax-profile', until };
+    api.loseReplyTo = 'PUT /v1/shop/tax-profile';
+    await button('เอาเลขออก').click();
+    await page.waitForTimeout(550);
+    await dialog().getByRole('button', { name: 'เอาเลขออก' }).click();
+    await dialog().getByRole('button', { name: 'ปิด' }).click();
+    reply();
+    await alert().waitFor();
+    await button('ลองใหม่').click();
+    await page.getByText('ใบเสร็จยังไม่มีเลขผู้เสียภาษี').waitFor();
+  });
+});
+
 it.each(
   [360, 600, 1280].flatMap((width) =>
     (['normal', 'large'] as const).map((size) => ({ width, size })),

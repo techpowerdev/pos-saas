@@ -1,6 +1,6 @@
 import { type ShopTaxProfile, updateTaxProfileSchema } from '@pos/core';
 import { useEffect, useState } from 'react';
-import { Button, Card, Dialog, Notice } from '../platform/index.ts';
+import { Button, Card, Dialog, ignoreRepeatTap, Notice } from '../platform/index.ts';
 import { syncNow } from '../sync/index.ts';
 import styles from './account.module.css';
 import { api } from './api.ts';
@@ -30,6 +30,8 @@ export function TaxProfileCard({ onEnded }: { onEnded: () => void }) {
   /** เซิร์ฟเวอร์อาจบันทึกแล้วแต่คำตอบหาย จึงโหลดใหม่แทนการแสดงค่าที่จำไว้ */
   const cancel = () => {
     setOpen(null);
+    // คำขอที่ส่งไปแล้วยังไม่จบ ผลหรือข้อผิดพลาดของมันจะขึ้นบนการ์ดเอง
+    if (busy) return;
     setProfile(null);
     load();
   };
@@ -67,12 +69,26 @@ export function TaxProfileCard({ onEnded }: { onEnded: () => void }) {
                   <Button disabled={busy} onClick={() => setOpen('edit')}>
                     เปลี่ยน
                   </Button>
-                  <Button variant="danger" disabled={busy} onClick={() => setOpen('remove')}>
+                  <Button
+                    variant="danger"
+                    disabled={busy}
+                    onClick={({ nativeEvent }) => {
+                      // ปุ่มยืนยันในหน้าต่างอาจขึ้นมาทับปุ่มนี้พอดี
+                      ignoreRepeatTap(nativeEvent);
+                      setOpen('remove');
+                    }}
+                  >
                     เอาเลขออก
                   </Button>
                 </div>
               )}
             </div>
+          )}
+          {error && !open && !isEditing && (
+            <>
+              <Notice tone="error">{error}</Notice>
+              <Button onClick={load}>ลองใหม่</Button>
+            </>
           )}
           {isEditing && <TaxIdForm busy={busy} error={error} onSubmit={save} />}
           {open === 'edit' && (
