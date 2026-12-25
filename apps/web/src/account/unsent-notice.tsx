@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Button, Notice } from '../platform/index.ts';
-import { syncNow, useHeldBills, useSyncStatus } from '../sync/index.ts';
+import { syncNow, useHeldBills, useOpenShift, useSyncStatus } from '../sync/index.ts';
 import { ApiError } from './api.ts';
 import { useTask } from './screen.tsx';
 import { useDeviceDatabase } from './use-device-database.ts';
@@ -40,10 +40,22 @@ function HeldNotice() {
   );
 }
 
+/** กะเป็นของเครื่อง จับคู่ใหม่แล้วได้เครื่องใหม่ จึงกลับมาปิดกะเดิมไม่ได้ */
+function OpenShiftNotice() {
+  const shift = useOpenShift(useDeviceDatabase().database);
+  if (!shift) return null;
+  return (
+    <Notice tone="error">
+      กะในเครื่องนี้ยังไม่ปิด ถ้าจับคู่ใหม่ตอนนี้จะปิดกะเดิมไม่ได้อีก ถ้ายังใช้เครื่องนี้ได้ควรนับเงินและปิดกะก่อน
+    </Notice>
+  );
+}
+
 /** วางไว้ทุกที่ที่จับคู่เครื่องนี้ใหม่ได้ */
 export const UnsentBeforePairing = () => (
   <>
     <HeldNotice />
+    <OpenShiftNotice />
     <UnsentNotice>
       ถ้าจับคู่ใหม่ตอนนี้ รายการเหล่านี้จะยังอยู่ในเครื่อง แต่แอปส่งให้เองไม่ได้อีก ควรส่งให้ครบก่อน
     </UnsentNotice>

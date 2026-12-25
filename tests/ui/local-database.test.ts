@@ -2,6 +2,7 @@ import { mkdtemp, readdir, readFile, rm, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { shiftCloseSchema } from '@pos/core';
 import { type BrowserContext, chromium, type Page } from 'playwright';
 import { build, type PreviewServer, preview } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1467,6 +1468,231 @@ describe('ปิดบิล', () => {
       new Set(['R01A-000001']),
     );
     expect((await snapshot()).operations).toEqual([[request.opId, 1]]);
+  });
+});
+
+describe('ปิดกะ', () => {
+  const request = {
+    opId: '00000000-0000-4000-8000-0000000000c1',
+    closedBy: '00000000-0000-4000-8000-000000000012',
+    closedAt: '2026-12-25T11:00:00.000Z',
+    countedSatang: 50_000,
+    expectedSatang: 51_000,
+    reason: 'wrong_change' as const,
+  };
+  type Request = typeof request & { shiftId: string };
+
+  /** เปิดกะ 500 บาท ขายเงินสด 10 บาท แล้วยืนยันยอดที่นับ */
+  const prepare = (opId = request.opId): Promise<Request> =>
+    page.evaluate(
+      async ([base, id]) => {
+        const s = storageTest;
+        const database = await s.openCurrentDevice();
+        if (!database) throw new Error('ยังไม่ได้จับคู่');
+        if (!(await s.readPullProgress(database)).complete) {
+          const [first] = s.catalogPages(1, 1);
+          if (first) await s.applyPull(database, { ...first, registers: [s.testRegister('01')] });
+        }
+        const at = '2026-12-25T03:00:00.000Z';
+        const { closedBy } = base;
+        const opening = { openedBy: closedBy, openedAt: at, openingFloatSatang: 50_000 };
+        const shift = (await s.readShift(database)) ?? (await s.openShift(database, opening));
+        if ((await database.operations.toCollection().last())?.type === 'shift.open') {
+          await s.closeBill(database, {
+            opId: crypto.randomUUID(),
+            orderId: crypto.randomUUID(),
+            documentId: crypto.randomUUID(),
+            soldAt: at,
+            staffId: closedBy,
+            cart: { ...s.EMPTY_CART, lines: [s.testCartLine(1)] },
+            payments: [{ method: 'cash', amountSatang: 1000, tenderedSatang: 2000, paidAt: at }],
+            totalSatang: 1000,
+            discountApprovedBy: null,
+          });
+        }
+        const count = { id: crypto.randomUUID(), shiftId: shift.id, countedSatang: 50_000 };
+        await s.confirmCount(database, count);
+        return { ...base, opId: id, shiftId: shift.id };
+      },
+      [request, opId] as const,
+    );
+  const snapshot = () =>
+    page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      const rows = await database.state.toArray();
+      const operations = await database.operations.toArray();
+      return {
+        state: Object.fromEntries(rows.map(({ key, value }) => [key, value])),
+        closings: operations.filter(({ type }) => type === 'shift.close'),
+      };
+    });
+  const close = (target: Page, closing: Request) =>
+    target.evaluate(async (item) => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      return storageTest.closeShift(database, item).then(
+        () => 'closed',
+        (error) => error.code as string,
+      );
+    }, closing);
+
+  it('บังคับปิดเบราว์เซอร์ระหว่างปิดกะ 20 ครั้ง กะยังเปิดครบหรือปิดพร้อมงานเดียว', async () => {
+    let closedCount = 0;
+    for (let round = 1; round <= 20; round += 1) {
+      const closing = await prepare(`00000000-0000-4000-8000-${String(round).padStart(12, '0')}`);
+      const pid = await browserProcess();
+      const gone = context.waitForEvent('close');
+      const working = close(page, closing).catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, (round - 1) * 2));
+      process.kill(pid, 'SIGKILL');
+      await Promise.all([gone, working]);
+      await openBrowser();
+
+      const { state, closings } = await snapshot();
+      const isClosed = closings.length > closedCount;
+      if (isClosed) closedCount += 1;
+      expect(closings).toHaveLength(closedCount);
+      if (isClosed) {
+        expect(closings.at(-1)).toMatchObject({ opId: closing.opId, entityId: closing.shiftId });
+        expect([state.shift, state.shiftCount]).toEqual([undefined, undefined]);
+      } else {
+        expect(state).toMatchObject({
+          shift: { id: closing.shiftId },
+          shiftCount: { shiftId: closing.shiftId, firstCountedSatang: 50_000 },
+        });
+      }
+    }
+  }, 120_000);
+
+  it('บันทึกล้มที่ขั้นใดก็ตามไม่มีส่วนใดเปลี่ยน แล้วสั่งซ้ำได้การปิดกะเดียว', async () => {
+    const closing = await prepare();
+    const before = await snapshot();
+    const closeWithFault = (failAt: number, isAbort: boolean) =>
+      page.evaluate(
+        async ([item, step, abort]) => {
+          const database = await storageTest.openCurrentDevice();
+          if (!database) throw new Error('ยังไม่ได้จับคู่');
+          const store = IDBObjectStore.prototype;
+          const names = ['put', 'add', 'delete'] as const;
+          const originals = names.map((name) => [name, store[name]] as const);
+          let writes = 0;
+          for (const [name, original] of originals) {
+            Object.assign(store, {
+              [name](this: IDBObjectStore, ...args: unknown[]) {
+                writes += 1;
+                if (writes === step && !abort) throw new DOMException('', 'QuotaExceededError');
+                const result: IDBRequest = Reflect.apply(original, this, args);
+                if (writes === step) {
+                  result.addEventListener('success', () => this.transaction.abort());
+                }
+                return result;
+              },
+            });
+          }
+          const code = await storageTest.closeShift(database, item).then(
+            () => 'closed',
+            (error) => error.code as string,
+          );
+          for (const [name, original] of originals) Object.assign(store, { [name]: original });
+          return { code, writes };
+        },
+        [closing, failAt, isAbort] as const,
+      );
+
+    // ลำดับงาน งาน และลบ 2 แถว
+    const steps = 4;
+    for (const step of upTo(steps)) {
+      for (const isAbort of [false, true]) {
+        const { code } = await closeWithFault(step, isAbort);
+        expect(code).toBe(isAbort ? 'storage_failed' : 'storage_full');
+        expect(await snapshot()).toEqual(before);
+      }
+    }
+    expect(await closeWithFault(0, false)).toEqual({ code: 'closed', writes: steps });
+    expect(await closeWithFault(0, false)).toEqual({ code: 'closed', writes: 0 });
+    const { state, closings } = await snapshot();
+    expect(closings).toHaveLength(1);
+    const { opId: _opId, shiftId: _shiftId, ...content } = closing;
+    expect(shiftCloseSchema.parse(closings[0]?.payload)).toEqual({
+      ...content,
+      countTimes: 1,
+      firstCountedSatang: 50_000,
+      firstExpectedSatang: 51_000,
+    });
+    expect(state.shift).toBeUndefined();
+  });
+
+  it('สองแท็บสั่งปิดพร้อมกันได้การปิดกะเดียว', async () => {
+    const closing = await prepare();
+    const other = await openPage();
+    const results = await Promise.all([
+      close(page, closing),
+      close(other, { ...closing, opId: '00000000-0000-4000-8000-0000000000c2' }),
+      close(page, closing),
+    ]);
+    expect(results).toContain('closed');
+    expect((await snapshot()).closings).toHaveLength(1);
+  });
+
+  it('ไม่ปิดเมื่อยังไม่นับ ยอดเปลี่ยน มีบิลค้าง หรือเป็นกะอื่น', async () => {
+    const closing = await prepare();
+    expect(await close(page, { ...closing, expectedSatang: 1 })).toBe('amount_changed');
+    expect(await close(page, { ...closing, shiftId: closing.opId })).toBe('no_shift');
+    const write = (change: 'cart' | 'held' | 'count') =>
+      page.evaluate(async (what) => {
+        const s = storageTest;
+        const database = await s.openCurrentDevice();
+        if (!database) throw new Error('ยังไม่ได้จับคู่');
+        const lines = [s.testCartLine(1)];
+        if (what === 'count') return void (await database.state.delete('shiftCount'));
+        if (what === 'cart') return s.saveCart(database, { ...s.EMPTY_CART, lines });
+        const heldAt = new Date().toISOString();
+        return s.holdBill(database, { ...s.EMPTY_CART, lines, id: 'one', heldAt });
+      }, change);
+    await write('cart');
+    expect(await close(page, closing)).toBe('bills_left');
+    await write('held');
+    expect(await close(page, closing)).toBe('bills_left');
+    await page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      await database?.state.delete('heldBills');
+    });
+    await write('count');
+    expect(await close(page, closing)).toBe('amount_changed');
+    expect((await snapshot()).closings).toHaveLength(0);
+  });
+
+  it('นับใหม่เก็บผลครั้งแรกไว้ และสั่งซ้ำด้วยรหัสเดิมไม่นับเพิ่ม', async () => {
+    const { shiftId } = await prepare();
+    const counts = await page.evaluate(async (id) => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      const again = { id: 'again', shiftId: id, countedSatang: 51_000 };
+      const first = await storageTest.confirmCount(database, again);
+      const repeated = await storageTest.confirmCount(database, again);
+      return [first.count, repeated.count];
+    }, shiftId);
+    for (const count of counts) {
+      expect(count).toMatchObject({
+        countTimes: 2,
+        firstCountedSatang: 50_000,
+        firstExpectedSatang: 51_000,
+      });
+    }
+  });
+
+  it('บิลในเครื่องที่อ่านไม่ได้ทำให้หยุด ไม่เดายอด', async () => {
+    const closing = await prepare();
+    await page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      await database?.operations
+        .where('seq')
+        .equals(2)
+        .modify({ payload: { broken: true } });
+    });
+    expect(await close(page, closing)).toBe('invalid_data');
+    expect((await snapshot()).closings).toHaveLength(0);
   });
 });
 

@@ -11,8 +11,12 @@ export {
   pushRequestSchema,
   pushResponseSchema,
   pushResultSchema,
+  SHIFT_DIFFERENCE_REASONS,
+  type ShiftClose,
+  type ShiftDifferenceReason,
   type ShiftOpen,
   type SyncErrorCode,
+  shiftCloseSchema,
   shiftOpenSchema,
   syncErrorCodeSchema,
 } from './push.ts';

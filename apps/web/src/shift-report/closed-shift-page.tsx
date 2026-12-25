@@ -1,0 +1,88 @@
+import type { PaymentAmount } from '@pos/core';
+import { Button, Card, formatBaht } from '../platform/index.ts';
+import { METHOD_NAMES } from '../selling/index.ts';
+import { type ClosedShift, timeText } from '../sync/index.ts';
+import { CashLines, differenceOf, Line, REASON_LABELS } from './cash-lines.tsx';
+import styles from './shift.module.css';
+
+const OTHER_METHODS = [
+  'promptpay',
+  'transfer',
+  'card',
+] as const satisfies PaymentAmount['method'][];
+
+type ClosedShiftPageProps = { closed: ClosedShift; onOpenNew: () => void };
+
+/** สรุปของกะที่บันทึกแล้ว ใช้ข้อมูลในเครื่องเท่านั้น */
+export function ClosedShiftPage({ closed, onOpenNew }: ClosedShiftPageProps) {
+  const { opened, closing, report } = closed;
+  const { sales, approvals } = report;
+  const now = new Date().toISOString();
+  const difference = differenceOf(closing);
+  const by = (name: string | null) => (name ? ` โดย ${name}` : '');
+  return (
+    <div className={styles.page}>
+      <div role="status">
+        <h1>ปิดกะแล้ว</h1>
+        <p className={styles.detail}>
+          เปิด {timeText(opened.openedAt, now)}
+          {by(opened.byName)}
+          <br />
+          ปิด {timeText(closing.closedAt, now)}
+          {by(closing.byName)}
+        </p>
+      </div>
+      <Card>
+        <h2>เงินสดในลิ้นชัก</h2>
+        <CashLines
+          report={report}
+          countedSatang={closing.countedSatang}
+          expectedSatang={closing.expectedSatang}
+        />
+        <dl className={styles.lines}>
+          <Line
+            label={`${difference.label}${closing.reason ? ` (${REASON_LABELS[closing.reason]})` : ''}`}
+            value={difference.value}
+            tone={difference.satang < 0 ? 'bad' : 'total'}
+          />
+        </dl>
+      </Card>
+      <Card>
+        <h2>
+          ขาย {sales.billCount.toLocaleString('en')} บิล {formatBaht(sales.totalSatang)}
+        </h2>
+        <dl className={styles.lines}>
+          <Line label={METHOD_NAMES.cash} value={formatBaht(sales.receivedSatang.cash)} />
+          {OTHER_METHODS.filter((method) => sales.receivedSatang[method] > 0).map((method) => (
+            <Line
+              key={method}
+              label={`${METHOD_NAMES[method]} (คนขายยืนยันเอง)`}
+              value={formatBaht(sales.receivedSatang[method])}
+            />
+          ))}
+        </dl>
+      </Card>
+      <Card>
+        <h2>
+          {approvals.length === 0
+            ? 'ไม่มีการใช้ PIN เจ้าของ'
+            : `ใช้ PIN เจ้าของ ${approvals.length.toLocaleString('en')} ครั้ง`}
+        </h2>
+        {approvals.length > 0 && (
+          <dl className={styles.lines}>
+            {approvals.map(({ opId, at, documentNo, approverName, discountSatang }) => (
+              <Line
+                key={opId}
+                label={`${timeText(at, now)} ส่วนลดบิล ${documentNo ?? ''} อนุมัติโดย ${approverName ?? 'เจ้าของ'}`}
+                value={formatBaht(discountSatang)}
+              />
+            ))}
+          </dl>
+        )}
+      </Card>
+      <Button variant="next" onClick={onOpenNew}>
+        เปิดกะใหม่
+      </Button>
+    </div>
+  );
+}

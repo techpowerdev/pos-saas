@@ -43,7 +43,8 @@ const ITEM_SQL = `
   JOIN pos.devices d ON d.shop_id = $1 AND d.id = i.device_id
   JOIN pos.registers r ON r.shop_id = $1 AND r.id = d.register_id
   LEFT JOIN pos.staff p ON p.shop_id = $1
-    AND p.id::text = lower(coalesce(i.payload->>'staff_id', i.payload->>'opened_by'))
+    AND p.id::text = lower(coalesce(i.payload->>'staff_id', i.payload->>'opened_by',
+                                  i.payload->>'closed_by'))
   LEFT JOIN pos.doc_series s ON s.shop_id = $1
     AND s.id::text = lower(i.payload#>>'{document,series_id}')`;
 

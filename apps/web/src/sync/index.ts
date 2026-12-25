@@ -40,9 +40,19 @@ export { countPending, readPending, recordOperations } from './operations.ts';
 export { buildOrder, type Checkout } from './order.ts';
 export type { OwnerConnection } from './quarantine-client.ts';
 export { QuarantinePage } from './quarantine-page.tsx';
+export { timeText } from './quarantine-text.ts';
 export { takeQueueNo } from './queue-no.ts';
 export { holdSaleTab, type SaleTabHold, type SaleTabState } from './sale-tab.ts';
 export { openShift, readShift } from './shift.ts';
+export {
+  type ClosedShift,
+  type CountResult,
+  closeShift,
+  confirmCount,
+  readClosedShift,
+  readLatestClosedShift,
+  type ShiftReport,
+} from './shift-closing.ts';
 export {
   applyPull,
   type PullProgress,
@@ -63,4 +73,5 @@ export { startSync, syncNow } from './sync-loop.ts';
 export { SyncPill } from './sync-pill.tsx';
 export { useHeldBills } from './use-held-bills.ts';
 export { useSaleTab } from './use-sale-tab.ts';
+export { useOpenShift, useShiftProblem } from './use-shift.ts';
 export { useSyncStatus } from './use-sync-status.ts';

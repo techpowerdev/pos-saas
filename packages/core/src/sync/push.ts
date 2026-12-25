@@ -103,6 +103,30 @@ export const shiftOpenSchema = z.strictObject({
 });
 export type ShiftOpen = z.infer<typeof shiftOpenSchema>;
 
+/** สาเหตุที่คนขายเลือกเมื่อเงินไม่ตรง */
+export const SHIFT_DIFFERENCE_REASONS = [
+  'wrong_change',
+  'unrecorded_payout',
+  'miscount',
+  'unknown',
+] as const;
+export type ShiftDifferenceReason = (typeof SHIFT_DIFFERENCE_REASONS)[number];
+
+/** เนื้อหาของงาน `shift.close` รหัสกะอยู่ใน `entityId` */
+export const shiftCloseSchema = z.strictObject({
+  closedBy: id,
+  closedAt: time,
+  countedSatang: satang,
+  /** ยอดที่ควรมีตามที่เครื่องคิด (ADR D2-01) */
+  expectedSatang: z.int(),
+  reason: z.enum(SHIFT_DIFFERENCE_REASONS).nullable(),
+  /** จำนวนครั้งที่ยืนยันยอดนับ คนขายเห็นยอดที่ควรมีหลังครั้งแรก */
+  countTimes: z.int().positive().max(2_147_483_647),
+  firstCountedSatang: satang,
+  firstExpectedSatang: z.int(),
+});
+export type ShiftClose = z.infer<typeof shiftCloseSchema>;
+
 const orderLine = z.strictObject({
   productId: id,
   name,

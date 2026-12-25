@@ -52,6 +52,20 @@ export async function loadCart(database: DeviceDatabase): Promise<Cart> {
 }
 
 /**
+ * บิลที่ทำอยู่ตามที่บันทึกในเครื่องแล้วจริง ถ้ายังมีบิลที่เก็บไม่สำเร็จจะเก็บก่อน และล้มถ้าเก็บไม่ได้
+ * งานที่ตรวจจากในเครื่องอย่างเดียว เช่น ปิดกะ จึงไม่มองข้ามบิลนั้น
+ */
+export async function settleCart(database: DeviceDatabase, isResumed: boolean): Promise<Cart> {
+  if (!isResumed) forgetUnsavedCart(database);
+  const cart = await loadCart(database);
+  if (unsaved.get(database) === cart) {
+    await saveCart(database, cart);
+    if (unsaved.get(database) === cart) unsaved.delete(database);
+  }
+  return cart;
+}
+
+/**
  * ทำงานที่เอาบิลบนจอออกจากหน้าขาย เช่น พักหรือปิดบิล โดยหยุดการลองเก็บซ้ำของบิลนั้น
  * ถ้าไม่หยุด การลองซ้ำที่ค้างอยู่จะเขียนบิลที่พักหรือจ่ายแล้วกลับมาเป็นบิลที่ทำอยู่
  * ถ้างานล้มด้วย `UncertainError` จะหยุดต่อไปจนสั่งซ้ำแล้วรู้ผล
