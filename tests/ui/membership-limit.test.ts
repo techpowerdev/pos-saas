@@ -204,7 +204,7 @@ describe('หยุดเปิดบิลใหม่', () => {
     await button('ต่ออายุแล้ว ตรวจอีกครั้ง').click();
     await page.getByText('ยังต่อเซิร์ฟเวอร์ไม่ได้').waitFor();
 
-    await button('ปิดกะ').click();
+    await button('กะ').click();
     await heading('นับเงินในลิ้นชัก').waitFor();
     // บิลที่ปิดก่อนหยุดส่งขึ้นตามปกติ
     await setOnline(true);
