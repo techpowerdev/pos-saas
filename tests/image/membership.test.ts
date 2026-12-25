@@ -218,10 +218,20 @@ describe('ทีมงาน', () => {
     expect((await act(shopId, `notices/${notice.id}/confirm`)).body.code).toBe('notice_closed');
     expect(await paidUntil(shopId)).toBe(before);
 
-    const free = { id: randomUUID(), method: 'free', days: 3, note: 'พบเงินทีหลัง' };
+    const free = { id: randomUUID(), method: 'free', days: 3, note: 'ชดเชย' };
     await act(shopId, 'payments', free);
+    expect((await readMembership(owner)).notice?.status, 'วันฟรีไม่ใช่เงินที่หา').toBe('rejected');
+    const cash = {
+      id: randomUUID(),
+      method: 'cash',
+      plan: 'month',
+      amountSatang: month,
+      paidAt: now(),
+      note: 'พบเงินทีหลัง',
+    };
+    await act(shopId, 'payments', cash);
     expect((await readMembership(owner)).notice, 'บันทึกเองแล้วไม่เตือนอีก').toBeNull();
-    await act(shopId, `payments/${free.id}/void`, { reason: 'ทดสอบ' });
+    await act(shopId, `payments/${cash.id}/void`, { reason: 'ทดสอบ' });
     expect((await readMembership(owner)).notice?.status).toBe('rejected');
     expect((await notify(owner, newNotice())).status).toBe(200);
   });

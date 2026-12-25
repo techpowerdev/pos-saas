@@ -15,7 +15,7 @@ const OWNER_PROMPT = {
  * ถ้าสิทธิ์หมดอายุหรือเครื่องถูกถอด ให้หน้าหลักพากลับไปเริ่มใหม่
  */
 export function useOwnerTask(onEnded: () => void, prompt = OWNER_PROMPT) {
-  const { busy, error, run: runTask } = useTask();
+  const { busy, error, run: runTask, clearError } = useTask();
   const [waiting, setWaiting] = useState<(() => Promise<void>) | null>(null);
 
   const run = (task: () => Promise<void>) =>
@@ -41,5 +41,5 @@ export function useOwnerTask(onEnded: () => void, prompt = OWNER_PROMPT) {
       />
     </Dialog>
   );
-  return { busy, error, run, confirm };
+  return { busy, error, run, clearError, confirm };
 }

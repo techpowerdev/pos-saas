@@ -47,7 +47,8 @@ export function registerMembership(app: FastifyInstance, deps: AccountDeps): voi
     const payments = await readPayments(tx, shopId);
     // ทีมงานพบเงินทีหลังแล้วบันทึกเอง ไม่ต้องบอกร้านว่าไม่พบเงินอีก
     const isSettled = payments.some(
-      ({ voidedAt, recordedAt }) => !voidedAt && latest && recordedAt > latest.createdAt,
+      ({ method, voidedAt, recordedAt }) =>
+        method !== 'free' && !voidedAt && latest && recordedAt > latest.createdAt,
     );
     const isShown = latest?.status === 'pending' || (latest?.status === 'rejected' && !isSettled);
     return membershipSchema.parse({

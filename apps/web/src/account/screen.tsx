@@ -61,7 +61,9 @@ export function useTask() {
       setBusy(false);
     }
   };
-  return { busy, error, run };
+  /** ใช้เมื่อเปิดหน้าต่างใหม่ ที่ยังไม่ได้ทำอะไรผิด */
+  const clearError = () => setError(null);
+  return { busy, error, run, clearError };
 }
 
 type FormProps = {

@@ -160,6 +160,28 @@ describe('เจ้าของ', () => {
     expect(api.membership.notices).toHaveLength(1);
   });
 
+  it('แจ้งแล้วไม่ได้คำตอบแล้วย้อนกลับ เห็นว่ารอตรวจและไม่ถูกชวนให้โอนซ้ำ', async () => {
+    await openOwner();
+    api.loseReplyTo = 'POST /v1/shop/membership/notices';
+    await notify();
+    await alert().getByText('ต่อเซิร์ฟเวอร์ไม่ได้').waitFor();
+    await button('ย้อนกลับ').click();
+    await page.getByText('รอทีมงานตรวจเงินเข้า').waitFor();
+    expect(await button('จ่ายด้วยพร้อมเพย์').count()).toBe(0);
+  });
+
+  it('มีรายการที่แจ้งจากเครื่องอื่นแล้ว แจ้งซ้ำไม่ได้และเห็นรายการนั้น', async () => {
+    await openOwner();
+    api.overrides.set(
+      'POST /v1/shop/membership/notices',
+      FakeApi.refuse(409, 'notice_pending', 'มีรายการที่รอทีมงานตรวจอยู่แล้ว ไม่ต้องแจ้งซ้ำ'),
+    );
+    addNotice();
+    await notify();
+    await page.getByText('รอทีมงานตรวจเงินเข้า').waitFor();
+    expect(api.membership.notices).toHaveLength(1);
+  });
+
   it('ทีมงานไม่พบเงิน เห็นเหตุผลและแจ้งใหม่ได้', async () => {
     addNotice();
     await openOwner();
@@ -264,6 +286,63 @@ describe('ทีมงาน', () => {
     ]);
   });
 
+  it.each([80, 250])('แตะร้านซ้ำห่างกัน %i ms ไม่ไปโดนปุ่มยืนยันเงิน', async (gap) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    addNotice();
+    await openOperator();
+    const row = button(/^ร้านสมมติ โอนจาก/);
+    await row.click();
+    const target = await button('เงินเข้าแล้ว ต่ออายุ').boundingBox();
+    await button('ย้อนกลับ').click();
+    await row.waitFor();
+    // ดันแถวให้อยู่ตรงกับปุ่มของหน้าถัดไป เหมือนตอนมีหลายรายการ
+    const place = await row.boundingBox();
+    if (!target || !place) throw new Error('ไม่เห็นปุ่ม');
+    await page.locator('main').evaluate((main, top) => {
+      const style = document.createElement('style');
+      style.textContent = `main:has(form) { padding-top: ${top}px }`;
+      main.ownerDocument.head.append(style);
+    }, target.y - place.y);
+    const y = target.y + target.height / 2;
+    await page.mouse.click(180, y);
+    await page.waitForTimeout(gap);
+    await page.mouse.click(180, y);
+    await button('เงินเข้าแล้ว ต่ออายุ').waitFor();
+    await page.waitForTimeout(600);
+    expect(calls('POST /v1/operator')).toBe(0);
+    await page.mouse.click(180, y);
+    await page.getByRole('status').getByText('ต่ออายุแล้ว').waitFor();
+  });
+
+  it('บันทึกเองแล้วไม่ได้คำตอบ ต้องเห็นข้อมูลล่าสุดก่อนบันทึกอีก', async () => {
+    await openOperator();
+    await button(/^ร้านสมมติ ทดลอง/).click();
+    await button('บันทึกการจ่ายหรือเพิ่มวันเอง').click();
+    await field('ยอดที่ได้รับ').fill('123');
+    await field('หมายเหตุ').fill('จ่ายหน้าร้าน');
+    api.loseReplyTo = 'POST /v1/operator/shops/';
+    await button('บันทึก').click();
+    await alert().getByText('ต่อเซิร์ฟเวอร์ไม่ได้').waitFor();
+    expect(await button('บันทึกการจ่ายหรือเพิ่มวันเอง').count()).toBe(0);
+    await button('ลองใหม่').click();
+    await page.getByText('หมายเหตุ: จ่ายหน้าร้าน').waitFor();
+    expect(api.membership.payments).toHaveLength(1);
+  });
+
+  it('ร้านแจ้งช้ากว่าที่ทีมงานบันทึกเอง ยังเตือนก่อนยืนยัน', async () => {
+    const { membership } = api;
+    addNotice(new Date(Date.now() - 60_000).toISOString());
+    await openOperator();
+    await button(/^ร้านสมมติ โอนจาก/).click();
+    await button('เงินเข้าแล้ว ต่ออายุ').click();
+    await page.getByRole('status').getByText('ต่ออายุแล้ว').waitFor();
+    addNotice(new Date(Date.now() + 1000).toISOString());
+    await button('ย้อนกลับ').click();
+    await button(/^ร้านสมมติ โอนจาก/).click();
+    await alert().getByText('ตรวจว่าไม่ใช่เงินก้อนเดียวกันก่อนยืนยัน').waitFor();
+    expect(membership.payments).toHaveLength(1);
+  });
+
   it('ร้านยกเลิกก่อนกดยืนยัน บอกเหตุผลและไม่ต่ออายุ', async () => {
     addNotice();
     await openOperator();
@@ -275,6 +354,8 @@ describe('ทีมงาน', () => {
     await alert().getByText('ร้านยกเลิกรายการนี้แล้ว').waitFor();
     await button('เงินเข้าแล้ว ต่ออายุ').waitFor({ state: 'detached' });
     expect(api.membership.payments).toEqual([]);
+    await button('บันทึกการจ่ายหรือเพิ่มวันเอง').click();
+    expect(await dialog().getByRole('alert').count(), 'หน้าต่างใหม่ไม่มีข้อผิดพลาดเก่า').toBe(0);
   });
 
   it('ยืนยันเบอร์ไว้นานแล้ว ขอรหัสใหม่แล้วทำต่อ', async () => {

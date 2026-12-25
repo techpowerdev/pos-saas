@@ -5,13 +5,14 @@ import {
   recordMembershipPaymentSchema,
   rejectMembershipNoticeSchema,
 } from '@pos/core';
-import { useEffect, useState } from 'react';
+import { type MouseEvent, useEffect, useState } from 'react';
 import {
   Button,
   Card,
   ChoiceGroup,
   Dialog,
   formatBaht,
+  ignoreRepeatTap,
   Notice,
   Snackbar,
   TextField,
@@ -56,6 +57,11 @@ function ShopList({ search, onSearch, onOpen, onEnded }: ShopListProps) {
   const [list, setList] = useState<(OperatorMemberships & { search: string }) | null>(null);
   const [text, setText] = useState(search);
   const { busy, error, run, confirm } = useOwnerTask(onEnded, PROMPT);
+  const open = ({ nativeEvent }: MouseEvent, shopId: string) => {
+    // แตะซ้ำเร็ว ๆ ต้องไม่ไปโดนปุ่มยืนยันเงินในหน้าร้าน
+    ignoreRepeatTap(nativeEvent);
+    onOpen(shopId);
+  };
   const load = (name: string) =>
     run(async () => {
       setList({ ...(await api.operatorMemberships(name)), search: name });
@@ -75,7 +81,7 @@ function ShopList({ search, onSearch, onOpen, onEnded }: ShopListProps) {
           <ul className={styles.rows}>
             {list.notices.map((notice) => (
               <li key={`${notice.shop.id} ${notice.id}`}>
-                <Button variant="plain" onClick={() => onOpen(notice.shop.id)}>
+                <Button variant="plain" onClick={(event) => open(event, notice.shop.id)}>
                   <span className={styles.row}>
                     <strong>{notice.shop.name}</strong>
                     <span>โอนจาก {notice.payerName}</span>
@@ -124,7 +130,7 @@ function ShopList({ search, onSearch, onOpen, onEnded }: ShopListProps) {
               const { title, detail, isEnded } = entitlementText(shop.entitlement);
               return (
                 <li key={shop.id}>
-                  <Button variant="plain" onClick={() => onOpen(shop.id)}>
+                  <Button variant="plain" onClick={(event) => open(event, shop.id)}>
                     <span className={styles.row}>
                       <strong>{shop.name}</strong>
                       <span>{title}</span>
@@ -158,7 +164,7 @@ function ShopPage({ shopId, onBack, onEnded }: ShopPageProps) {
   const [shop, setShop] = useState<OperatorShopDetail | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const { busy, error, run, confirm } = useOwnerTask(onEnded, PROMPT);
+  const { busy, error, run, clearError, confirm } = useOwnerTask(onEnded, PROMPT);
   const load = () => run(async () => setShop(await api.operatorShop(shopId)));
   // biome-ignore lint/correctness/useExhaustiveDependencies: โหลดครั้งเดียวเมื่อเปิดหน้า
   useEffect(() => {
@@ -174,6 +180,11 @@ function ShopPage({ shopId, onBack, onEnded }: ShopPageProps) {
         setOpen(null);
         setMessage(`${done} ${entitlementText(latest.entitlement).title}`);
       } catch (caught) {
+        if (caught instanceof ApiError && caught.code === 'offline') {
+          // อาจบันทึกไปแล้วแต่ไม่ได้คำตอบ ต้องเห็นข้อมูลล่าสุดก่อนทำต่อ ไม่งั้นร้านได้วันสองครั้ง
+          setOpen(null);
+          setShop(null);
+        }
         if (caught instanceof ApiError && OUTDATED_CODES.includes(caught.code)) {
           setOpen(null);
           setShop(await api.operatorShop(shopId));
@@ -183,6 +194,7 @@ function ShopPage({ shopId, onBack, onEnded }: ShopPageProps) {
     });
   const show = (next: Open) => {
     setMessage(null);
+    clearError();
     setOpen(next);
   };
   const close = () => setOpen(null);
@@ -293,6 +305,9 @@ function ShopPage({ shopId, onBack, onEnded }: ShopPageProps) {
   );
 }
 
+/** การจ่ายที่บันทึกก่อนเวลาโอนไม่เกินนี้อาจเป็นเงินก้อนเดียวกัน เพราะร้านแจ้งช้าและไม่ได้แก้เวลา */
+const SAME_MONEY_MS = 7 * 86_400_000;
+
 type NoticeToCheckProps = {
   notice: ShopNotice;
   payments: OperatorShopDetail['payments'];
@@ -302,10 +317,12 @@ type NoticeToCheckProps = {
 };
 
 function NoticeToCheck({ notice, payments, busy, onConfirm, onReject }: NoticeToCheckProps) {
-  // ทีมงานอีกคนอาจบันทึกเงินก้อนนี้เองไปแล้ว
+  // ทีมงานอาจบันทึกเงินก้อนนี้เองไปแล้ว ก่อนหรือหลังที่ร้านแจ้ง
   const recorded = payments.find(
     ({ voidedAt, method, recordedAt }) =>
-      !voidedAt && method !== 'free' && recordedAt > notice.transferredAt,
+      !voidedAt &&
+      method !== 'free' &&
+      Date.parse(recordedAt) > Date.parse(notice.transferredAt) - SAME_MONEY_MS,
   );
   return (
     <>
@@ -323,7 +340,7 @@ function NoticeToCheck({ notice, payments, busy, onConfirm, onReject }: NoticeTo
       {recorded && (
         <Notice tone="error">
           มีการจ่าย {formatBaht(recorded.amountSatang)} บาท ที่บันทึกเมื่อ {momentText(recorded.recordedAt)}{' '}
-          หลังเวลาโอนนี้ ตรวจว่าไม่ใช่เงินก้อนเดียวกันก่อนยืนยัน
+          ใกล้กับเวลาโอนนี้ ตรวจว่าไม่ใช่เงินก้อนเดียวกันก่อนยืนยัน
         </Notice>
       )}
       <Notice>เปิดแอปธนาคาร ดูว่าเงินเข้าจริง ชื่อและยอดตรงกัน แล้วค่อยยืนยัน</Notice>

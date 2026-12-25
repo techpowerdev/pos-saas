@@ -42,11 +42,18 @@ export function MembershipPage({ onEnded }: { onEnded: () => void }) {
     load();
   }, []);
 
+  /** โหลดใหม่เสมอ เพราะอาจแจ้งโอนไปแล้วแต่ไม่ได้คำตอบ ร้านต้องไม่ถูกชวนให้โอนซ้ำ */
+  const goHome = () => {
+    setMembership(null);
+    setStep({ name: 'home' });
+    load();
+  };
+
   if (step.name === 'pay') {
     return (
       <PayStep
         purchase={step.purchase}
-        onBack={() => setStep({ name: 'home' })}
+        onBack={goHome}
         onPaid={() => setStep({ name: 'notify', purchase: step.purchase })}
       />
     );
@@ -58,10 +65,16 @@ export function MembershipPage({ onEnded }: { onEnded: () => void }) {
           purchase={step.purchase}
           busy={busy}
           error={error}
-          onBack={() => setStep({ name: 'pay', purchase: step.purchase })}
+          onBack={error ? goHome : () => setStep({ name: 'pay', purchase: step.purchase })}
           onSubmit={(notice) =>
             run(async () => {
-              setMembership(await api.notifyTransfer(notice));
+              try {
+                setMembership(await api.notifyTransfer(notice));
+              } catch (caught) {
+                if (!(caught instanceof ApiError && caught.code === 'notice_pending')) throw caught;
+                // แจ้งไว้แล้วจากครั้งก่อนหรือเครื่องอื่น ให้เห็นรายการนั้น
+                setMembership(await api.membership());
+              }
               setStep({ name: 'home' });
             })
           }
