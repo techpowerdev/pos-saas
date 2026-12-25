@@ -183,7 +183,7 @@ describe('รับใบคืนเงิน', () => {
     });
   });
 
-  it('ของเสียและสินค้าที่ไม่ตัดสต๊อกไม่กลับเข้า', async () => {
+  it('ของที่ใช้ไปแล้วและสินค้าที่ไม่ตัดสต๊อกไม่กลับเข้า', async () => {
     const bill = sale(till);
     const [, untracked] = bill.payload.lines;
     if (untracked) untracked.trackStock = false;
@@ -196,7 +196,7 @@ describe('รับใบคืนเงิน', () => {
     const items = await admin('SELECT restock FROM pos.refund_items WHERE refund_id = $1', [
       refund.entityId,
     ]);
-    expect(items).toEqual([{ restock: false }, { restock: false }]);
+    expect(items).toEqual([{ restock: false }, { restock: true }]);
   });
 
   it('ใบที่สองมาก่อนใบแรก รับทั้งคู่ และเงินกับ VAT รวมเท่าบิลเดิม', async () => {
@@ -560,6 +560,29 @@ describe('ยอดกะและรายงาน', () => {
     });
     expect(week.days.map(({ refundSatang }) => refundSatang)).toEqual([0, 0, 0, 0, 0, 0, 20_000]);
   });
+
+  it.each([
+    ['ยังไม่ได้ทำ', true, true, 0],
+    ['ยังไม่ได้ทำ', true, false, 0],
+    ['ทำไปแล้ว', false, true, -2000],
+    ['ทำไปแล้ว', false, false, -2000],
+  ])(
+    'ขาย 100 ต้นทุน 20 แล้วคืน: %s (restock %s, ตัดสต๊อก %s) กำไร %i สตางค์',
+    async (_name, restock, trackStock, profit) => {
+      await admin(
+        `INSERT INTO pos.product_costs (shop_id, product_id, effective_from, cost_satang)
+       VALUES ($1, $2, now() - interval '20 days', 2000)`,
+        [till.shopId, till.productId],
+      );
+      const bill = sale(till, {}, { lines: [line(10_000)] });
+      Object.assign(bill.payload.lines[0] ?? {}, { trackStock });
+      const refund = refunding(till, bill, wholeBill(bill));
+      Object.assign(refund.payload.lines[0] ?? {}, { restock });
+      await send(till, [bill, refund]);
+      expect(await today(till)).toMatchObject({ netSatang: 0, grossProfitSatang: profit });
+      expect((await onHand(till)) ?? 0).toBe(trackStock && !restock ? -1000 : 0);
+    },
+  );
 
   it('วันที่ไม่มีบิลแต่คืนบิลเก่า ยอดสุทธิติดลบ และของเสียไม่ได้ต้นทุนคืน', async () => {
     const bill = sale(till, {}, { lines: [line(8000)] });

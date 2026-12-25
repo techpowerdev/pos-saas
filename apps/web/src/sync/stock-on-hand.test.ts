@@ -107,3 +107,51 @@ it('ไม่ว่ายอดจากเซิร์ฟเวอร์รว�
     }
   }
 });
+
+it('คืนเงินแล้วของกลับเข้า เฉพาะที่ยังไม่ได้ใช้และสินค้าตัดสต๊อก', () => {
+  const refund = (seq: number, restock: boolean, trackStock: boolean): Work => ({
+    ...work(seq, 'refund.create', {
+      orderId: id(201),
+      shiftId: id(9),
+      kind: 'refund',
+      reason: 'changed_mind',
+      method: 'cash',
+      staffId: id(9),
+      approvedBy: id(9),
+      refundedAt: occurredAt,
+      businessDate: '2026-12-24',
+      totalSatang: 1200,
+      lines: [
+        {
+          lineNo: 2,
+          qtyMilli: 1000,
+          netSatang: 1200,
+          restock,
+          refundedQtyMilli: 0,
+          refundedSatang: 0,
+        },
+      ],
+      document: { id: id(9), seriesId: id(9), docNo: 1, taxProfileId: id(9), issuedAt: occurredAt },
+    }),
+    refundedBill: {
+      documentNo: 'R01A-000001',
+      lines: [
+        {
+          lineNo: 2,
+          productId: soda,
+          name: 'โซดา',
+          sellBy: 'piece',
+          unitName: 'ขวด',
+          modifiers: [],
+          trackStock,
+        },
+      ],
+    },
+  });
+  const after = (restock: boolean, trackStock: boolean) =>
+    localStock(snapshot(0, 10_000), [sale(1, 3000), refund(2, restock, trackStock)]);
+  expect(onHandOf(after(true, true), soda)).toBe(8000);
+  expect(after(true, true).unsent[0]).toMatchObject({ reason: 'refund', deltaMilli: 1000 });
+  expect(onHandOf(after(false, true), soda)).toBe(7000);
+  expect(onHandOf(after(true, false), soda)).toBe(7000);
+});

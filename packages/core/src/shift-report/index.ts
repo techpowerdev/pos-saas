@@ -10,5 +10,6 @@ export {
   type ShiftSales,
   sumCash,
   sumCashMovements,
+  sumCashRefunds,
   sumShiftSales,
 } from './shift-cash.ts';

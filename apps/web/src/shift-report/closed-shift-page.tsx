@@ -1,6 +1,6 @@
 import { METHOD_NAMES, type PaymentAmount } from '@pos/core';
 import { Button, Card, formatBaht, formatQuantity } from '../platform/index.ts';
-import { type ClosedShift, type OwnerApproval, timeText } from '../sync/index.ts';
+import { type ClosedShift, type OwnerApproval, refundText, timeText } from '../sync/index.ts';
 import { CashLines, differenceOf, Line, REASON_LABELS } from './cash-lines.tsx';
 import { MovementList } from './cash-movements.tsx';
 import styles from './shift.module.css';
@@ -16,6 +16,10 @@ function approvalText(approval: OwnerApproval): { what: string; value: string } 
     const { documentNo, discountSatang } = approval;
     return { what: `ส่วนลดบิล ${documentNo ?? ''}`.trim(), value: formatBaht(discountSatang) };
   }
+  if (approval.type === 'refund') {
+    const { documentNo, totalSatang } = approval;
+    return { what: `คืนเงิน ${documentNo ?? ''}`.trim(), value: formatBaht(-totalSatang) };
+  }
   const { product, qtyMilli } = approval;
   return {
     what: `นับสต๊อกใหม่ ${product?.name ?? 'สินค้าที่เลิกขายแล้ว'}`,
@@ -28,9 +32,10 @@ type ClosedShiftPageProps = { closed: ClosedShift; onOpenNew: () => void };
 /** สรุปของกะที่บันทึกแล้ว ใช้ข้อมูลในเครื่องเท่านั้น */
 export function ClosedShiftPage({ closed, onOpenNew }: ClosedShiftPageProps) {
   const { opened, closing, report } = closed;
-  const { sales, approvals, movements } = report;
+  const { sales, approvals, movements, refunds } = report;
   const now = new Date().toISOString();
   const difference = differenceOf(closing);
+  const refundedSatang = refunds.reduce((total, { totalSatang }) => total + totalSatang, 0);
   const by = (name: string | null) => (name ? ` โดย ${name}` : '');
   return (
     <div className={styles.page}>
@@ -59,6 +64,31 @@ export function ClosedShiftPage({ closed, onOpenNew }: ClosedShiftPageProps) {
           />
         </dl>
       </Card>
+      {refunds.length > 0 && (
+        <Card>
+          <h2>
+            คืนเงิน {refunds.length.toLocaleString('en')} ใบ {formatBaht(-refundedSatang)}
+          </h2>
+          <ul className={styles.movements}>
+            {refunds.map((refund) => (
+              <li key={refund.opId} className={styles.movement}>
+                <div>
+                  <strong>
+                    {refund.documentNo} จาก {refund.billNo}
+                  </strong>
+                  <small>
+                    {timeText(refund.at, now)}
+                    {by(refund.byName)}
+                    {refund.approverName && ` อนุมัติโดย ${refund.approverName}`}
+                  </small>
+                  <small>{refundText(refund)}</small>
+                </div>
+                <strong>{formatBaht(-refund.totalSatang)}</strong>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       {movements.length > 0 && (
         <Card>
           <h2>เงินเข้า-ออก {movements.length.toLocaleString('en')} รายการ</h2>

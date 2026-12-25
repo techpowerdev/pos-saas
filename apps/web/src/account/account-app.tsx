@@ -3,7 +3,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import type { CatalogStart } from '../catalog/index.ts';
 import { Button, Notice, useLeaveGuard } from '../platform/index.ts';
 import { SaleScreen, type Seller as SaleSeller } from '../selling/index.ts';
-import { ShiftScreen } from '../shift-report/index.ts';
+import { BillsScreen, ShiftScreen } from '../shift-report/index.ts';
 import { removeLeftPractice, SyncPill, startSync } from '../sync/index.ts';
 import styles from './account.module.css';
 import { ApiError, api, messageOf } from './api.ts';
@@ -327,7 +327,7 @@ type CashierPagesProps = {
 
 function CashierPages(props: CashierPagesProps) {
   const { title, detail, sellerId, discountCapBp, onExit, onRenew, onRevoked } = props;
-  const [tab, setTab] = useState<'sale' | 'catalog' | 'shift'>('sale');
+  const [tab, setTab] = useState<'sale' | 'bills' | 'catalog' | 'shift'>('sale');
   return (
     <Page
       title={title}
@@ -340,6 +340,7 @@ function CashierPages(props: CashierPagesProps) {
           label="เมนูคนขาย"
           tabs={[
             ['sale', 'ขาย'],
+            ['bills', 'บิล'],
             ['catalog', 'สินค้า'],
             ['shift', 'กะ'],
           ]}
@@ -351,6 +352,7 @@ function CashierPages(props: CashierPagesProps) {
       {tab === 'sale' && (
         <DeviceSale seller={{ id: sellerId, role: 'cashier', discountCapBp }} onRenew={onRenew} />
       )}
+      {tab === 'bills' && <DeviceBills sellerId={sellerId} onSell={() => setTab('sale')} />}
       {tab === 'catalog' && <StockTab sellerId={sellerId} onRevoked={onRevoked} />}
       {tab === 'shift' && <DeviceShift sellerId={sellerId} onSell={() => setTab('sale')} />}
     </Page>
@@ -367,6 +369,19 @@ function DeviceShift({ sellerId, onSell }: { sellerId: string; onSell: () => voi
   const { database, failed, retry } = useDeviceDatabase();
   if (!database) return <DatabaseOpening failed={failed} onRetry={retry} what="หน้ากะ" />;
   return <ShiftScreen database={database} sellerId={sellerId} onSell={onSell} />;
+}
+
+/** ใช้ฐานข้อมูลที่แอปเปิดไว้แล้ว และต้องไม่แสดงระหว่างบิลทดสอบ (E2) */
+function DeviceBills({ sellerId, onSell }: { sellerId: string; onSell: () => void }) {
+  const { database, failed, retry } = useDeviceDatabase();
+  const { askOwner, approvalDialog } = useOwnerApproval();
+  if (!database) return <DatabaseOpening failed={failed} onRetry={retry} what="หน้าบิล" />;
+  return (
+    <>
+      <BillsScreen database={database} sellerId={sellerId} askOwner={askOwner} onSell={onSell} />
+      {approvalDialog}
+    </>
+  );
 }
 
 function DeviceSale({ seller, onRenew }: { seller: SaleSeller; onRenew: () => void }) {
@@ -403,6 +418,7 @@ type OwnerPagesProps = {
 type Tab =
   | 'start'
   | 'sale'
+  | 'bills'
   | 'catalog'
   | 'shift'
   | 'report'
@@ -425,7 +441,12 @@ function OwnerPages(props: OwnerPagesProps) {
   const tabs: [Tab, string][] = [
     ...(isNew ? [['start', 'เริ่มต้น'] satisfies [Tab, string]] : []),
     // เครื่องของเจ้าของที่ไม่ได้จับคู่ไม่มีฐานข้อมูลให้ขาย
-    ...(currentDeviceId ? [['sale', 'ขาย'] satisfies [Tab, string]] : []),
+    ...(currentDeviceId
+      ? ([
+          ['sale', 'ขาย'],
+          ['bills', 'บิล'],
+        ] satisfies [Tab, string][])
+      : []),
     ['catalog', 'สินค้า'],
     ...(currentDeviceId ? [['shift', 'กะ'] satisfies [Tab, string]] : []),
     ...(online
@@ -499,6 +520,9 @@ function OwnerPages(props: OwnerPagesProps) {
           seller={{ id: props.sellerId, role: 'owner', discountCapBp: props.discountCapBp }}
           onRenew={renew}
         />
+      )}
+      {tab === 'bills' && props.sellerId && (
+        <DeviceBills sellerId={props.sellerId} onSell={() => setTab('sale')} />
       )}
       {tab === 'shift' && props.sellerId && (
         <DeviceShift sellerId={props.sellerId} onSell={() => setTab('sale')} />

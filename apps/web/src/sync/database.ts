@@ -7,6 +7,7 @@ import type {
   PaymentAmount,
   PullResponse,
   PushResult,
+  RefundedBill,
   ShiftClose,
   ShiftOpen,
   StockPull,
@@ -48,6 +49,8 @@ export type IssuedDocument = { seriesId: string; docType: DocType; prefix: strin
 export type Operation = NewOperation & {
   /** เลขที่ออกพร้อมงานนี้ สั่งซ้ำจึงได้เลขเดิม ไม่ส่งขึ้นเซิร์ฟเวอร์เพราะอยู่ในเนื้อหาแล้ว */
   document?: IssuedDocument;
+  /** สิ่งที่ใบคืนเงินต้องแสดงจากบิลเดิม มีเฉพาะ `refund.create` ไม่ส่งขึ้นเซิร์ฟเวอร์ และยังอยู่แม้บิลเดิมถูกล้างจากเครื่อง */
+  refundedBill?: RefundedBill;
   /** ลำดับงานของเครื่องนี้ เริ่มที่ 1 และไม่ข้าม */
   seq: number;
   /** มีค่าเท่า `seq` จนกว่าจะส่งสำเร็จ แล้วจึงถูกลบ ดัชนีนี้จึงมีเฉพาะงานที่ยังไม่ส่ง */

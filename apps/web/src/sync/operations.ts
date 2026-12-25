@@ -1,4 +1,4 @@
-import type { DeviceDatabase, IssuedDocument, NewOperation, Operation } from './database.ts';
+import type { DeviceDatabase, NewOperation, Operation } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 
 /** ข้อความเดียวกันเสมอสำหรับเนื้อหาเดียวกัน ไม่ขึ้นกับลำดับของช่อง */
@@ -33,7 +33,8 @@ export function recordOperations(
 export async function addOperations(
   database: DeviceDatabase,
   operations: readonly NewOperation[],
-  document?: IssuedDocument,
+  /** เก็บคู่กับงานใหม่ในเครื่อง ไม่ส่งขึ้นเซิร์ฟเวอร์ */
+  kept: Pick<Operation, 'document' | 'refundedBill'> = {},
 ): Promise<Operation[]> {
   let seq = (await database.readState('lastSeq')) ?? 0;
   const saved: Operation[] = [];
@@ -48,7 +49,7 @@ export async function addOperations(
       continue;
     }
     seq += 1;
-    const added = { ...operation, ...(document && { document }), seq, pendingSeq: seq };
+    const added = { ...operation, ...kept, seq, pendingSeq: seq };
     await database.operations.add(added);
     saved.push(added);
   }

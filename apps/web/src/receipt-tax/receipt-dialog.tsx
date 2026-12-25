@@ -1,7 +1,7 @@
-import { composeReceipt, receiptText } from '@pos/core';
+import { composeReceipt, composeRefundSlip, receiptText } from '@pos/core';
 import { useEffect, useState } from 'react';
 import { Button, ChoiceGroup, Dialog, Notice } from '../platform/index.ts';
-import { type DeviceDatabase, readReceiptSource } from '../sync/index.ts';
+import { type DeviceDatabase, readReceiptSource, readRefundSlipSource } from '../sync/index.ts';
 import { drawReceipt, type Paper } from './draw-receipt.ts';
 import styles from './receipt.module.css';
 
@@ -9,6 +9,21 @@ const PAPERS = [
   { value: '58', label: '58 มม.' },
   { value: '80', label: '80 มม.' },
 ] as const satisfies { value: Paper; label: string }[];
+
+const DOCUMENTS = {
+  receipt: {
+    title: 'ใบเสร็จ',
+    failed: 'เปิดใบเสร็จไม่ได้ แต่บิลนี้บันทึกแล้ว ไม่ต้องขายซ้ำ',
+    compose: async (database: DeviceDatabase, opId: string) =>
+      composeReceipt(await readReceiptSource(database, opId)),
+  },
+  refund: {
+    title: 'ใบคืนเงิน',
+    failed: 'เปิดใบคืนเงินไม่ได้ แต่การคืนเงินนี้บันทึกแล้ว ไม่ต้องคืนซ้ำ',
+    compose: async (database: DeviceDatabase, opId: string) =>
+      composeRefundSlip(await readRefundSlipSource(database, opId)),
+  },
+};
 
 type Drawn = { paper: Paper; bands: ImageData[]; texts: string[] };
 
@@ -27,15 +42,19 @@ function Band({ image }: { image: ImageData }) {
 
 type ReceiptDialogProps = {
   database: DeviceDatabase;
-  /** รหัสงานของบิลที่ปิดแล้ว */
+  kind?: keyof typeof DOCUMENTS;
+  /** รหัสงานของบิลที่ปิดแล้ว หรือของใบคืนเงิน */
   opId: string;
   /** มีการสแกนขณะเปิดอยู่ สินค้านั้นยังไม่ได้ใส่บิล */
-  wasScanned: boolean;
+  wasScanned?: boolean;
   onClose: () => void;
 };
 
-/** ดูใบเสร็จของบิลที่ปิดแล้ว เปิดไม่ได้ก็ไม่กระทบบิล */
-export function ReceiptDialog({ database, opId, wasScanned, onClose }: ReceiptDialogProps) {
+/** ดูเอกสารที่บันทึกแล้ว เปิดไม่ได้ก็ไม่กระทบบิลหรือการคืนเงิน */
+export function ReceiptDialog(props: ReceiptDialogProps) {
+  const { database, kind = 'receipt', opId, wasScanned = false, onClose } = props;
+  const { failed } = DOCUMENTS[kind];
+  const title = database.isPractice ? 'บิลทดสอบ' : DOCUMENTS[kind].title;
   const [paper, setPaper] = useState<Paper>('58');
   const [drawn, setDrawn] = useState<Drawn | 'failed' | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -44,7 +63,7 @@ export function ReceiptDialog({ database, opId, wasScanned, onClose }: ReceiptDi
   useEffect(() => {
     let isCurrent = true;
     const draw = async (): Promise<Drawn> => {
-      const lines = composeReceipt(await readReceiptSource(database, opId));
+      const lines = await DOCUMENTS[kind].compose(database, opId);
       return { paper, bands: await drawReceipt(lines, paper), texts: receiptText(lines) };
     };
     draw().then(
@@ -54,10 +73,10 @@ export function ReceiptDialog({ database, opId, wasScanned, onClose }: ReceiptDi
     return () => {
       isCurrent = false;
     };
-  }, [database, opId, paper, attempt]);
+  }, [database, kind, opId, paper, attempt]);
 
   return (
-    <Dialog title={database.isPractice ? 'บิลทดสอบ' : 'ใบเสร็จ'} guardBehind onClose={onClose}>
+    <Dialog title={title} guardBehind onClose={onClose}>
       {wasScanned && <Notice tone="error">สินค้าที่สแกนยังไม่ได้ใส่บิล ปิดใบเสร็จแล้วสแกนอีกครั้ง</Notice>}
       <ChoiceGroup
         label="ความกว้างกระดาษ"
@@ -68,7 +87,7 @@ export function ReceiptDialog({ database, opId, wasScanned, onClose }: ReceiptDi
       />
       {drawn === 'failed' && (
         <>
-          <Notice tone="error">เปิดใบเสร็จไม่ได้ แต่บิลนี้บันทึกแล้ว ไม่ต้องขายซ้ำ</Notice>
+          <Notice tone="error">{failed}</Notice>
           <Button
             onClick={() => {
               setDrawn(null);
@@ -79,9 +98,9 @@ export function ReceiptDialog({ database, opId, wasScanned, onClose }: ReceiptDi
           </Button>
         </>
       )}
-      {drawn === null && <p role="status">กำลังเปิดใบเสร็จ</p>}
+      {drawn === null && <p role="status">กำลังเปิด{title}</p>}
       {drawn !== null && drawn !== 'failed' && (
-        <section className={styles.desk} aria-label="ตัวอย่างใบเสร็จ">
+        <section className={styles.desk} aria-label={`ตัวอย่าง${title}`}>
           <ul className={styles.srOnly}>
             {drawn.texts.map((text, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: ข้อความซ้ำกันได้และไม่สลับที่
