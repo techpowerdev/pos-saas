@@ -307,6 +307,7 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
         method: owner.method,
         expiresAt: owner.expiresAt.toISOString(),
         shop: shop && name ? { id: shop.shopId, name } : null,
+        operator: owner.operator !== null,
       },
     };
   });

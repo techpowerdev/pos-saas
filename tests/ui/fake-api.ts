@@ -33,6 +33,7 @@ import {
   updateProductSchema,
 } from '@pos/core';
 import type { BrowserContext, Route } from 'playwright';
+import { FakeMembership } from './fake-membership.ts';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 export const smsCode = '482915';
@@ -90,6 +91,7 @@ export class FakeApi {
   ];
   discountCapBp = 1000;
   promptpay: ShopPromptpay['promptpay'] = null;
+  readonly membership = new FakeMembership(id(90), () => this.shopName);
   auditLogs: AuditLog[] = [];
   /** ตัวกรองของคำขอประวัติล่าสุด */
   auditQuery: Record<string, string> = {};
@@ -296,6 +298,7 @@ export class FakeApi {
       method,
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
       shop: hasShop ? { id: id(90), name: this.shopName } : null,
+      operator: this.membership.isOperator && !this.me.device,
     };
   }
 
@@ -554,6 +557,8 @@ export class FakeApi {
     const stockReply = this.handleStock({ path, query, body });
     if (stockReply) return stockReply;
     if (!this.me.owner) return FakeApi.refuse(401, 'owner_required', 'กรุณาเข้าใช้ใหม่');
+    const membershipReply = this.membership.handle(path, query, body);
+    if (membershipReply) return membershipReply;
     const catalogReply = this.handleCatalog({ path, query, body });
     if (catalogReply) return catalogReply;
     if (path === 'GET /v1/registers') return { json: { registers: this.registers } };

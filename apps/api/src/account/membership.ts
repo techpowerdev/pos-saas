@@ -44,6 +44,13 @@ export function registerMembership(app: FastifyInstance, deps: AccountDeps): voi
     const [latest] = await readNotices(tx, 'shop_id = $1 ORDER BY created_at DESC, id LIMIT 1', [
       shopId,
     ]);
+    const payments = await readPayments(tx, shopId);
+    // ทีมงานพบเงินทีหลังแล้วบันทึกเอง ไม่ต้องบอกร้านว่าไม่พบเงินอีก
+    const isSettled = payments.some(
+      ({ method, voidedAt, recordedAt }) =>
+        method !== 'free' && !voidedAt && latest && recordedAt > latest.createdAt,
+    );
+    const isShown = latest?.status === 'pending' || (latest?.status === 'rejected' && !isSettled);
     return membershipSchema.parse({
       entitlement: describeEntitlement(shop),
       offer: offer && {
@@ -55,8 +62,8 @@ export function registerMembership(app: FastifyInstance, deps: AccountDeps): voi
           paidUntil: nextPeriod(shop, new Date(), { months: MEMBERSHIP_PLAN_MONTHS[plan] }).to,
         })),
       },
-      notice: latest && ['pending', 'rejected'].includes(latest.status) ? latest : null,
-      payments: await readPayments(tx, shopId),
+      notice: isShown ? latest : null,
+      payments,
     });
   };
 

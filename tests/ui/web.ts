@@ -57,9 +57,11 @@ export async function startWeb() {
 }
 
 /** อ่าน QR จากภาพที่ขึ้นบนจอจริง ด้วยโค้ดคนละชุดกับที่ใช้วาด */
-export async function readQr(qr: Locator): Promise<string | undefined> {
-  const image = (await qr.screenshot()).toString('base64');
-  const { data, width, height } = await qr.page().evaluate(async (base64) => {
+export const readQr = async (qr: Locator) => readImage(qr.page(), await qr.screenshot());
+
+/** อ่าน QR จากไฟล์ภาพ PNG */
+export async function readImage(page: Page, image: Buffer): Promise<string | undefined> {
+  const { data, width, height } = await page.evaluate(async (base64) => {
     const picture = new Image();
     picture.src = `data:image/png;base64,${base64}`;
     await picture.decode();
@@ -70,7 +72,7 @@ export async function readQr(qr: Locator): Promise<string | undefined> {
     context?.drawImage(picture, 0, 0);
     const pixels = context?.getImageData(0, 0, canvas.width, canvas.height).data ?? [];
     return { data: [...pixels], width: canvas.width, height: canvas.height };
-  }, image);
+  }, image.toString('base64'));
   return jsQR(Uint8ClampedArray.from(data), width, height)?.data;
 }
 
