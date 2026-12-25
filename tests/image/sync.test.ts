@@ -177,7 +177,7 @@ describe('รับบิล', () => {
   it('ค่าสมาชิกหมดอายุแล้วยังส่งและดึงได้', async () => {
     const till = await openTill();
     await admin(
-      `INSERT INTO pos.entitlements (shop_id, plan, paid_until) VALUES ($1, 'fixture', '2020-01-01')`,
+      `UPDATE pos.entitlements SET plan = 'fixture', paid_until = '2020-01-01' WHERE shop_id = $1`,
       [till.shopId],
     );
     expect(await sendOne(till, sale(till))).toMatchObject({ status: 'applied' });

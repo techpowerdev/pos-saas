@@ -37,6 +37,14 @@ services:
       APP_ORIGIN: http://localhost:${APP_PORT:-3000}
       SMS_PROVIDER: log # รหัส SMS อยู่ใน docker compose logs app
       OTP_DAILY_LIMIT: 1000
+      BILLING_DATABASE_URL: postgres://pos_billing:pos-local-only@db:5432/pos
+      # ค่าสมาชิก จำนวนวันทดลอง ราคา และเลขพร้อมเพย์เป็นค่าสมมติ ห้ามโอนเงินจริง
+      TRIAL_DAYS: 14
+      MEMBERSHIP_MONTH_SATANG: 10000
+      MEMBERSHIP_YEAR_SATANG: 100000
+      MEMBERSHIP_PROMPTPAY_ID: "0800000000"
+      MEMBERSHIP_PAYEE_NAME: ผู้รับเงินสมมติ
+      OPERATOR_PHONES: "0800000001"
     ports: ["127.0.0.1:${APP_PORT:-3000}:3000"]
     depends_on:
       migrate: { condition: service_completed_successfully }
