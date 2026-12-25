@@ -56,6 +56,7 @@ export type { OwnerConnection } from './quarantine-client.ts';
 export { QuarantinePage } from './quarantine-page.tsx';
 export { timeText } from './quarantine-text.ts';
 export { takeQueueNo } from './queue-no.ts';
+export { readReceiptSource } from './receipt-source.ts';
 export { holdSaleTab, type SaleTabHold, type SaleTabState } from './sale-tab.ts';
 export { openShift, readShift } from './shift.ts';
 export {

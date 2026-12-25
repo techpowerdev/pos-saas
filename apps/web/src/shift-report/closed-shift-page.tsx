@@ -1,6 +1,5 @@
-import type { PaymentAmount } from '@pos/core';
+import { METHOD_NAMES, type PaymentAmount } from '@pos/core';
 import { Button, Card, formatBaht, formatQuantity } from '../platform/index.ts';
-import { METHOD_NAMES } from '../selling/index.ts';
 import { type ClosedShift, type OwnerApproval, timeText } from '../sync/index.ts';
 import { CashLines, differenceOf, Line, REASON_LABELS } from './cash-lines.tsx';
 import { MovementList } from './cash-movements.tsx';

@@ -2,6 +2,7 @@ import {
   cashMoveSchema,
   DISMISS_REASONS,
   type DismissReason,
+  METHOD_NAMES,
   type OrderCreate,
   orderCreateSchema,
   type QuarantineDetail,
@@ -224,8 +225,6 @@ export function QuarantineItem(props: QuarantineItemProps) {
     </div>
   );
 }
-
-const METHOD_NAMES = { cash: 'เงินสด', promptpay: 'พร้อมเพย์', transfer: 'โอน', card: 'บัตร' };
 
 function Bill({ order, item }: { order: OrderCreate; item: QuarantinedItem }) {
   const timeOf = (iso: string) => timeText(iso, item.receivedAt);

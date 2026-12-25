@@ -175,13 +175,18 @@ export function shopData(scenario: Scenario, deviceId: string, total: number): P
         rev: 1,
         effectiveFrom: '2026-01-01',
         vatRegistered: scenario !== 'no-vat',
-        legalName: null,
-        taxId: null,
-        address: null,
+        ...(scenario === 'no-vat'
+          ? { legalName: null, taxId: null, address: null }
+          : {
+              legalName: 'บริษัท ตัวอย่างสมมติ จำกัด',
+              taxId: '0000000000001',
+              address: '99/9 ถนนสมมติ แขวงตัวอย่าง เขตตัวอย่าง กรุงเทพมหานคร 10000',
+            }),
         createdAt: '2026-01-01T00:00:00Z',
       },
     ],
     registers: [testRegister('01')],
+    staff: [{ ...row, id: testId(12, 1), name: 'ฝน สมมติ', role: 'cashier', pinHash: '' }],
     categories: categories.map((name, index) => ({
       ...row,
       id: testId(7, index + 1),

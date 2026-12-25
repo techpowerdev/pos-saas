@@ -1,0 +1,40 @@
+.desk {
+  position: relative;
+  padding: 12px;
+  border-radius: var(--radius-note);
+  background: var(--ground);
+}
+
+/* กระดาษจริงมีขอบที่พิมพ์ไม่ได้ทั้งสองข้าง */
+.paper {
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 12px 8px;
+  background: var(--paper);
+  box-shadow: var(--shadow-card);
+}
+
+.paper[data-paper="58"] {
+  width: 288px;
+}
+
+.paper[data-paper="80"] {
+  width: 424px;
+}
+
+.paper canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
