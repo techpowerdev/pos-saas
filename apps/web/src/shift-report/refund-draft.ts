@@ -1,4 +1,11 @@
-import type { PaymentAmount, RefundMethod, RefundQuantity, RefundReason } from '@pos/core';
+import {
+  calculateRefund,
+  MoneyError,
+  type PaymentAmount,
+  type RefundMethod,
+  type RefundQuantity,
+  type RefundReason,
+} from '@pos/core';
 import type { BillDetail } from '../sync/index.ts';
 
 const PIECE_MILLI = 1000;
@@ -42,6 +49,19 @@ export const pickedLines = (picked: Picked, lines: readonly DraftLine[]): Refund
     const qtyMilli = pickedMilli(picked, line);
     return qtyMilli > 0 ? [{ lineNo: line.lineNo, qtyMilli }] : [];
   });
+
+/** `null` คือคืนตามนี้ไม่ได้ เพราะคืนไปแล้ว หรือบิลนี้คิดด้วยสูตรที่แอปรุ่นนี้ไม่รู้จัก */
+export function refundTotal(
+  { order, refunded }: Pick<BillDetail, 'order' | 'refunded'>,
+  request: readonly RefundQuantity[],
+): number | null {
+  try {
+    return calculateRefund(order, refunded, request).totalSatang;
+  } catch (error) {
+    if (error instanceof MoneyError) return null;
+    throw error;
+  }
+}
 
 /** วิธีที่ลูกค้าจ่ายมากที่สุด พร้อมเพย์คืนด้วยการโอน */
 export function usualMethod(

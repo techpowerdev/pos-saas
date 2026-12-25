@@ -1,7 +1,5 @@
 import {
-  calculateRefund,
   METHOD_NAMES,
-  MoneyError,
   REFUND_METHOD_NAMES,
   REFUND_METHODS,
   REFUND_REASON_NAMES,
@@ -20,7 +18,7 @@ import {
   Notice,
   QuantityStepper,
 } from '../platform/index.ts';
-import type { BillDetail } from '../sync/index.ts';
+import { type BillDetail, timeText } from '../sync/index.ts';
 import styles from './bills.module.css';
 import {
   type DraftLine,
@@ -33,6 +31,7 @@ import {
   pickAll,
   pickedLines,
   pickedMilli,
+  refundTotal,
   usualMethod,
 } from './refund-draft.ts';
 import type { RefundState } from './use-refund.ts';
@@ -98,7 +97,7 @@ type RefundPageProps = {
 
 /** เลือกสิ่งที่จะคืน เจ้าของต้องใส่ PIN ก่อนบันทึกเสมอ แม้เจ้าของใช้เครื่องอยู่ */
 export function RefundPage({ bill, shiftId, state, onBack }: RefundPageProps) {
-  const { order, orderId, documentNo, refunded } = bill;
+  const { order, orderId, documentNo, refunded, otherRegister } = bill;
   const [picked, setPicked] = useState<Picked>({});
   const [method, setMethod] = useState<RefundMethod>(() => usualMethod(order.payments));
   const [reason, setReason] = useState<RefundReason | null>(null);
@@ -111,7 +110,7 @@ export function RefundPage({ bill, shiftId, state, onBack }: RefundPageProps) {
   const lines = draftLines(bill);
   const request = pickedLines(picked, lines);
   const isAll = lines.every((line) => pickedMilli(picked, line) === line.leftMilli);
-  const totalSatang = request.length === 0 ? 0 : totalOf(bill, request);
+  const totalSatang = request.length === 0 ? 0 : refundTotal(bill, request);
   const change = (work: () => void) => {
     if (isLocked) return;
     state.clearError();
@@ -121,7 +120,7 @@ export function RefundPage({ bill, shiftId, state, onBack }: RefundPageProps) {
   const submit = () => {
     if (request.length === 0 || reason === null || goods === null) return setShowsProblems(true);
     if (totalSatang === null) return;
-    const choice = { orderId, documentNo, shiftId, method, reason, totalSatang };
+    const choice = { bill, orderId, shiftId, method, reason, totalSatang };
     state.submit({ ...choice, lines: request, restock: goods === 'fresh' });
   };
   return (
@@ -187,6 +186,15 @@ export function RefundPage({ bill, shiftId, state, onBack }: RefundPageProps) {
         <Notice tone="error">แอปรุ่นนี้คิดยอดคืนของบิลนี้ไม่ได้ อัปเดตแอปแล้วลองใหม่</Notice>
       )}
       {state.error && <Notice tone="error">{state.error}</Notice>}
+      {otherRegister?.isSilent && (
+        <Notice tone="error">
+          {otherRegister.name} ที่ขายบิลนี้
+          {otherRegister.lastSeenAt
+            ? `ไม่ได้ต่อเน็ตตั้งแต่ ${timeText(otherRegister.lastSeenAt, new Date().toISOString())}`
+            : 'ยังไม่เคยต่อเน็ต'}{' '}
+          อาจคืนเงินบิลนี้ไปแล้วแต่ยังไม่ส่ง ถามคนที่จุดนั้นก่อน
+        </Notice>
+      )}
       <p className={styles.detail}>เจ้าของต้องใส่ PIN ทุกครั้ง</p>
       {state.isUncertain ? (
         <Button variant="next" disabled={state.isBusy} onClick={state.checkAgain}>
@@ -198,22 +206,11 @@ export function RefundPage({ bill, shiftId, state, onBack }: RefundPageProps) {
           disabled={state.isBusy || totalSatang === null}
           onClick={submit}
         >
-          {REFUND_METHOD_NAMES[method]} {formatBaht(totalSatang ?? 0)}
+          {state.isChecking
+            ? 'กำลังดูยอดล่าสุด'
+            : `${REFUND_METHOD_NAMES[method]} ${formatBaht(totalSatang ?? 0)}`}
         </Button>
       )}
     </div>
   );
-}
-
-/** `null` คือบิลนี้คิดด้วยสูตรที่แอปรุ่นนี้ไม่รู้จัก */
-function totalOf(
-  { order, refunded }: BillDetail,
-  request: Parameters<typeof calculateRefund>[2],
-): number | null {
-  try {
-    return calculateRefund(order, refunded, request).totalSatang;
-  } catch (error) {
-    if (error instanceof MoneyError) return null;
-    throw error;
-  }
 }

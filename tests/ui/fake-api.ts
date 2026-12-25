@@ -22,6 +22,7 @@ import {
   type QuarantineResult,
   type Register,
   type SalesReport,
+  type ServerBill,
   type ShopPromptpay,
   type ShopSettings,
   type ShopSetup,
@@ -114,6 +115,8 @@ export class FakeApi {
   readonly reportQueries: Record<string, string>[] = [];
   /** `null` คือตอบว่าไม่พบ ใช้กับชุดทดสอบที่ไม่ได้ดูรายงาน */
   salesReport: ((query: Record<string, string>) => SalesReport) | null = null;
+  /** บิลที่เครื่องค้นได้ด้วยเลขเต็ม */
+  readonly bills = new Map<string, ServerBill>();
   private last = 100;
 
   async attach(context: BrowserContext): Promise<void> {
@@ -574,6 +577,11 @@ export class FakeApi {
         return this.me.device?.status === 'active'
           ? { json: await this.profile() }
           : FakeApi.refuse(401, 'device_revoked', 'เครื่องนี้ถูกถอดออกจากร้านแล้ว');
+      case 'GET /v1/orders': {
+        const bill = this.bills.get(query.get('document_no') ?? '');
+        if (!bill) return FakeApi.refuse(404, 'bill_not_found', 'ไม่พบบิลเลขนี้ในร้าน');
+        return { json: { ...bill, serverTime: new Date().toISOString() } };
+      }
       case 'POST /v1/auth/otp':
         return { json: { challengeId: id(++this.last) } };
       case 'POST /v1/auth/otp/verify':

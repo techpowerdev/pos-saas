@@ -21,17 +21,30 @@ type BillPageProps = {
   onSell: () => void;
 };
 
+type OpenDocumentButtonProps = {
+  kind: OpenDocument['kind'];
+  opId: string | null;
+  size?: 'small';
+  onOpen: (document: OpenDocument) => void;
+  children: ReactNode;
+};
+
+/** เอกสารเปิดได้เฉพาะที่อยู่ในเครื่องนี้ */
+function OpenDocumentButton({ kind, opId, onOpen, ...props }: OpenDocumentButtonProps) {
+  return opId && <Button {...props} onClick={() => onOpen({ kind, opId })} />;
+}
+
 export function BillPage(props: BillPageProps) {
   const { database, bill, hasShift, onBack, onRefund, onSell } = props;
   const [opened, setOpened] = useState<OpenDocument | null>(null);
-  const { order, opId, documentNo, sellerName, refunds, refundState } = bill;
+  const { order, opId, documentNo, sellerName, refunds, refundState, otherRegister } = bill;
   const now = new Date().toISOString();
   const methods = paidBy(bill);
   const { discountSatang } = discountTotals(order);
 
   const refundAction = (): ReactNode => {
     if (refundState === 'full') return <Notice icon="ok">คืนเงินบิลนี้ครบแล้ว</Notice>;
-    if (order.document.docType !== 'receipt') {
+    if (bill.isTaxInvoice) {
       return <Notice>บิลที่ออกเป็นใบกำกับภาษียังคืนเงินในระบบไม่ได้</Notice>;
     }
     if (!hasShift) {
@@ -59,6 +72,7 @@ export function BillPage(props: BillPageProps) {
           {timeText(order.soldAt, now)}
           {sellerName && ` ขายโดย ${sellerName}`}
           {order.queueNo && ` คิว ${order.queueNo}`}
+          {otherRegister && ` ที่${otherRegister.name}`}
         </p>
         <dl className={styles.amounts}>
           {order.lines.map((line, index) => (
@@ -89,7 +103,7 @@ export function BillPage(props: BillPageProps) {
           <h2>คืนเงินแล้ว {refunds.length.toLocaleString('en')} ใบ</h2>
           <ul className={styles.refunds}>
             {refunds.map((refund) => (
-              <li key={refund.opId}>
+              <li key={refund.refundId}>
                 <div className={styles.rowHeading}>
                   <strong>{refund.documentNo}</strong>
                   <strong>{formatBaht(-refund.totalSatang)}</strong>
@@ -103,18 +117,22 @@ export function BillPage(props: BillPageProps) {
                   {refundText(refund)}
                   {refund.isPending && ' (รอส่ง)'}
                 </small>
-                <Button
+                <OpenDocumentButton
                   size="small"
-                  onClick={() => setOpened({ kind: 'refund', opId: refund.opId })}
+                  kind="refund"
+                  opId={refund.opId}
+                  onOpen={setOpened}
                 >
                   ดูใบคืนเงิน {refund.documentNo}
-                </Button>
+                </OpenDocumentButton>
               </li>
             ))}
           </ul>
         </Card>
       )}
-      <Button onClick={() => setOpened({ kind: 'receipt', opId })}>ดูใบเสร็จ</Button>
+      <OpenDocumentButton kind="receipt" opId={opId} onOpen={setOpened}>
+        ดูใบเสร็จ
+      </OpenDocumentButton>
       {refundAction()}
       <p className={styles.detail}>บิลที่ปิดแล้วแก้หรือลบไม่ได้ ถ้าผิดให้คืนเงินแล้วขายใหม่</p>
       {opened && <ReceiptDialog {...opened} database={database} onClose={() => setOpened(null)} />}

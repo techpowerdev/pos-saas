@@ -235,6 +235,10 @@ export class DeviceDatabase extends Dexie {
       productModifierGroups: '[productId+groupId]',
       operations: 'seq, &opId, entityId, pendingSeq',
     });
+    // หาบิลจากเลข และใบคืนจากบิล โดยไม่ต้องอ่านทุกงาน
+    this.version(2).stores({
+      operations: 'seq, &opId, entityId, pendingSeq, document.docNo, payload.orderId',
+    });
   }
 
   async readState<Key extends keyof State>(key: Key): Promise<State[Key] | undefined> {

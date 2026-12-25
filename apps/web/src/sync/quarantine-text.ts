@@ -127,6 +127,9 @@ const REFUND_REASONS: Record<string, Reason> = {
     explain: ({ errorDetail, receivedAt }, { claimedAt }) => {
       if (errorDetail === 'businessDate') return 'วันที่ของยอดคืนไม่ตรงกับเวลาที่คืนเงิน';
       if (errorDetail === 'shiftId') return 'เวลาที่คืนเงินอยู่ก่อนเวลาเปิดกะเกิน 1 วัน';
+      if (errorDetail === 'orderId') {
+        return 'เวลาที่คืนเงินอยู่ก่อนเวลาขายเกิน 1 ชั่วโมง นาฬิกาของเครื่องที่คืนอาจช้าไป ถ้ากดรับ ยอดคืนจะหักในวันที่ตามเวลานั้น';
+      }
       const received = `เซิร์ฟเวอร์ได้รับเมื่อ ${timeText(receivedAt, claimedAt ?? receivedAt)}`;
       return `${claimedAt ? `ในเครื่องเป็น ${timeText(claimedAt, receivedAt)} แต่` : ''}${received}`;
     },

@@ -1,5 +1,6 @@
 import {
   acceptRevokedSchema,
+  billLookupQuerySchema,
   pushRequestSchema,
   quarantineQuerySchema,
   resolveQuarantineSchema,
@@ -8,6 +9,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { anyDeviceOf, deviceOf, ownerOf, parse, parseQuery } from '../account/index.ts';
 import type { Database } from '../platform/index.ts';
+import { lookUpBill } from './bill-lookup.ts';
 import { pull } from './pull.ts';
 import { push } from './push.ts';
 import { listQuarantine, readDetail } from './quarantine-list.ts';
@@ -49,6 +51,14 @@ export function registerSync(app: FastifyInstance, database: Database): void {
 
   app.get('/v1/sync/stock', { config: { access: 'device' } }, async (request) =>
     pullStock(database, deviceOf(request), parse(stockQuerySchema, request.query).since ?? null),
+  );
+
+  app.get('/v1/orders', { config: { access: 'device' } }, async (request) =>
+    lookUpBill(
+      database,
+      deviceOf(request).shopId,
+      parseQuery(billLookupQuerySchema, request.query).documentNo,
+    ),
   );
 
   registerQuarantine(app, database);

@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { calculateBill, type PullResponse, type RefundCreate } from '@pos/core';
+import {
+  calculateBill,
+  type OrderCreate,
+  type PullResponse,
+  type RefundCreate,
+  type ServerBill,
+} from '@pos/core';
 import type { BrowserContext, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { testId } from '../../apps/web/src/storage-test-data.ts';
@@ -531,6 +537,295 @@ describe('บันทึกไม่แน่นอน', () => {
     await button('ตรวจอีกครั้ง').click();
     await payout().getByText('V01A-000001').waitFor();
     expect(await operations('refund.create')).toHaveLength(1);
+  });
+});
+
+const OTHER_BILL = 'R02A-000593';
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const search = () => page.getByRole('textbox', { name: 'ค้นเลขบิล' });
+
+/** บิลตามที่เซิร์ฟเวอร์รู้ ไม่บอกอย่างอื่นคือขายจากจุดคิดเงิน 2 */
+function serverBill(goods: Goods[], change: Partial<ServerBill> = {}): ServerBill {
+  const { lines, ...bill } = calculateBill({
+    vatRateBp: 700,
+    lines: goods.map(({ satang, qtyMilli = 1000 }) => ({
+      ...{ unitPriceSatang: satang, modifiersSatang: 0, qtyMilli },
+      taxCategory: 'vat' as const,
+    })),
+  });
+  const { totalSatang, calcVersion, billDiscountSatang, serviceChargeSatang } = bill;
+  return {
+    serverTime: minutesAgo(0),
+    orderId: randomUUID(),
+    documentNo: OTHER_BILL,
+    order: {
+      ...{ totalSatang, calcVersion, billDiscountSatang, serviceChargeSatang },
+      soldAt: minutesAgo(90),
+      queueNo: null,
+      lines: lines.map((line, index) => ({
+        ...line,
+        productId: testId(6, index + 1),
+        name: goods[index]?.name ?? '',
+        sellBy: goods[index]?.weight ? 'weight' : 'piece',
+        unitName: goods[index]?.weight ? 'กก.' : 'ชิ้น',
+        trackStock: goods[index]?.track ?? true,
+        modifiers: [],
+      })),
+      payments: [{ method: 'cash', amountSatang: totalSatang }],
+    },
+    sellerName: 'มะลิ',
+    isTaxInvoice: false,
+    soldBy: { deviceId: testId(1, 9), registerName: 'จุดคิดเงิน 2', lastSeenAt: minutesAgo(4) },
+    refunds: [],
+    ...change,
+  };
+}
+const refundedElsewhere = (
+  lineNo: number,
+  netSatang: number,
+  qtyMilli = 1000,
+): ServerBill['refunds'][number] => ({
+  id: randomUUID(),
+  documentNo: 'V02A-000007',
+  refundedAt: minutesAgo(5),
+  method: 'cash',
+  reason: 'wrong_item',
+  totalSatang: netSatang,
+  staffName: 'มะลิ',
+  approverName: 'เจ้าของสมมติ',
+  lines: [{ lineNo, qtyMilli, netSatang }],
+});
+/** บิลของเครื่องนี้ตามที่เซิร์ฟเวอร์รู้ */
+async function sentBill(refunds: ServerBill['refunds']): Promise<ServerBill> {
+  const [operation] = await operations('order.create');
+  const order = operation?.payload as unknown as OrderCreate;
+  const { deviceId = '' } = api.me.device ?? {};
+  return {
+    ...serverBill(shopping, { refunds, documentNo: 'R01A-000001' }),
+    orderId: operation?.entityId ?? '',
+    order,
+    soldBy: { deviceId, registerName: 'จุดคิดเงิน 1', lastSeenAt: minutesAgo(0) },
+  };
+}
+async function choose(...buttons: string[]) {
+  for (const name of buttons) await button(name).click();
+}
+const doneWithRefund = async () => {
+  await pauseTaps();
+  await button('เสร็จแล้ว').click();
+  await pauseTaps();
+};
+
+describe('บิลของเครื่องอื่น', () => {
+  it('ค้นด้วยเลขเต็ม คืนบางส่วนแล้วคืนที่เหลือก่อนใบแรกส่งถึง เงินรวมเท่าบิล และสต๊อกกลับครั้งเดียว', async () => {
+    await openShop(['1', '0', '00']);
+    const bill = serverBill(shopping, { refunds: [refundedElsewhere(3, 5000)] });
+    api.bills.set(OTHER_BILL, bill);
+    await button('บิล').click();
+    await search().fill('593');
+    await page.getByText('ไม่พบบิล 593 ในเครื่องนี้').waitFor();
+    expect(api.calls).not.toContain('GET /v1/orders');
+    await search().fill(OTHER_BILL.toLowerCase());
+    await row(OTHER_BILL).getByText('คืนบางส่วน').waitFor();
+    await row(OTHER_BILL).click();
+    await openPane().getByText('ขายโดย มะลิ ที่จุดคิดเงิน 2').waitFor();
+    await openPane().getByText('V02A-000007').waitFor();
+    expect(await button('ดูใบเสร็จ').count()).toBe(0);
+    expect(await button('ดูใบคืนเงิน V02A-000007').count()).toBe(0);
+    await pauseTaps();
+    await button('คืนเงิน').click();
+    await heading(`คืนเงิน ${OTHER_BILL}`).waitFor();
+    expect(await openPane().innerText()).toMatch(/น้ำดื่ม\s+คืนครบแล้ว/);
+    await pauseTaps();
+    // งานของเครื่องนี้ยังไม่ถึงเซิร์ฟเวอร์ แต่ค้นบิลได้
+    api.refusePush = () => ({ status: 503, json: { code: 'internal' } });
+    await choose('เพิ่มจำนวน ลาเต้เย็น', 'ลูกค้าเปลี่ยนใจ', FRESH, 'คืนเงินสด 65.00');
+    await typeOwnerPin();
+    await payout().getByText('อ้างบิล R02A-000593').waitFor();
+    await button('ดูใบคืนเงิน').click();
+    const slip = page.getByRole('dialog', { name: 'ใบคืนเงิน' });
+    await slip.getByText('1 ลาเต้เย็น 65.00').waitFor();
+    await button('ปิด').click();
+    await doneWithRefund();
+
+    await openRefund(OTHER_BILL);
+    expect(await openPane().innerText()).toMatch(/ลาเต้เย็น\s+คืนได้ 1/);
+    await choose('ทั้งหมดที่เหลือ', 'ลูกค้าเปลี่ยนใจ', FRESH, 'คืนเงินสด 155.00');
+    await typeOwnerPin();
+    await payout().waitFor();
+    await doneWithRefund();
+    await row(OTHER_BILL).getByText('คืนแล้ว รอส่ง').waitFor();
+
+    expect(await refunds()).toMatchObject([
+      { orderId: bill.orderId, kind: 'refund', totalSatang: 6500, document: { docNo: 1 } },
+      {
+        orderId: bill.orderId,
+        totalSatang: 15_500,
+        lines: [
+          { lineNo: 1, refundedQtyMilli: 1000, refundedSatang: 6500 },
+          { lineNo: 2, refundedQtyMilli: 0 },
+        ],
+      },
+    ]);
+    // ลาเต้ไม่ตัดสต๊อก จึงมีแค่ครัวซองต์ที่กลับเข้า
+    const [, second] = await operations('refund.create');
+    expect(second?.refundedBill?.lines.map(({ trackStock }) => trackStock)).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    api.refusePush = () => null;
+    expect(await run('return sync.syncNow();')).toBe(true);
+    expect([...api.received.values()].filter(({ type }) => type === 'refund.create')).toHaveLength(
+      2,
+    );
+  });
+
+  it('ไม่มีเน็ตค้นไม่ได้และคืนไม่ได้ ต่อเน็ตแล้วทำต่อได้โดยไม่ต้องเลือกใหม่', async () => {
+    await openShop(['0']);
+    api.bills.set(OTHER_BILL, serverBill(shopping));
+    await button('บิล').click();
+    await setOnline(false);
+    await search().fill(OTHER_BILL);
+    await page.getByText('ต้องต่อเน็ตก่อน').waitFor();
+    await setOnline(true);
+    await button('ลองใหม่').click();
+    await openRefund(OTHER_BILL);
+    await choose('ทั้งบิล', 'ทำผิดรายการ', FRESH);
+    await setOnline(false);
+    await button('คืนเงินสด 270.00').click();
+    await page.getByText('ต้องต่อเน็ตเพื่อดูยอดล่าสุดก่อนคืน').waitFor();
+    expect(await pinDialog().count()).toBe(0);
+    await setOnline(true);
+    await button('คืนเงินสด 270.00').click();
+    await typeOwnerPin();
+    await payout().waitFor();
+    expect(await refunds()).toMatchObject([{ kind: 'void', totalSatang: 27_000 }]);
+  });
+
+  it('บิลที่ไม่มีในร้าน บิลที่ออกใบกำกับภาษี และเครื่องที่นาฬิกาช้า คืนไม่ได้', async () => {
+    await openShop(['0']);
+    await button('บิล').click();
+    await search().fill('R09Z-000001');
+    await page.getByText('ไม่พบบิล R09Z-000001 ในร้านนี้').waitFor();
+
+    api.bills.set(OTHER_BILL, serverBill(shopping, { isTaxInvoice: true }));
+    await search().fill(OTHER_BILL);
+    await row(OTHER_BILL).click();
+    await page.getByText('บิลที่ออกเป็นใบกำกับภาษียังคืนเงินในระบบไม่ได้').waitFor();
+    expect(await button('คืนเงิน').count()).toBe(0);
+
+    const bill = serverBill(shopping, { documentNo: 'R02A-000594' });
+    bill.order.soldAt = minutesAgo(-70);
+    api.bills.set(bill.documentNo, bill);
+    await pauseTaps();
+    await search().fill(bill.documentNo);
+    await openRefund(bill.documentNo);
+    await choose('ทั้งบิล', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 270.00');
+    await page.getByText('นาฬิกาของเครื่องนี้ช้ากว่าเวลาที่ขาย').waitFor();
+    expect(await pinDialog().count()).toBe(0);
+    expect(await refunds()).toEqual([]);
+  });
+
+  it('เครื่องที่ขายขาดการติดต่อเกิน 15 นาที เตือนก่อนใส่ PIN แต่ยังคืนได้', async () => {
+    await openShop(['0']);
+    const quiet = serverBill(shopping);
+    quiet.soldBy.lastSeenAt = minutesAgo(16);
+    api.bills.set(OTHER_BILL, quiet);
+    api.bills.set('R02A-000594', serverBill(shopping, { documentNo: 'R02A-000594' }));
+    await button('บิล').click();
+    await search().fill('R02A-000594');
+    await openRefund('R02A-000594');
+    expect(await page.getByText('อาจคืนเงินบิลนี้ไปแล้วแต่ยังไม่ส่ง').count()).toBe(0);
+    await search().fill(OTHER_BILL);
+    await openRefund(OTHER_BILL);
+    await page.getByText('จุดคิดเงิน 2 ที่ขายบิลนี้ไม่ได้ต่อเน็ตตั้งแต่').waitFor();
+    await choose('ทั้งบิล', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 270.00');
+    await typeOwnerPin();
+    await payout().waitFor();
+  });
+});
+
+describe('บิลของเครื่องนี้ที่อีกเครื่องคืนไปแล้ว', () => {
+  it('มีเน็ตบอกยอดที่เหลือก่อนใส่ PIN แล้วคืนที่เหลือได้พอดี', async () => {
+    await openShop(['0']);
+    const bill = await sell(shopping);
+    api.bills.set(bill, await sentBill([refundedElsewhere(1, 6500)]));
+    await button('บิล').click();
+    await openRefund(bill);
+    await choose('ทั้งบิล', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 270.00');
+    await page.getByText('บางรายการเพิ่งถูกคืนไปแล้ว').waitFor();
+    expect(await pinDialog().count()).toBe(0);
+    expect(await openPane().innerText()).toMatch(/ลาเต้เย็น\s+คืนได้ 1/);
+    await button('คืนเงินสด 205.00').click();
+    await typeOwnerPin();
+    await payout().waitFor();
+    expect(await refunds()).toMatchObject([
+      {
+        kind: 'refund',
+        totalSatang: 20_500,
+        lines: [{ refundedQtyMilli: 1000, refundedSatang: 6500 }, {}, {}],
+      },
+    ]);
+  });
+
+  it('คืนชิ้นเดียวกันไปแล้วทั้งสองเครื่อง รายการอื่นยังคืนได้', async () => {
+    await openShop(['0']);
+    const bill = await sell(shopping);
+    await button('บิล').click();
+    await setOnline(false);
+    await openRefund(bill);
+    await choose('เพิ่มจำนวน ครัวซองต์', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 90.00');
+    await typeOwnerPin();
+    await payout().waitFor();
+    await doneWithRefund();
+    await setOnline(true);
+    api.bills.set(bill, await sentBill([refundedElsewhere(2, 9000)]));
+    await openRefund(bill);
+    await choose('ทั้งหมดที่เหลือ', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 180.00');
+    await typeOwnerPin();
+    await payout().waitFor();
+    expect((await refunds())[1]?.lines.map(({ lineNo }) => lineNo)).toEqual([1, 3]);
+  });
+
+  it('เซิร์ฟเวอร์ไม่ตอบใน 5 วินาที คืนจากข้อมูลในเครื่องได้', async () => {
+    await openShop(['0']);
+    const bill = await sell(shopping);
+    const { promise, resolve } = Promise.withResolvers<void>();
+    api.slowReply = { to: 'GET /v1/orders', until: promise };
+    await button('บิล').click();
+    await openRefund(bill);
+    await choose('ทั้งบิล', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 270.00');
+    await button('กำลังดูยอดล่าสุด').waitFor();
+    await typeOwnerPin();
+    await payout().waitFor();
+    resolve();
+  });
+});
+
+describe.each([360, 1280])('บิลของเครื่องอื่น จอกว้าง %i px', (width) => {
+  it.each(['normal', 'large'])('ไม่ล้นและใช้ได้ทุกคน (ตัวหนังสือ %s)', async (size) => {
+    await openShop(['0']);
+    const bill = serverBill(shopping, { refunds: [refundedElsewhere(3, 5000)] });
+    bill.soldBy = { ...bill.soldBy, lastSeenAt: minutesAgo(200) };
+    api.bills.set(OTHER_BILL, bill);
+    await page.setViewportSize({ width, height: 800 });
+    await page.evaluate((value) => {
+      document.documentElement.dataset.textSize = value;
+    }, size);
+    await button('บิล').click();
+    await search().fill('593');
+    await page.getByText('ไม่พบบิล 593 ในเครื่องนี้').waitFor();
+    await expectAccessible(page);
+    await shot(`search-${width}-${size}`);
+    await search().fill(OTHER_BILL);
+    await openRefund(OTHER_BILL);
+    await expectAccessible(page);
+    await shot(`other-refund-${width}-${size}`);
+    await button('กลับ').click();
+    await heading(OTHER_BILL).waitFor();
+    await expectAccessible(page);
+    await shot(`other-bill-${width}-${size}`);
   });
 });
 

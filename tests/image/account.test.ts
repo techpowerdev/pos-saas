@@ -902,6 +902,7 @@ describe('ใครเรียก API ไหนได้', () => {
     'GET /v1/sync/stock': (shop) => [
       `/v1/sync/stock?shop_id=${shop.shopId}&device_id=${shop.deviceId}`,
     ],
+    'GET /v1/orders': (shop) => [`/v1/orders?document_no=R01A-000001&shop_id=${shop.shopId}`],
     'GET /v1/products/:id/stock-movements': (shop) => [
       `/v1/products/${shop.productId}/stock-movements`,
     ],

@@ -1,19 +1,34 @@
-import type { RefundQuantity } from '@pos/core';
-import { REFUND_METHOD_NAMES } from '@pos/core';
+import {
+  REFUND_CLOCK_SLACK_MS,
+  REFUND_METHOD_NAMES,
+  type RefundQuantity,
+  type ServerBill,
+} from '@pos/core';
 import { useEffect, useRef, useState } from 'react';
 import type { AskOwner } from '../selling/index.ts';
 import {
+  type BillDetail,
   type DeviceDatabase,
   LocalError,
   type LocalErrorCode,
   type LocalRefund,
+  lookUpBill,
   type RefundRequest,
+  readBill,
   readRefund,
   recordRefund,
 } from '../sync/index.ts';
+import { refundTotal } from './refund-draft.ts';
 
 const NOT_REFUNDED = 'ยังไม่ได้คืนเงิน อย่าเพิ่งจ่ายเงินให้ลูกค้า';
 const UNCERTAIN = 'ยังไม่แน่ใจว่าบันทึกการคืนเงินแล้วหรือยัง อย่าเพิ่งจ่ายเงินให้ลูกค้า กดตรวจอีกครั้ง';
+
+const CHANGED = `${NOT_REFUNDED} บางรายการเพิ่งถูกคืนไปแล้ว ตรวจรายการและยอดที่เหลือก่อนกดอีกครั้ง`;
+const NOT_CHECKED = {
+  missing: `${NOT_REFUNDED} เซิร์ฟเวอร์ไม่มีบิลนี้แล้ว ค้นเลขบิลใหม่อีกครั้ง`,
+  failed: `${NOT_REFUNDED} บิลนี้ไม่อยู่ในเครื่อง ต้องต่อเน็ตเพื่อดูยอดล่าสุดก่อนคืน ลองอีกครั้ง`,
+};
+const SLOW_CLOCK = `${NOT_REFUNDED} นาฬิกาของเครื่องนี้ช้ากว่าเวลาที่ขาย ตั้งเวลาเครื่องให้ถูกแล้วลองอีกครั้ง`;
 
 const codeOf = (error: unknown): LocalErrorCode =>
   error instanceof LocalError ? error.code : 'storage_failed';
@@ -64,7 +79,11 @@ async function recordOrFind(database: DeviceDatabase, request: RefundRequest): P
 export type RefundChoice = Pick<
   RefundRequest,
   'orderId' | 'shiftId' | 'method' | 'reason' | 'restock' | 'totalSatang'
-> & { documentNo: string; lines: readonly RefundQuantity[] };
+> & {
+  /** บิลที่คนขายเห็นอยู่ */
+  bill: BillDetail;
+  lines: readonly RefundQuantity[];
+};
 
 type RefundOptions = {
   database: DeviceDatabase;
@@ -72,10 +91,14 @@ type RefundOptions = {
   askOwner: AskOwner;
   onSaved: (refund: LocalRefund) => void;
   onTabReplaced: () => void;
+  /** ได้บิลล่าสุดจากเซิร์ฟเวอร์ก่อนคืน */
+  onServerBill: (bill: ServerBill) => void;
 };
 
 export type RefundState = {
   isBusy: boolean;
+  /** กำลังถามเซิร์ฟเวอร์ */
+  isChecking: boolean;
   isUncertain: boolean;
   error: string | null;
   submit: (choice: RefundChoice) => void;
@@ -85,8 +108,9 @@ export type RefundState = {
 
 /** ขอ PIN เจ้าของทุกครั้งแล้วบันทึก ทำทีละอย่าง การแตะซ้ำจึงได้ใบคืนใบเดียว */
 export function useRefund(options: RefundOptions): RefundState {
-  const { database, sellerId, askOwner, onSaved, onTabReplaced } = options;
+  const { database, sellerId, askOwner, onSaved, onTabReplaced, onServerBill } = options;
   const [isBusy, setIsBusy] = useState(false);
+  const [isChecking, setIsChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [uncertain, setUncertain] = useState<RefundRequest | null>(null);
   const working = useRef(false);
@@ -116,13 +140,49 @@ export function useRefund(options: RefundOptions): RefundState {
     setError(errorText(outcome.code));
   };
 
-  const submit = ({ documentNo, ...choice }: RefundChoice) =>
+  /** อีกเครื่องอาจเพิ่งคืนไป จึงถามก่อนขอ PIN ทุกครั้ง คืน `undefined` เมื่อต้องหยุด */
+  const checkLatest = async (
+    { bill, orderId, lines, totalSatang }: RefundChoice,
+    signal: AbortSignal,
+  ): Promise<ServerBill | null | undefined> => {
+    setIsChecking(true);
+    try {
+      const lookup = await lookUpBill(bill.documentNo);
+      if (signal.aborted) return undefined;
+      const isFound = lookup.name === 'found' && lookup.bill.orderId === orderId;
+      if (!isFound && bill.opId === null) {
+        setError(NOT_CHECKED[lookup.name === 'failed' ? 'failed' : 'missing']);
+        return undefined;
+      }
+      if (isFound) onServerBill(lookup.bill);
+      // ถามไม่ได้ก็ยังใช้สิ่งที่เคยรู้ของบิลในเครื่อง
+      const server = isFound ? lookup.bill : bill.server;
+      const latest = await readBill(database, orderId, server);
+      if (signal.aborted) return undefined;
+      if (latest?.isTaxInvoice === false && refundTotal(latest, lines) === totalSatang)
+        return server;
+      setError(CHANGED);
+    } catch (cause) {
+      setError(errorText(codeOf(cause)));
+    } finally {
+      setIsChecking(false);
+    }
+    return undefined;
+  };
+
+  const submit = (options: RefundChoice) =>
     once(async () => {
       if (uncertain) return;
+      const { bill, ...choice } = options;
+      if (Date.now() < Date.parse(bill.soldAt) - REFUND_CLOCK_SLACK_MS) {
+        return setError(SLOW_CLOCK);
+      }
       const controller = new AbortController();
       asking.current = controller;
+      const server = await checkLatest(options, controller.signal);
+      if (server === undefined) return;
       const approval = await askOwner({
-        title: `${REFUND_METHOD_NAMES[choice.method]} บิล ${documentNo}`,
+        title: `${REFUND_METHOD_NAMES[choice.method]} บิล ${bill.documentNo}`,
         amountSatang: choice.totalSatang,
         touchOnly: true,
         signal: controller.signal,
@@ -130,6 +190,7 @@ export function useRefund(options: RefundOptions): RefundState {
       if (!approval || controller.signal.aborted) return;
       await save({
         ...choice,
+        server,
         opId: crypto.randomUUID(),
         refundId: crypto.randomUUID(),
         documentId: crypto.randomUUID(),
@@ -141,6 +202,7 @@ export function useRefund(options: RefundOptions): RefundState {
 
   return {
     isBusy,
+    isChecking,
     isUncertain: uncertain !== null,
     error,
     submit,

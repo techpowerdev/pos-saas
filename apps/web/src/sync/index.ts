@@ -1,7 +1,9 @@
+export { fullReceiptNo, lookUpBill } from './bill-lookup.ts';
 export {
   type BillDetail,
   type BillPage,
   type LocalBill,
+  type OtherRegister,
   type RefundState,
   readBill,
   readBills,
@@ -65,7 +67,13 @@ export { QuarantinePage } from './quarantine-page.tsx';
 export { timeText } from './quarantine-text.ts';
 export { takeQueueNo } from './queue-no.ts';
 export { readReceiptSource, readRefundSlipSource } from './receipt-source.ts';
-export { type LocalRefund, type RefundRequest, readRefund, recordRefund } from './refund.ts';
+export {
+  type BillRefund,
+  type LocalRefund,
+  type RefundRequest,
+  readRefund,
+  recordRefund,
+} from './refund.ts';
 export { refundText } from './refund-text.ts';
 export { holdSaleTab, type SaleTabHold, type SaleTabState } from './sale-tab.ts';
 export { openShift, readShift } from './shift.ts';
@@ -97,7 +105,7 @@ export {
 } from './stock.ts';
 export { startSync, syncNow } from './sync-loop.ts';
 export { SyncPill, useOffline } from './sync-pill.tsx';
-export { useBill, useBills } from './use-bills.ts';
+export { useBill, useBillLookup, useBills } from './use-bills.ts';
 export { useHeldBills } from './use-held-bills.ts';
 export { useSaleTab } from './use-sale-tab.ts';
 export { useOpenShift, useShiftProblem } from './use-shift.ts';
