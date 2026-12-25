@@ -70,7 +70,7 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
         >
           <TextField
             label="ชื่อร้าน"
-            hint="ชื่อนี้อยู่บนใบเสร็จและยังแก้ทีหลังไม่ได้ ตรวจตัวสะกดก่อนไปต่อ"
+            hint="ชื่อนี้อยู่บนใบเสร็จ เปลี่ยนทีหลังได้"
             autoComplete="organization"
             {...text('name')}
           />

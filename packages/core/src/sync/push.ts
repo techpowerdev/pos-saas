@@ -207,6 +207,9 @@ const payment = z
     'เงินที่ยื่นไม่ตรงกับวิธีรับเงิน',
   );
 
+/** ชื่อร้านที่อยู่บนใบ แอปรุ่นก่อน C7 ไม่ส่ง (ADR C7-01) */
+const documentShopName = name.optional();
+
 /** ใบเสร็จหรือใบอย่างย่อที่ออกพร้อมบิล */
 const document = z
   .strictObject({
@@ -215,6 +218,7 @@ const document = z
     docNo: z.int().positive(),
     docType: z.enum(['receipt', 'tax_abbreviated']),
     taxProfileId: id,
+    shopName: documentShopName,
     rdMachineCode: z.string().min(1).max(200).nullable(),
     issuedAt: time,
   })
@@ -303,6 +307,7 @@ export const refundCreateSchema = z.strictObject({
     seriesId: id,
     docNo: z.int().positive(),
     taxProfileId: id,
+    shopName: documentShopName,
     issuedAt: time,
   }),
 });

@@ -3,6 +3,9 @@ import type { DeviceDatabase, IssuedDocument, NewOperation, Operation } from './
 import { LocalError, withLocalErrors } from './local-error.ts';
 import { addOperations } from './operations.ts';
 
+/** เอกสารที่แอปรุ่นนี้ออกมีชื่อร้านเสมอ (ADR C7-01) */
+export type NamedDocument = { document: { shopName: string } };
+
 type DocumentRequest = {
   /** รหัสของงานแรกที่ `build` คืน กำหนดครั้งเดียวตอนกดปิดบิล แล้วใช้รหัสเดิมเมื่อสั่งซ้ำ */
   opId: string;

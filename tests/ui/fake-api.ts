@@ -25,6 +25,7 @@ import {
   type ServerBill,
   type ShiftDetail,
   type ShiftList,
+  type ShopName,
   type ShopPromptpay,
   type ShopSettings,
   type ShopSetup,
@@ -39,6 +40,7 @@ import {
   updateCategorySchema,
   updateModifierGroupSchema,
   updateProductSchema,
+  updateShopNameSchema,
   updateShopSettingsSchema,
   updateTaxProfileSchema,
   vatSchema,
@@ -231,6 +233,21 @@ export class FakeApi {
   private createTaxProfile(input: unknown): void {
     const { registered, taxId = null } = vatSchema.parse(input);
     this.taxProfile = { vatRegistered: registered, taxId };
+  }
+
+  private readonly nameReply = (): ShopName => ({
+    name: this.shopName,
+    vatRegistered: this.taxProfile.vatRegistered,
+  });
+
+  /** แก้ทับแถวร้านให้เครื่องดึงเหมือนเซิร์ฟเวอร์จริง */
+  rename(name: string): void {
+    this.shopName = name;
+    if (this.me.owner?.shop) this.me.owner.shop.name = name;
+    if (!this.shopData) return;
+    const rev = this.shopData.to + 1;
+    const shops = this.shopData.shops.map((shop) => ({ ...shop, rev, name }));
+    this.shopData = { ...this.shopData, to: rev, shops };
   }
 
   /** เพิ่มแถวใหม่ให้เครื่องดึงเหมือนเซิร์ฟเวอร์จริง แถวเดิมยังอยู่ */
@@ -654,6 +671,7 @@ export class FakeApi {
       return { json: setup };
     }
     if (path === 'GET /v1/shop/promptpay') return { json: { promptpay: this.promptpay } };
+    if (path === 'GET /v1/shop/name') return { json: this.nameReply() };
     if (path === 'GET /v1/shop/tax-profile') return { json: this.taxProfile };
     if (path === 'GET /v1/reports/sales') {
       this.reportQueries.push(Object.fromEntries(query));
@@ -689,6 +707,10 @@ export class FakeApi {
     if (path === 'PUT /v1/shop/promptpay') {
       this.promptpay = shopPromptpaySchema.parse(body).promptpay;
       return { json: { promptpay: this.promptpay } };
+    }
+    if (path === 'PUT /v1/shop/name') {
+      this.rename(updateShopNameSchema.parse(body).name);
+      return { json: this.nameReply() };
     }
     if (path === 'PUT /v1/shop/tax-profile') {
       this.changeTaxId(updateTaxProfileSchema.parse(body).taxId);

@@ -124,7 +124,12 @@ describe('เนื้อหาของบิลที่ปิด', () => {
       queueNo: '12',
       businessDate: '2026-12-25',
       discountApprovedBy: testId(12, 2),
-      document: { docNo: 5, taxProfileId: testId(8, 2), issuedAt: soldAt },
+      document: {
+        docNo: 5,
+        taxProfileId: testId(8, 2),
+        shopName: 'ร้านสมมติ',
+        issuedAt: soldAt,
+      },
     });
     expect(order.lines).toMatchObject([
       { modifiers: [{ name: 'ไข่มุก', priceSatang: 1000 }], trackStock: false },

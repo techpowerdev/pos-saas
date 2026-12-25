@@ -259,8 +259,8 @@ async function insertRefund(
   await tx.query(
     `INSERT INTO pos.documents
        (shop_id, id, series_id, doc_no, doc_type, order_id, refund_id, tax_profile_id, issued_at,
-        business_date)
-     VALUES ($1, $2, $3, $4, 'refund_slip', $5, $6, $7, $8, $9)`,
+        business_date, shop_name)
+     VALUES ($1, $2, $3, $4, 'refund_slip', $5, $6, $7, $8, $9, $10)`,
     [
       shopId,
       document.id,
@@ -271,6 +271,7 @@ async function insertRefund(
       document.taxProfileId,
       document.issuedAt,
       businessDate,
+      document.shopName,
     ],
   );
 }

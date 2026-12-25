@@ -16,6 +16,7 @@ import {
   registerSchema,
   type ShopPromptpay,
   type ShopTaxProfile,
+  shopNameSchema,
   shopPromptpaySchema,
   shopSettingsSchema,
   shopSetupSchema,
@@ -134,6 +135,8 @@ export const api = {
   promptpay: async () => (await call(shopPromptpaySchema, 'GET', '/v1/shop/promptpay')).promptpay,
   updatePromptpay: async (promptpay: ShopPromptpay['promptpay']) =>
     (await call(shopPromptpaySchema, 'PUT', '/v1/shop/promptpay', { promptpay })).promptpay,
+  shopName: () => call(shopNameSchema, 'GET', '/v1/shop/name'),
+  updateShopName: (name: string) => call(shopNameSchema, 'PUT', '/v1/shop/name', { name }),
   taxProfile: () => call(taxProfileSchema, 'GET', '/v1/shop/tax-profile'),
   updateTaxId: (taxId: ShopTaxProfile['taxId']) =>
     call(taxProfileSchema, 'PUT', '/v1/shop/tax-profile', { taxId }),

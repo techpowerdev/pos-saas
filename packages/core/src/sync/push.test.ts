@@ -103,7 +103,14 @@ describe('เนื้อหาบิล', () => {
     expect(orderCreateSchema.parse(order)).toEqual(order);
   });
 
+  it('รับชื่อร้านบนเอกสาร และรับบิลจากแอปรุ่นก่อนที่ไม่มีชื่อ', () => {
+    const named = { ...order, document: { ...order.document, shopName: 'ร้านสมมติ' } };
+    expect(orderCreateSchema.parse(named)).toEqual(named);
+    expect(orderCreateSchema.parse(order).document.shopName).toBeUndefined();
+  });
+
   it.each<[string, object]>([
+    ['ชื่อร้านบนเอกสารว่าง', { document: { ...order.document, shopName: '' } }],
     ['มีช่องที่ไม่รู้จัก', { shopId: id(9) }],
     ['ราคามีทศนิยม', { totalSatang: 6000.5 }],
     ['ไม่มีรายการ', { lines: [] }],
@@ -171,6 +178,7 @@ describe('ใบคืนเงิน', () => {
   };
   it.each<[string, object, boolean]>([
     ['ครบ', {}, true],
+    ['มีชื่อร้านบนใบ', { document: { ...refund.document, shopName: 'ร้านสมมติ' } }, true],
     ['ไม่ได้เลือกรายการ', { lines: [] }, false],
     ['รายการซ้ำ', { lines: [line, line] }, false],
     ['เงินที่คืนไปแล้วไม่มีจำนวน', { lines: [{ ...line, refundedSatang: 1 }] }, false],

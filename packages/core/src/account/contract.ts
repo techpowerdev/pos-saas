@@ -52,6 +52,9 @@ export const createShopSchema = z.object({
   pin: pinSchema('owner'),
 });
 
+export const shopNameSchema = z.object({ name: z.string(), vatRegistered: z.boolean() });
+export const updateShopNameSchema = z.strictObject({ name });
+
 export const taxProfileSchema = z.object({
   vatRegistered: z.boolean(),
   /** `null` คือยังไม่ใส่ มีได้เฉพาะร้านที่ไม่จด VAT */
@@ -150,5 +153,6 @@ export type Enrolled = z.infer<typeof enrolledSchema>;
 export type Me = z.infer<typeof meSchema>;
 export type Register = z.infer<typeof registerSchema>;
 export type ListedStaff = z.infer<typeof listedStaffSchema>;
+export type ShopName = z.infer<typeof shopNameSchema>;
 export type ShopTaxProfile = z.infer<typeof taxProfileSchema>;
 export type Staff = z.infer<typeof staffSchema>;

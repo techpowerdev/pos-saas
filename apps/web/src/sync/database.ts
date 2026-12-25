@@ -167,6 +167,8 @@ type State = {
   lastSeq: number;
   /** ข้อมูลร้านที่ได้รับแล้ว `complete` เป็นจริงเมื่อเคยได้ครบทุกชุด `rowsVersion` บอกว่าแอปรุ่นไหนเก็บ */
   pull: { cursor: number; complete: boolean; rowsVersion?: number };
+  /** ชื่อร้านก่อนแก้ครั้งแรก ใช้กับเอกสารจากแอปรุ่นก่อน C7 ซึ่งไม่มีชื่อในเนื้อหา ไม่มีคือยังไม่เคยแก้ */
+  firstShopName: string;
   context: PullResponse['context'] & Pick<PullResponse, 'serverTime'>;
   access: DeviceAccess;
   sync: SyncRecord;

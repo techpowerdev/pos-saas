@@ -130,8 +130,8 @@ async function insertDocument(
   await tx.query(
     `INSERT INTO pos.documents
        (shop_id, id, series_id, doc_no, doc_type, order_id, tax_profile_id, rd_machine_code,
-        issued_at, business_date)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        issued_at, business_date, shop_name)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
     [
       shopId,
       document.id,
@@ -143,6 +143,7 @@ async function insertDocument(
       document.rdMachineCode,
       document.issuedAt,
       businessDate,
+      document.shopName,
     ],
   );
 }

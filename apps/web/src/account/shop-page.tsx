@@ -1,5 +1,6 @@
 import { Button, Card, ignoreRepeatTap } from '../platform/index.ts';
 import styles from './account.module.css';
+import { ShopNameCard } from './shop-name-card.tsx';
 import { ShopTypeCard } from './shop-type-card.tsx';
 import { TaxProfileCard } from './tax-profile-card.tsx';
 
@@ -7,15 +8,17 @@ type ShopPageProps = {
   onEnded: () => void;
   /** ให้เครื่องนี้ใช้ค่าใหม่ทันที */
   onChanged: () => Promise<void>;
+  onRenamed: (name: string) => Promise<void>;
   /** `null` คือไม่ได้อยู่บนเครื่องขาย */
   onPractise: (() => void) | null;
 };
 
 /** ข้อมูลของร้าน แต่ละเรื่องเป็นการ์ดที่โหลดและบันทึกเอง */
-export function ShopPage({ onEnded, onChanged, onPractise }: ShopPageProps) {
+export function ShopPage({ onEnded, onChanged, onRenamed, onPractise }: ShopPageProps) {
   return (
     <>
       <h1>ร้าน</h1>
+      <ShopNameCard onEnded={onEnded} onRenamed={onRenamed} />
       <TaxProfileCard onEnded={onEnded} />
       <ShopTypeCard onEnded={onEnded} onChanged={onChanged} />
       {onPractise && (
