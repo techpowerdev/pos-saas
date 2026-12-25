@@ -419,7 +419,9 @@ describe('รายการล่าสุดและปรับจากม�
       staffName: 'คนขายสมมติ',
       occurredAt: operations.at(-1)?.occurredAt,
     });
-    expect(JSON.stringify(body)).not.toMatch(/cost|3210/);
+    // เลขสุ่มใน uuid และเวลาอาจบังเอิญตรงกับต้นทุน
+    const movements = rows.map(({ id: _id, occurredAt: _at, ...row }) => row);
+    expect(JSON.stringify({ ...body, movements })).not.toMatch(/cost|3210/);
   });
 
   it('เจ้าของปรับจากมือถือ ส่งซ้ำพร้อมกันได้รายการเดียว และเห็นยอดในรายการสินค้า', async () => {
