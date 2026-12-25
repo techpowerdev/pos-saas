@@ -39,6 +39,12 @@ export const CashLines = ({ report, countedSatang, expectedSatang }: CashLinesPr
   <dl className={styles.lines}>
     <Line label="เงินทอนตั้งต้น" value={formatBaht(report.openingFloatSatang)} />
     <Line label="ขายเงินสด" value={formatBaht(report.sales.receivedSatang.cash)} />
+    {report.cash.payInSatang > 0 && (
+      <Line label="เงินเข้า" value={formatBaht(report.cash.payInSatang)} />
+    )}
+    {report.cash.payOutSatang > 0 && (
+      <Line label="เงินออก" value={formatBaht(-report.cash.payOutSatang)} />
+    )}
     <Line label="ควรมี" value={formatBaht(expectedSatang)} tone="total" />
     <Line label="นับได้" value={formatBaht(countedSatang)} tone="total" />
   </dl>

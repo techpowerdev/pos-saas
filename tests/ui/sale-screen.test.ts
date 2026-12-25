@@ -403,7 +403,7 @@ describe('เก็บบิลที่ทำอยู่', () => {
   it('ไปหน้าอื่นแล้วกลับมา รายการยังอยู่', async () => {
     await open();
     for (let count = 0; count < 5; count += 1) await tile('โซดา').click();
-    await button('ปิดกะ').click();
+    await button('กะ').click();
     await button('ขาย').click();
     await search().waitFor();
     expect(await lines()).toEqual(['โซดา 60.00 5']);
@@ -465,7 +465,7 @@ describe('เก็บบิลที่ทำอยู่', () => {
     await button('ลบ โซดา').click();
     const warning = page.getByText('ถ้าปิดแอปตอนนี้รายการจะหาย').filter({ visible: true });
     await warning.waitFor();
-    await button('ปิดกะ').click();
+    await button('กะ').click();
     await button('ขาย').click();
     await search().waitFor();
     expect(await lines()).toEqual(['ปลาเส้น 10.00 1', 'สบู่ก้อน 18.00 1']);

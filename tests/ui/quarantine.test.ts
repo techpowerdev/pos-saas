@@ -290,6 +290,32 @@ describe('บิลที่ต้องตรวจ', () => {
     expect(api.decisions).toEqual([target, target]);
   });
 
+  it('เงินเข้า-ออกที่ถูกกักบอกยอด เหตุผล และสาเหตุ แล้วกดรับได้', async () => {
+    const row = add(1, 'wrong_time', {
+      type: 'cash.move',
+      errorDetail: 'shiftId',
+      receiptNo: null,
+      totalSatang: null,
+    });
+    row.payload = {
+      shiftId: id(900),
+      staffId: id(901),
+      kind: 'pay_out',
+      amountSatang: 8550,
+      reason: 'other',
+      note: 'ค่าส่งของ',
+      afterCount: false,
+    };
+    await openAsOwner();
+    await button(/^เงินเข้า-ออกลิ้นชัก/).click();
+    await page.getByText('เวลาที่บันทึกอยู่ก่อนเวลาเปิดกะเกิน 1 วัน').waitFor();
+    await page.getByText('เงินออก: อื่น ๆ (ค่าส่งของ)').waitFor();
+    await page.getByText('85.50', { exact: true }).waitFor();
+    await expectAccessible(page);
+    await button('รับรายการนี้').click();
+    await page.getByText('ไม่มีบิลที่ต้องตรวจ').waitFor();
+  });
+
   it('สาเหตุและชนิดงานที่แอปรุ่นนี้ไม่รู้จักยังเปิดดูได้', async () => {
     add(1, 'added_later', { type: 'added.later', receiptNo: null, totalSatang: null });
     add(2, 'invalid_payload', { receiptNo: null, totalSatang: null, staffName: null });

@@ -127,6 +127,46 @@ export const shiftCloseSchema = z.strictObject({
 });
 export type ShiftClose = z.infer<typeof shiftCloseSchema>;
 
+/** เหตุผลที่เลือกได้ของแต่ละทาง รายการแก้หรือลบไม่ได้ จึงแก้ด้วย `correction` ในทางตรงข้าม */
+export const CASH_REASONS = {
+  pay_out: ['purchase', 'wages', 'owner_draw', 'correction', 'other'],
+  pay_in: ['add_change', 'return_draw', 'correction', 'other'],
+} as const;
+export type CashMoveKind = keyof typeof CASH_REASONS;
+export type CashReason = (typeof CASH_REASONS)[CashMoveKind][number];
+
+/** 1,000,000 บาท กันการพิมพ์เลขเกินมา */
+export const MAX_CASH_MOVE_SATANG = 100_000_000;
+
+/** ข้อความของเหตุผล `other` */
+export const cashNoteSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  // ฐานข้อมูลเก็บอักขระสองแบบนี้ไม่ได้
+  .refine((text) => !text.includes('\0') && !/\p{Surrogate}/u.test(text), 'มีอักขระที่ใช้ไม่ได้');
+
+/** เนื้อหาของงาน `cash.move` รหัสรายการอยู่ใน `entityId` และเวลาอยู่ใน `occurredAt` */
+export const cashMoveSchema = z
+  .strictObject({
+    shiftId: id,
+    staffId: id,
+    kind: z.enum(['pay_in', 'pay_out']),
+    /** มากกว่า 0 เสมอ ทิศทางดูจาก `kind` */
+    amountSatang: z.int().positive().max(MAX_CASH_MOVE_SATANG),
+    reason: z.enum([...CASH_REASONS.pay_out, ...CASH_REASONS.pay_in]),
+    note: cashNoteSchema.nullable(),
+    /** บันทึกหลังคนขายเห็นยอดที่ควรมีของกะนี้แล้ว */
+    afterCount: z.boolean(),
+  })
+  .refine(
+    ({ kind, reason }) => (CASH_REASONS[kind] as readonly CashReason[]).includes(reason),
+    'เหตุผลไม่ตรงกับทางของเงิน',
+  )
+  .refine(({ reason, note }) => (reason === 'other') === (note !== null), 'ข้อความไม่ตรงกับเหตุผล');
+export type CashMove = z.infer<typeof cashMoveSchema>;
+
 const orderLine = z.strictObject({
   productId: id,
   name,

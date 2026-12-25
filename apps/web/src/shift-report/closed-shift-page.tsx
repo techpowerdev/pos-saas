@@ -3,6 +3,7 @@ import { Button, Card, formatBaht, formatQuantity } from '../platform/index.ts';
 import { METHOD_NAMES } from '../selling/index.ts';
 import { type ClosedShift, type OwnerApproval, timeText } from '../sync/index.ts';
 import { CashLines, differenceOf, Line, REASON_LABELS } from './cash-lines.tsx';
+import { MovementList } from './cash-movements.tsx';
 import styles from './shift.module.css';
 
 const OTHER_METHODS = [
@@ -28,7 +29,7 @@ type ClosedShiftPageProps = { closed: ClosedShift; onOpenNew: () => void };
 /** สรุปของกะที่บันทึกแล้ว ใช้ข้อมูลในเครื่องเท่านั้น */
 export function ClosedShiftPage({ closed, onOpenNew }: ClosedShiftPageProps) {
   const { opened, closing, report } = closed;
-  const { sales, approvals } = report;
+  const { sales, approvals, movements } = report;
   const now = new Date().toISOString();
   const difference = differenceOf(closing);
   const by = (name: string | null) => (name ? ` โดย ${name}` : '');
@@ -59,6 +60,12 @@ export function ClosedShiftPage({ closed, onOpenNew }: ClosedShiftPageProps) {
           />
         </dl>
       </Card>
+      {movements.length > 0 && (
+        <Card>
+          <h2>เงินเข้า-ออก {movements.length.toLocaleString('en')} รายการ</h2>
+          <MovementList movements={movements} />
+        </Card>
+      )}
       <Card>
         <h2>
           ขาย {sales.billCount.toLocaleString('en')} บิล {formatBaht(sales.totalSatang)}

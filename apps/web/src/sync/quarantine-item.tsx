@@ -1,4 +1,5 @@
 import {
+  cashMoveSchema,
   DISMISS_REASONS,
   type DismissReason,
   type OrderCreate,
@@ -20,6 +21,7 @@ import {
   Notice,
   TextField,
 } from '../platform/index.ts';
+import { cashMoveTitle } from './cash-move-text.ts';
 import styles from './quarantine.module.css';
 import type { OwnerConnection, QuarantineClient } from './quarantine-client.ts';
 import { dateText, itemTitle, reasonOf, timeText } from './quarantine-text.ts';
@@ -154,6 +156,7 @@ export function QuarantineItem(props: QuarantineItemProps) {
   const shift = item.type === 'shift.open' ? shiftOpenSchema.safeParse(payload).data : undefined;
   const closing =
     item.type === 'shift.close' ? shiftCloseSchema.safeParse(payload).data : undefined;
+  const cash = item.type === 'cash.move' ? cashMoveSchema.safeParse(payload).data : undefined;
   const claimedAt = order?.soldAt ?? shift?.openedAt ?? closing?.closedAt ?? item.occurredAt;
   return (
     <div className={styles.page}>
@@ -177,6 +180,9 @@ export function QuarantineItem(props: QuarantineItemProps) {
                 label={shift ? 'เวลาเปิดกะ' : closing ? 'เวลาปิดกะ' : 'เวลาในเครื่อง'}
                 value={timeText(claimedAt, item.receivedAt)}
               />
+            )}
+            {cash && (
+              <Line label={cashMoveTitle(cash)} value={formatBaht(cash.amountSatang)} isStrong />
             )}
             {closing && (
               <>

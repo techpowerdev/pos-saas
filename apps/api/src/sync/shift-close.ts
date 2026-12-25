@@ -4,7 +4,13 @@ import type { ShopTransaction } from '../platform/index.ts';
 import { defineHandler, Rejected, type Sender } from './handler.ts';
 import { requireRecentTimes } from './time.ts';
 
-type Shift = { opening_float_satang: string; time_ok: boolean; cash_satang: string };
+type Shift = {
+  opening_float_satang: string;
+  time_ok: boolean;
+  cash_satang: string;
+  pay_in_satang: string;
+  pay_out_satang: string;
+};
 
 /** กะเป็นของเครื่อง (ADR B5-01) เครื่องอื่นหรือร้านอื่นจึงปิดแทนไม่ได้ */
 async function findShift(
@@ -19,8 +25,13 @@ async function findShift(
        $4::timestamptz >= s.opened_at - interval '1 day' AS time_ok,
        (SELECT coalesce(sum(p.amount_satang), 0)::text
         FROM pos.orders o JOIN pos.payments p ON p.shop_id = o.shop_id AND p.order_id = o.id
-        WHERE o.shop_id = s.shop_id AND o.shift_id = s.id AND p.method = 'cash') AS cash_satang
-     FROM pos.shifts s WHERE s.shop_id = $1 AND s.id = $2 AND s.device_id = $3`,
+        WHERE o.shop_id = s.shop_id AND o.shift_id = s.id AND p.method = 'cash') AS cash_satang,
+       m.pay_in_satang, m.pay_out_satang
+     FROM pos.shifts s CROSS JOIN LATERAL (
+       SELECT coalesce(sum(amount_satang) FILTER (WHERE kind = 'pay_in'), 0)::text AS pay_in_satang,
+              coalesce(sum(amount_satang) FILTER (WHERE kind = 'pay_out'), 0)::text AS pay_out_satang
+       FROM pos.cash_movements WHERE shop_id = s.shop_id AND shift_id = s.id) m
+     WHERE s.shop_id = $1 AND s.id = $2 AND s.device_id = $3`,
     [shopId, shiftId, deviceId, closedAt],
   );
   if (!rows[0]) throw new Rejected('missing_reference', 'shiftId');
@@ -44,6 +55,8 @@ export const closeShift = defineHandler(shiftCloseSchema, async (tx, sender, ope
   const systemExpectedSatang = expectedCash({
     openingFloatSatang: Number(shift.opening_float_satang),
     cashSalesSatang: Number(shift.cash_satang),
+    payInSatang: Number(shift.pay_in_satang),
+    payOutSatang: Number(shift.pay_out_satang),
   });
   await audit(tx, {
     shopId,
