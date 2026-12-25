@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { loadConfig, loadMigrationConfig } from './config.ts';
 
 const DATABASE_URL = 'postgres://user:hunter2@db/pos';
@@ -9,6 +9,8 @@ const required = {
   APP_ORIGIN: 'http://localhost:3000',
   SMS_PROVIDER: 'log',
   OTP_DAILY_LIMIT: '100',
+  BILLING_DATABASE_URL: DATABASE_URL,
+  TRIAL_DAYS: '14',
 };
 
 it('ใช้ค่าเริ่มต้นเมื่อตั้งแค่ค่าที่จำเป็น', () => {
@@ -42,3 +44,29 @@ it.each(['http://localhost:3000/', 'localhost', 'http://localhost/app'])(
   'APP_ORIGIN ต้องเทียบกับ Origin ของเบราว์เซอร์ได้ตรงตัว ไม่รับ %s',
   (APP_ORIGIN) => expect(() => loadConfig({ ...required, APP_ORIGIN })).toThrow('APP_ORIGIN'),
 );
+
+describe('ค่าสมาชิก', () => {
+  const offer = {
+    MEMBERSHIP_MONTH_SATANG: '10000',
+    MEMBERSHIP_YEAR_SATANG: '100000',
+    MEMBERSHIP_PROMPTPAY_ID: '0800000000',
+    MEMBERSHIP_PAYEE_NAME: 'ผู้รับเงินสมมติ',
+  };
+
+  it('ตั้งครบหรือไม่ตั้งเลยได้ แต่ตั้งไม่ครบไม่ได้ เพราะร้านจะเห็นหน้าจ่ายที่จ่ายไม่ได้', () => {
+    expect(loadConfig(required).MEMBERSHIP_MONTH_SATANG).toBeUndefined();
+    expect(loadConfig({ ...required, ...offer }).MEMBERSHIP_MONTH_SATANG).toBe(10_000);
+    const { MEMBERSHIP_PROMPTPAY_ID: _, ...partial } = offer;
+    expect(() => loadConfig({ ...required, ...partial })).toThrow(/: MEMBERSHIP_PROMPTPAY_ID$/);
+  });
+
+  it('เบอร์ทีมงานพิมพ์แบบใดก็ได้ ไม่ตั้งคือไม่มีใคร และเบอร์ผิดทำให้ระบบไม่เริ่ม', () => {
+    expect(loadConfig(required).OPERATOR_PHONES).toEqual([]);
+    const phones = '080-000-0001, +66800000002,';
+    expect(loadConfig({ ...required, OPERATOR_PHONES: phones }).OPERATOR_PHONES).toEqual([
+      '+66800000001',
+      '+66800000002',
+    ]);
+    expect(() => loadConfig({ ...required, OPERATOR_PHONES: '12345' })).toThrow('OPERATOR_PHONES');
+  });
+});

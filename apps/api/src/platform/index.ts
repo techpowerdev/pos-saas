@@ -1,7 +1,9 @@
 export { type Config, loadConfig, loadMigrationConfig } from './config.ts';
 export {
   type AuthDatabase,
+  type BillingDatabase,
   createAuthDatabase,
+  createBillingDatabase,
   createDatabase,
   type Database,
   DatabaseError,

@@ -49,7 +49,7 @@ export function createApp(options: AppOptions): FastifyInstance {
   registerJsonFormat(app);
   registerErrorHandlers(app);
   registerSecurity(app, appOrigin);
-  registerHealthRoutes(app, [account.database, account.auth]);
+  registerHealthRoutes(app, [account.database, account.auth, account.billing]);
   registerAccount(app, { ...account, sendSms: sendSms ?? logSms(app.log) });
   registerSync(app, account.database);
   registerCatalog(app, account.database);

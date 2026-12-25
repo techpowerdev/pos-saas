@@ -30,6 +30,11 @@ export function checkBoundaries(path: string, source: string): string[] {
     problems.push(`${path}: มีเฉพาะกลุ่ม account ที่เข้าถึงบัญชีและ token ได้`);
   }
 
+  const usesBilling = /\b(createBillingDatabase|BillingDatabase|withBilling)\b/.test(source);
+  if (usesBilling && from.group && !['platform', 'account'].includes(from.group)) {
+    problems.push(`${path}: มีเฉพาะกลุ่ม account ที่เข้าถึงค่าสมาชิกของทุกร้านได้`);
+  }
+
   for (const [, , specifier = ''] of source.matchAll(IMPORT_PATTERN)) {
     if (!specifier.startsWith('.')) {
       if (specifier.startsWith('@pos/') && specifier !== '@pos/core') {

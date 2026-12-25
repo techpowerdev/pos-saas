@@ -47,6 +47,7 @@ const kinds = [
   'syncConflict',
   'auditLog',
   'subscriptionPayment',
+  'subscriptionNotice',
 ] as const;
 
 /** รหัสคงที่ของข้อมูลในร้าน เช่น idOf(cafe, 'product') */
@@ -407,6 +408,14 @@ export async function seedShop(tx: ShopTransaction, shop: FixtureShop): Promise<
     action: 'fixture',
     entity: 'shop',
     occurred_at: now,
+  });
+  await add('subscription_notices', {
+    id: idOf(shop, 'subscriptionNotice'),
+    plan: 'month',
+    amount_satang: 10_000,
+    payer_name: 'ผู้โอนสมมติ',
+    transferred_at: now,
+    created_by: idOf(shop, 'owner'),
   });
 }
 

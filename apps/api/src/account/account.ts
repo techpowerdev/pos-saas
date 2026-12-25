@@ -1,8 +1,10 @@
 import type { FastifyInstance } from 'fastify';
-import type { AuthDatabase, Database } from '../platform/index.ts';
+import type { AuthDatabase, BillingDatabase, Database } from '../platform/index.ts';
 import { registerAuditLogs } from './audit-logs.ts';
 import { registerDevices } from './devices.ts';
 import { registerAccess } from './identity.ts';
+import { type MembershipOffer, registerMembership } from './membership.ts';
+import { registerOperator } from './operator.ts';
 import { createKeyed, type Keyed } from './secrets.ts';
 import { registerShopSettings } from './shop-settings.ts';
 import { registerShops } from './shops.ts';
@@ -13,9 +15,15 @@ import { registerStaff } from './staff.ts';
 export type AccountOptions = {
   database: Database;
   auth: AuthDatabase;
+  billing: BillingDatabase;
   authSecret: string;
   otpDailyLimit: number;
   sendSms: SendSms;
+  /** เบอร์แบบ +66 ของทีมงานที่ยืนยันค่าสมาชิกได้ */
+  operatorPhones: readonly string[];
+  trialDays: number;
+  /** `null` คือยังไม่เปิดรับจ่ายในแอป */
+  membershipOffer: MembershipOffer | null;
 };
 
 export type AccountDeps = Omit<AccountOptions, 'authSecret'> & {
@@ -33,4 +41,6 @@ export function registerAccount(app: FastifyInstance, options: AccountOptions): 
   registerStaff(app, deps);
   registerShopSettings(app, deps);
   registerAuditLogs(app, deps);
+  registerMembership(app, deps);
+  registerOperator(app, deps);
 }
