@@ -147,7 +147,7 @@ ALTER TABLE pos.modifiers ADD COLUMN is_default boolean NOT NULL DEFAULT false;
 
 ## สิ่งที่งานอื่นต้องรู้
 
-- B5: เรียก `takeQueueNo` ใน transaction เดียวกับ `recordOperations` โดยเปิด `shops` และ `registers` ไว้ด้วย ล้าง `cartChannel` พร้อม `cart` และส่งตัวเลือกในบิลเฉพาะชื่อกับราคา ร้านที่ `usesQueue` เป็นเท็จไม่ออกเลขคิวและส่ง `counter`
+- B5: เรียก `takeQueueNo` ใน transaction เดียวกับ `recordWithDocument` โดยเปิด `shops` และ `registers` ไว้ด้วย ล้าง `cartChannel` พร้อม `cart` และส่งตัวเลือกในบิลเฉพาะชื่อกับราคา ร้านที่ `usesQueue` เป็นเท็จไม่ออกเลขคิวและส่ง `counter`
 - B7: บิลที่พักต้องเก็บตัวเลือกและกินที่ร้านหรือกลับบ้านด้วย
 - C1: ใบเสร็จแสดงตัวเลือกใต้ชื่อเมนู และเลขคิวตัวใหญ่
 - E2: สวิตช์เลขคิวเก็บที่ `shops.modules.queue` ถ้าไม่มีค่าให้ดูจากประเภทร้าน

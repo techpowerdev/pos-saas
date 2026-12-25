@@ -304,9 +304,10 @@ export function SalePage(props: SalePageProps) {
   }
   const snack: Snack | null =
     message === null ? null : { message, ...(sale.beforeRemove && { onUndo: undo }) };
-  const openBill = lines.length > 0 && (
-    <div className={`${styles.wideButton} ${styles.phoneOnly}`}>
-      <Button variant="next" onClick={() => setView('bill')}>
+  // อยู่ตั้งแต่บิลว่าง ถ้าเพิ่งโผล่มาตอนใส่ชิ้นแรก การแตะสินค้ารัว ๆ จะไปโดนปุ่มนี้
+  const openBill = (
+    <div className={`${styles.wideButton} ${styles.openBill} ${styles.phoneOnly}`}>
+      <Button variant="next" disabled={lines.length === 0} onClick={() => setView('bill')}>
         <span>ดูบิล {piecesInCart(lines)} รายการ</span>
         {totals.status === 'ok' && (
           <span className={styles.total}>{formatBaht(totals.bill.totalSatang)}</span>
@@ -318,7 +319,6 @@ export function SalePage(props: SalePageProps) {
   const phoneSnack = (
     <div
       className={`${styles.phoneOnly} ${styles.phoneSnack}`}
-      data-reserved={lines.length > 0 ? '' : undefined}
       data-one-line={lastAdded && sale.message === null ? '' : undefined}
     >
       {warning}

@@ -207,12 +207,21 @@ export function shopData(scenario: Scenario, deviceId: string, total: number): P
   return { ...retail, ...cafe, products: [...menus, ...retail.products.slice(menus.length)] };
 }
 
+/** ข้ามหน้าเปิดกะ ไม่มีงาน `shift.open` จึงไม่เปลี่ยนจำนวนที่รอส่ง */
+export const skipOpenShift = (database: DeviceDatabase) =>
+  database.writeState('shift', {
+    id: testId(13, 1),
+    openedBy: testId(12, 1),
+    openedAt: '2026-12-24T01:00:00Z',
+    openingFloatSatang: 100_000,
+  });
+
 /** แต่ละแบบใช้คนละเครื่อง ข้อมูลจึงไม่ปนกัน */
 export async function openTestShop(
   scenario: Scenario,
   total: number,
-  /** ทุกสินค้าเหลือ 3 และใกล้หมด */
-  hasLowStock = false,
+  /** `hasLowStock` คือทุกสินค้าเหลือ 3 และใกล้หมด */
+  { hasLowStock = false, hasShift = true } = {},
 ): Promise<DeviceDatabase> {
   const device = testDevice(100 + scenarios.indexOf(scenario) * 10_000 + total);
   const database = await enrollDevice(device);
@@ -223,6 +232,7 @@ export async function openTestShop(
     for (const product of data.products) product.lowStockMilli = 5000;
   }
   await applyPull(database, data);
+  if (hasShift) await skipOpenShift(database);
   if (hasLowStock) {
     const balances = data.products.map(({ id }) => ({ productId: id, onHandMilli: 3000 }));
     const { deviceId } = device;

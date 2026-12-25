@@ -4,8 +4,10 @@ import { Button, Card, Notice } from '../platform/index.ts';
 import {
   type Cart,
   type DeviceDatabase,
+  type OpenShift,
   readCatalog,
   readPullProgress,
+  readShift,
   readShop,
   syncNow,
   useSaleTab,
@@ -13,21 +15,31 @@ import {
 } from '../sync/index.ts';
 import { buildCatalog, type Catalog } from './catalog.ts';
 import type { AskOwner, Seller } from './discount.ts';
+import { OpenShiftPage } from './open-shift.tsx';
 import styles from './sale.module.css';
 import { SalePage, type TaxInfo } from './sale-page.tsx';
 import { forgetUnsavedCart, loadCart } from './use-saved-cart.ts';
 
 type State =
   | { name: 'loading' | 'not-ready' | 'no-doc-series' | 'failed' }
-  | { name: 'ready'; catalog: Catalog; tax: TaxInfo; hasChannel: boolean; savedCart: Cart };
+  | {
+      name: 'ready';
+      catalog: Catalog;
+      tax: TaxInfo;
+      hasChannel: boolean;
+      savedCart: Cart;
+      /** `null` คือต้องเปิดกะก่อนขาย */
+      shift: OpenShift | null;
+    };
 
 async function load(database: DeviceDatabase): Promise<State> {
   const { complete } = await readPullProgress(database);
   if (!complete) return { name: 'not-ready' };
-  const [rows, { shop, taxProfiles, context }, savedCart] = await Promise.all([
+  const [rows, { shop, taxProfiles, context }, savedCart, shift] = await Promise.all([
     readCatalog(database),
     readShop(database),
     loadCart(database),
+    readShift(database),
   ]);
   if (!shop || !context) return { name: 'not-ready' };
   if (!context.docSeries.some(({ docType }) => docType === 'receipt')) {
@@ -39,6 +51,7 @@ async function load(database: DeviceDatabase): Promise<State> {
     tax: { timeZone: shop.timezone, taxProfiles, vatRates: context.vatRates },
     hasChannel: usesQueue(shop),
     savedCart,
+    shift,
   };
 }
 
@@ -121,7 +134,9 @@ function LoadedSale(props: LoadedSaleProps) {
       setState((now) => {
         if (now.name !== 'ready') return loaded;
         // ขายอยู่แล้วรับสินค้าและภาษีชุดใหม่ ส่วนบิลที่ทำอยู่คงราคาเดิม
-        return loaded.name === 'ready' ? { ...loaded, savedCart: now.savedCart } : now;
+        if (loaded.name !== 'ready') return now;
+        // การอ่านที่เริ่มก่อนเปิดกะยังไม่เห็นกะที่เพิ่งเปิด
+        return { ...loaded, savedCart: now.savedCart, shift: loaded.shift ?? now.shift };
       });
     };
     const stop = watchShopData(database, reload, fail);
@@ -136,7 +151,20 @@ function LoadedSale(props: LoadedSaleProps) {
   };
 
   if (state.name === 'ready') {
-    const { name: _name, ...shop } = state;
+    const { name: _name, shift, ...shop } = state;
+    if (!shift) {
+      return (
+        <OpenShiftPage
+          database={database}
+          sellerId={person.seller.id}
+          hasCart={shop.savedCart.lines.length > 0}
+          onOpened={(opened) =>
+            setState((now) => (now.name === 'ready' ? { ...now, shift: opened } : now))
+          }
+          onTabReplaced={onTabReplaced}
+        />
+      );
+    }
     return <SalePage {...shop} {...person} database={database} onTabReplaced={onTabReplaced} />;
   }
   if (state.name === 'loading') return <Opening />;
