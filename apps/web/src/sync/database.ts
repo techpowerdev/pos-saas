@@ -196,6 +196,10 @@ const DATABASE_OPTIONS = { chromeTransactionDurability: 'strict', cache: 'disabl
 
 export const databaseName = (deviceId: string) => `pos-${deviceId}`;
 
+/** ใช้แทนรหัสเครื่องของฐานลองขาย รหัสเครื่องจริงเป็น UUID จึงไม่ซ้ำกัน (ADR E2-01) */
+export const PRACTICE_ID = 'practice';
+export const PRACTICE_NAME = databaseName(PRACTICE_ID);
+
 /**
  * ฐานข้อมูลของเครื่องที่จับคู่หนึ่งครั้ง (ADR A3-01)
  * แก้โครงได้ด้วยการเพิ่ม version ใหม่เท่านั้น ห้ามแก้หรือลบของเดิม เพราะต้องย้อนรุ่นแอปได้
@@ -232,6 +236,11 @@ export class DeviceDatabase extends Dexie {
       productModifierGroups: '[productId+groupId]',
       operations: 'seq, &opId, entityId, pendingSeq',
     });
+  }
+
+  /** บิลในฐานนี้เป็นบิลทดสอบ ใช้ตัดสินเฉพาะสิ่งที่แสดง ห้ามใช้แยกทางคิดเงินหรือบันทึก */
+  get isPractice(): boolean {
+    return this.name === PRACTICE_NAME;
   }
 
   async readState<Key extends keyof State>(key: Key): Promise<State[Key] | undefined> {

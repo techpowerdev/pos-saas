@@ -19,15 +19,17 @@ type ClosedPageProps = {
 export function ClosedPage({ database, closed, receipt, onReceipt, onNext }: ClosedPageProps) {
   const { opId, documentNo, totalSatang, changeSatang, queueNo, channel } = closed;
   const channelName = CHANNEL_NAMES[channel];
+  const { isPractice } = database;
+  const title = isPractice ? 'ปิดบิลทดสอบแล้ว' : 'ปิดบิลแล้ว';
   return (
     <>
-      <section className={styles.closed} aria-label="ปิดบิลแล้ว">
+      <section className={styles.closed} aria-label={title}>
         <Card>
           <div className={styles.closedBody}>
             <div role="status">
-              <h1>ปิดบิลแล้ว</h1>
+              <h1>{title}</h1>
               <p>
-                {documentNo} ยอด {formatBaht(totalSatang)}
+                {!isPractice && documentNo} ยอด {formatBaht(totalSatang)}
               </p>
               <div className={styles.change}>
                 <span>เงินทอน</span>
@@ -49,10 +51,10 @@ export function ClosedPage({ database, closed, receipt, onReceipt, onNext }: Clo
                 onNext();
               }}
             >
-              ขายบิลต่อไป
+              {isPractice ? 'ลองขายอีกบิล' : 'ขายบิลต่อไป'}
             </Button>
             {/* อยู่ใต้ปุ่มเหลือง ปุ่มที่กดทุกบิลจึงไม่ขยับ */}
-            <Button onClick={() => onReceipt('open')}>ดูใบเสร็จ</Button>
+            <Button onClick={() => onReceipt('open')}>{isPractice ? 'ดูใบทดสอบ' : 'ดูใบเสร็จ'}</Button>
           </div>
         </Card>
       </section>

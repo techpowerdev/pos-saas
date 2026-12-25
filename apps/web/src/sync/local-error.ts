@@ -14,6 +14,7 @@ export type LocalErrorCode =
   | 'invalid_data'
   | 'wrong_shop'
   | 'wrong_device'
+  | 'practice_elsewhere'
   | 'browser_outdated'
   | 'storage_full'
   | 'storage_failed';

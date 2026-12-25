@@ -25,6 +25,7 @@ export function readReceiptSource(database: DeviceDatabase, opId: string): Promi
           taxProfile,
           registerCode: (await registers.get(registerId))?.code ?? null,
           staffName: (await staff.get(order.data.staffId))?.name ?? null,
+          isPractice: database.isPractice,
         };
       },
     ),

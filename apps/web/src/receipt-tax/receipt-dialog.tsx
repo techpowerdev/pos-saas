@@ -57,7 +57,7 @@ export function ReceiptDialog({ database, opId, wasScanned, onClose }: ReceiptDi
   }, [database, opId, paper, attempt]);
 
   return (
-    <Dialog title="ใบเสร็จ" guardBehind onClose={onClose}>
+    <Dialog title={database.isPractice ? 'บิลทดสอบ' : 'ใบเสร็จ'} guardBehind onClose={onClose}>
       {wasScanned && <Notice tone="error">สินค้าที่สแกนยังไม่ได้ใส่บิล ปิดใบเสร็จแล้วสแกนอีกครั้ง</Notice>}
       <ChoiceGroup
         label="ความกว้างกระดาษ"

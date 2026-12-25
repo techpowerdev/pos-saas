@@ -154,6 +154,7 @@ describe('เลขผู้เสียภาษีของร้านที�
         taxProfile,
         registerCode: '01',
         staffName: null,
+        isPractice: false,
       };
       return receiptText(composeReceipt(source)).filter((line) => line.includes('ผู้เสียภาษี'));
     });

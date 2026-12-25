@@ -52,6 +52,12 @@ export { LocalError, type LocalErrorCode } from './local-error.ts';
 export type { DeviceMembership } from './membership.ts';
 export { countPending, readPending, recordOperations } from './operations.ts';
 export { buildOrder, type Checkout } from './order.ts';
+export {
+  canPractice,
+  type Practice,
+  removeLeftPractice,
+  startPractice,
+} from './practice.ts';
 export type { OwnerConnection } from './quarantine-client.ts';
 export { QuarantinePage } from './quarantine-page.tsx';
 export { timeText } from './quarantine-text.ts';

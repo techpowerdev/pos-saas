@@ -281,6 +281,36 @@
   overflow: auto;
 }
 
+.practiceBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 6px 6px 6px 14px;
+  border-radius: var(--radius-control);
+  background: var(--info-soft);
+  color: #143a78;
+}
+
+.practiceBar > div {
+  display: flex;
+  flex: 1 1 160px;
+  flex-direction: column;
+}
+
+.practiceBar > div > span {
+  font-size: var(--text-sm);
+}
+
+.practiceMessage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+  padding: 16px;
+}
+
 .item {
   display: flex;
   flex-wrap: wrap;
