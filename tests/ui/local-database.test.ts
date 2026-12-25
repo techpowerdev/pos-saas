@@ -920,6 +920,390 @@ describe('ออกเลขบิล', () => {
   });
 });
 
+describe('พักบิล', () => {
+  /** รหัสสินค้าของบิลที่ทำอยู่และบิลที่พัก */
+  const where = () =>
+    page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) return null;
+      const cart = await storageTest.readCart(database);
+      const held = await storageTest.readHeldBills(database);
+      const operations = await storageTest.readPending(database, 100);
+      database.close();
+      return {
+        cart: cart.lines.map(({ name }) => name),
+        held: held.map(({ lines }) => lines[0]?.name),
+        audits: operations.map(({ type, entityId, payload }) => ({ type, entityId, payload })),
+      };
+    });
+
+  it('พัก เรียก สลับ และลบได้ครบทุกช่อง สั่งซ้ำได้ผลเดิม', async () => {
+    const result = await page.evaluate(async () => {
+      const { openCurrentDevice, discardHeldBill, holdBill, readCart, readHeldBills, recallBill } =
+        storageTest;
+      const database = await openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      const cart = {
+        lines: [
+          {
+            ...storageTest.testCartLine(1),
+            modifiers: [{ id: 'm', name: 'ใหญ่', priceSatang: 1000 }],
+            modifiersSatang: 1000,
+            discount: { type: 'percent' as const, bp: 500 },
+          },
+        ],
+        channel: 'dine_in' as const,
+        discount: { type: 'amount' as const, satang: 300 },
+        approval: {
+          grossSatang: 2000,
+          discountSatang: 400,
+          approvedBy: 'owner',
+          approvedAt: '2026-12-25T03:00:00.000Z',
+        },
+      };
+      const second = { ...cart, lines: [storageTest.testCartLine(2)] };
+      const first = { ...cart, id: 'one', heldAt: '2026-12-25T03:00:00.000Z' };
+      await storageTest.saveCart(database, cart);
+      await holdBill(database, first);
+      const afterHold = [await readCart(database), await readHeldBills(database)];
+      await storageTest.saveCart(database, second);
+      // สั่งพักใบเดิมซ้ำต้องไม่ล้างบิลใหม่
+      const heldAgain = await holdBill(database, first);
+      const current = { ...second, id: 'two', heldAt: '2026-12-25T04:00:00.000Z' };
+      const recalled = await recallBill(database, 'one', current);
+      const recalledAgain = await recallBill(database, 'one', current);
+      const afterSwap = [await readCart(database), await readHeldBills(database)];
+      const request = {
+        opId: 'op',
+        type: 'audit.append',
+        entityId: 'two',
+        occurredAt: '2026-12-25T05:00:00.000Z',
+        payload: {
+          action: 'held_bill.discard' as const,
+          staffId: 'staff',
+          itemCount: 2,
+          totalSatang: 1700,
+        },
+      };
+      await discardHeldBill(database, request);
+      await discardHeldBill(database, request);
+      const missing = await discardHeldBill(database, { ...request, opId: 'other' }).catch(
+        (error) => error.code,
+      );
+      return {
+        cart,
+        first,
+        second,
+        current,
+        afterHold,
+        heldAgain,
+        recalled,
+        recalledAgain,
+        afterSwap,
+        missing,
+        held: await readHeldBills(database),
+        payload: request.payload,
+      };
+    });
+    const { cart, first, second, current } = result;
+    expect(result.afterHold).toEqual([EMPTY_CART, [first]]);
+    expect(result.heldAgain).toEqual(second);
+    expect(result.recalled).toEqual(cart);
+    expect(result.recalledAgain).toEqual(cart);
+    expect(result.afterSwap).toEqual([cart, [current]]);
+    expect(result.held).toEqual([]);
+    expect(result.missing).toBe('operation_conflict');
+    expect((await where())?.audits).toEqual([
+      { type: 'audit.append', entityId: 'two', payload: result.payload },
+    ]);
+  });
+
+  it('ไม่รับใบที่ 51 แต่ยังสลับบิลได้', async () => {
+    const result = await page.evaluate(async () => {
+      const { holdBill, recallBill, readHeldBills, testCartLine } = storageTest;
+      const database = await storageTest.openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      const bill = (n: number) => ({
+        ...storageTest.EMPTY_CART,
+        lines: [testCartLine(n)],
+        id: String(n),
+        heldAt: '2026-12-25T03:00:00.000Z',
+      });
+      for (let n = 1; n <= 50; n += 1) await holdBill(database, bill(n));
+      const code = await holdBill(database, bill(51)).catch((error) => error.code);
+      const recalled = await recallBill(database, '1', bill(51));
+      const held = await readHeldBills(database);
+      return { code, recalled: recalled.lines[0]?.name, count: held.length, last: held.at(-1)?.id };
+    });
+    expect(result).toEqual({
+      code: 'too_many_held_bills',
+      recalled: 'สินค้าทดสอบ 1',
+      count: 50,
+      last: '51',
+    });
+  });
+
+  it.each(['hold', 'recall', 'swap', 'discard'] as const)(
+    'บันทึกล้มทุกขั้นของ %s ไม่มีส่วนใดเปลี่ยน',
+    async (action) => {
+      const results = await page.evaluate(async (name) => {
+        const { holdBill, readCart, readHeldBills, readPending, saveCart, testCartLine } =
+          storageTest;
+        const database = await storageTest.openCurrentDevice();
+        if (!database) throw new Error('ยังไม่ได้จับคู่');
+        const cart = { ...storageTest.EMPTY_CART, lines: [testCartLine(1)] };
+        const bill = (id: string, n: number) => ({
+          ...cart,
+          lines: [testCartLine(n)],
+          id,
+          heldAt: '2026-12-25T03:00:00.000Z',
+        });
+        await holdBill(database, bill('held', 2));
+        if (name !== 'recall') await saveCart(database, cart);
+        const work = {
+          hold: () => holdBill(database, bill('current', 1)),
+          recall: () => storageTest.recallBill(database, 'held', null),
+          swap: () => storageTest.recallBill(database, 'held', bill('current', 1)),
+          discard: () =>
+            storageTest.discardHeldBill(database, {
+              opId: 'op',
+              type: 'audit.append',
+              entityId: 'held',
+              occurredAt: '2026-12-25T05:00:00.000Z',
+              payload: { totalSatang: 2000 },
+            }),
+        }[name];
+        const snapshot = async () =>
+          JSON.stringify([
+            await readCart(database),
+            await readHeldBills(database),
+            await readPending(database, 10),
+          ]);
+        const before = await snapshot();
+        const { put, add } = IDBObjectStore.prototype;
+        const outcomes: { code: string; isSame: boolean }[] = [];
+        for (let step = 1; ; step += 1) {
+          let writes = 0;
+          const failing = (original: typeof put) =>
+            function (this: IDBObjectStore, ...input: Parameters<typeof put>) {
+              writes += 1;
+              if (writes === step) throw new DOMException('', 'QuotaExceededError');
+              return original.apply(this, input);
+            };
+          IDBObjectStore.prototype.put = failing(put);
+          IDBObjectStore.prototype.add = failing(add);
+          const code = await work().then(
+            () => 'ok',
+            (error) => error.code,
+          );
+          Object.assign(IDBObjectStore.prototype, { put, add });
+          if (code === 'ok') break;
+          outcomes.push({ code, isSame: (await snapshot()) === before });
+        }
+        // ล้มตอนจบ transaction ก็ต้องไม่เหลือครึ่งเดียว ตรวจกับสถานะหลังทำสำเร็จแล้วด้วยการสั่งซ้ำ
+        const after = await snapshot();
+        await work();
+        return { outcomes, isStable: (await snapshot()) === after, hasChanged: after !== before };
+      }, action);
+      expect(results.outcomes.length).toBeGreaterThanOrEqual(3);
+      expect(results.outcomes).toEqual(
+        results.outcomes.map(() => ({ code: 'storage_full', isSame: true })),
+      );
+      expect(results).toMatchObject({ isStable: true, hasChanged: true });
+    },
+  );
+
+  it('ล้มตอนจบ transaction ไม่มีส่วนใดเปลี่ยน', async () => {
+    const result = await page.evaluate(async () => {
+      const { holdBill, readCart, readHeldBills, saveCart, testCartLine } = storageTest;
+      const database = await storageTest.openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      const cart = { ...storageTest.EMPTY_CART, lines: [testCartLine(1)] };
+      await saveCart(database, cart);
+      const { put } = IDBObjectStore.prototype;
+      IDBObjectStore.prototype.put = function (...input) {
+        const request = put.apply(this, input);
+        // การเขียนสุดท้ายสำเร็จแล้ว แต่ transaction ถูกยกเลิกก่อนลงดิสก์
+        if ((input[0] as { key: string }).key === 'cartDiscount') {
+          request.addEventListener('success', () => this.transaction.abort());
+        }
+        return request;
+      };
+      const bill = { ...cart, id: 'one', heldAt: '2026-12-25T03:00:00.000Z' };
+      const code = await holdBill(database, bill).catch((error) => error.code);
+      IDBObjectStore.prototype.put = put;
+      return { code, cart: await readCart(database), held: await readHeldBills(database) };
+    });
+    expect(result).toMatchObject({
+      code: 'storage_failed',
+      cart: { lines: [{ name: 'สินค้าทดสอบ 1' }] },
+      held: [],
+    });
+  });
+
+  it.each(['พัก', 'เรียกกลับ', 'สลับ'])(
+    'บังคับปิดเบราว์เซอร์ระหว่าง%s 20 ครั้ง ทุกบิลอยู่ที่เดียว',
+    async (action) => {
+      await page.evaluate(async () => {
+        const database = await storageTest.openCurrentDevice();
+        if (!database) return;
+        const cart = { ...storageTest.EMPTY_CART, lines: [storageTest.testCartLine(1)] };
+        await storageTest.saveCart(database, cart);
+        const heldAt = '2026-12-25T03:00:00.000Z';
+        const lines = [storageTest.testCartLine(2)];
+        // พักใบที่สองโดยไม่ผ่านบิลที่ทำอยู่
+        await database.writeState('heldBills', [{ ...cart, lines, id: 'two', heldAt }]);
+      });
+      const states = new Set<string>();
+      for (let round = 0; round < 20; round += 1) {
+        const pid = await browserProcess();
+        await page.exposeFunction('killBrowser', () => process.kill(pid, 'SIGKILL'));
+        const closed = context.waitForEvent('close');
+        await page
+          .evaluate(
+            async ([name, delay]) => {
+              const database = await storageTest.openCurrentDevice();
+              if (!database) return;
+              const { holdBill, readCart, readHeldBills, recallBill, saveCart } = storageTest;
+              const { killBrowser } = globalThis as unknown as { killBrowser(): void };
+              const newBill = (cart: Awaited<ReturnType<typeof readCart>>) => ({
+                ...cart,
+                id: crypto.randomUUID(),
+                heldAt: new Date().toISOString(),
+              });
+              let cart = await readCart(database);
+              const [oldest] = await readHeldBills(database);
+              // จัดให้อยู่ในสภาพก่อนทำ แล้วสั่งปิดคนละจังหวะของการบันทึกในแต่ละรอบ
+              if (name === 'เรียกกลับ' && cart.lines.length > 0) {
+                cart = await holdBill(database, newBill(cart));
+              }
+              if (name !== 'เรียกกลับ' && cart.lines.length === 0 && oldest) {
+                cart = await recallBill(database, oldest.id, null);
+              }
+              await saveCart(database, cart);
+              const [first] = await readHeldBills(database);
+              setTimeout(killBrowser, delay);
+              if (name === 'พัก') await holdBill(database, newBill(cart));
+              else if (first) {
+                await recallBill(database, first.id, name === 'สลับ' ? newBill(cart) : null);
+              }
+              await new Promise(() => {});
+            },
+            [action, round % 10] as const,
+          )
+          .catch(() => {});
+        await closed;
+        await openBrowser();
+        const now = await where();
+        expect([...(now?.cart ?? []), ...(now?.held ?? [])].sort()).toEqual([
+          'สินค้าทดสอบ 1',
+          'สินค้าทดสอบ 2',
+        ]);
+        states.add(JSON.stringify(now?.cart));
+      }
+      // ปิดคนละจังหวะจนเห็นทั้งก่อนและหลังบันทึก
+      expect(states.size).toBeGreaterThan(1);
+    },
+    120_000,
+  );
+
+  it('แท็บที่ถูกแย่งสิทธิ์พัก เรียก หรือลบบิลไม่ได้', async () => {
+    await page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) return;
+      const cart = { ...storageTest.EMPTY_CART, lines: [storageTest.testCartLine(1)] };
+      const heldAt = '2026-12-25T03:00:00.000Z';
+      await storageTest.holdBill(database, { ...cart, id: 'one', heldAt });
+      await storageTest.saveCart(database, { ...cart, lines: [storageTest.testCartLine(2)] });
+    });
+    const before = await where();
+    const other = await openPage();
+    await other.getByRole('button', { name: 'ใช้แท็บนี้แทน' }).click();
+    await other.getByText('แท็บนี้ออกเลขบิลได้').waitFor();
+    const codes = await page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) return null;
+      const heldAt = '2026-12-25T03:00:00.000Z';
+      const attempts: Promise<unknown>[] = [
+        storageTest.holdBill(database, { ...storageTest.EMPTY_CART, id: 'two', heldAt }),
+        storageTest.recallBill(database, 'one', null),
+        storageTest.discardHeldBill(database, {
+          opId: 'op',
+          type: 'audit.append',
+          entityId: 'one',
+          occurredAt: heldAt,
+          payload: {},
+        }),
+      ];
+      return Promise.all(
+        attempts.map((attempt) =>
+          attempt.then(
+            () => 'ok',
+            (error) => error.code,
+          ),
+        ),
+      );
+    });
+    expect(codes).toEqual(['tab_replaced', 'tab_replaced', 'tab_replaced']);
+    expect(await where()).toEqual(before);
+  });
+
+  it('บิลที่รับเงินบางส่วนแล้วพักและสลับไม่ได้ ลบยอดที่รับแล้วจึงได้', async () => {
+    const result = await page.evaluate(async () => {
+      const { EMPTY_CART, holdBill, readPayments, recallBill, savePayments, testCartLine } =
+        storageTest;
+      const database = await storageTest.openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      const heldAt = '2026-12-25T03:00:00.000Z';
+      const other = { ...EMPTY_CART, lines: [testCartLine(1)] };
+      const paid = { ...EMPTY_CART, lines: [testCartLine(2)] };
+      const current = { ...paid, id: 'paid', heldAt };
+      await holdBill(database, { ...other, id: 'other', heldAt });
+      const payment = { method: 'cash' as const, amountSatang: 100, tenderedSatang: 100 };
+      await savePayments(database, paid, [{ ...payment, paidAt: heldAt }]);
+      const codeOf = (work: Promise<unknown>) =>
+        work.then(
+          () => 'ok',
+          (error) => error.code,
+        );
+      const codes = [
+        await codeOf(holdBill(database, current)),
+        await codeOf(recallBill(database, 'other', current)),
+        await codeOf(recallBill(database, 'other', null)),
+      ];
+      const kept = [
+        await storageTest.readCart(database),
+        (await storageTest.readHeldBills(database)).map(({ id }) => id),
+        (await readPayments(database)).length,
+      ];
+      await savePayments(database, paid, []);
+      codes.push(await codeOf(recallBill(database, 'other', current)));
+      return { codes, kept, paid };
+    });
+    const refused = 'cart_has_payments';
+    expect(result.codes).toEqual([refused, refused, refused, 'ok']);
+    expect(result.kept).toEqual([result.paid, ['other'], 1]);
+    expect(await where()).toMatchObject({ cart: ['สินค้าทดสอบ 1'], held: ['สินค้าทดสอบ 2'] });
+  });
+
+  it('ยอดที่รับซึ่งแอปรุ่นก่อนทิ้งไว้ ไม่ติดไปกับบิลที่เรียกกลับ', async () => {
+    const payments = await page.evaluate(async () => {
+      const { EMPTY_CART, holdBill, readPayments, recallBill, savePayments, testCartLine } =
+        storageTest;
+      const database = await storageTest.openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      const heldAt = '2026-12-25T03:00:00.000Z';
+      const lines = [testCartLine(1)];
+      await holdBill(database, { ...EMPTY_CART, lines, id: 'one', heldAt });
+      const payment = { method: 'cash' as const, amountSatang: 100, tenderedSatang: 100 };
+      await savePayments(database, EMPTY_CART, [{ ...payment, paidAt: heldAt }]);
+      await recallBill(database, 'one', null);
+      return readPayments(database);
+    });
+    expect(payments).toEqual([]);
+  });
+});
+
 describe('ปิดบิล', () => {
   /** สิ่งที่การปิดบิลเปลี่ยนได้ทั้งหมด */
   const snapshot = () =>

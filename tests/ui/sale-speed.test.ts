@@ -40,6 +40,29 @@ const slowestClicks = async (): Promise<number[]> =>
     await page.evaluate(() => (globalThis as unknown as { durations: number[] }).durations)
   ).toSorted((a, b) => b - a);
 
+/** คัดลอกบิลที่ทำอยู่เป็นบิลที่พัก 50 ใบ */
+const fillHeldBills = () =>
+  page.evaluate(async () => {
+    const names = (await indexedDB.databases()).map(({ name }) => name ?? '');
+    const opening = indexedDB.open(names.find((name) => /^pos-(?!app)/.test(name)) ?? '');
+    await new Promise((resolve) => opening.addEventListener('success', resolve));
+    const transaction = opening.result.transaction('state', 'readwrite');
+    const state = transaction.objectStore('state');
+    const reading = state.get('cart');
+    reading.onsuccess = () => {
+      const bill = { lines: reading.result.value, channel: 'takeaway', discount: null };
+      const value = Array.from({ length: 50 }, (_, index) => ({
+        ...bill,
+        approval: null,
+        id: String(index),
+        heldAt: new Date().toISOString(),
+      }));
+      state.put({ key: 'heldBills', value });
+    };
+    await new Promise((resolve) => transaction.addEventListener('complete', resolve));
+    opening.result.close();
+  });
+
 it('ร้านมีสินค้า 2,000 รายการ แตะแล้วจอเปลี่ยนภายใน 100 มิลลิวินาที เมื่อหน่วงซีพียู 6 เท่า', async () => {
   await page.goto(`${web.url}?products=2000&stock=low`);
   await page.getByRole('textbox', { name: 'ค้นหาสินค้า' }).waitFor();
@@ -54,11 +77,15 @@ it('ร้านมีสินค้า 2,000 รายการ แตะแ�
     await page.getByRole('button', { name: /^ลด .* เหลือ/ }).click();
     await page.waitForTimeout(500);
   }
+  // บิลที่พักเต็มเพดาน ใบละ 10 รายการ ต้องไม่ทำให้การแตะช้าลง
+  await page.waitForTimeout(500);
+  await fillHeldBills();
   // รอให้บิลลงเครื่อง แล้วเปิดใหม่ การแตะครั้งแรกหลังเปิดแอปจึงถูกวัดด้วย
   await page.waitForTimeout(500);
   await page.reload();
   const lines = page.getByRole('region', { name: 'บิล' }).getByRole('listitem');
   await expect.poll(() => lines.count()).toBe(10);
+  await page.getByRole('button', { name: 'พักไว้ 50 บิล เปิดดู' }).waitFor();
   // แตะตามพิกัด เพราะตัวค้นหาปุ่มของ Playwright ทำงานในหน้าเดียวกัน จะถูกหน่วงและนับรวมไปด้วย
   const points: { x: number; y: number }[] = [];
   for (let index = 0; index < 10; index += 1) {

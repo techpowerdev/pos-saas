@@ -243,7 +243,13 @@ describe('ทีมงาน', () => {
     await act(shopId, 'payments', free);
     expect(await paidUntil(shopId)).toBe(addDays(start, 3));
 
-    const cash = { method: 'cash', plan: 'month', amountSatang: 5000, paidAt: now(), note: 'จ่ายที่ร้าน' };
+    const cash = {
+      method: 'cash',
+      plan: 'month',
+      amountSatang: 5000,
+      paidAt: now(),
+      note: 'จ่ายที่ร้าน',
+    };
     const { body } = await act(shopId, 'payments', { id: randomUUID(), ...cash });
     expect(detailOf(body).payments).toMatchObject([
       { method: 'cash', amountSatang: 5000, periodFrom: addDays(start, 4) },

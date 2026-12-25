@@ -8,6 +8,8 @@ export type LocalErrorCode =
   | 'no_tax_info'
   | 'amount_changed'
   | 'tab_replaced'
+  | 'too_many_held_bills'
+  | 'cart_has_payments'
   | 'invalid_data'
   | 'wrong_shop'
   | 'wrong_device'

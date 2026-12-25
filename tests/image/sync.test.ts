@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { OrderCreate, PullResponse, PushResponse } from '@pos/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DatabaseError } from '../../apps/api/src/platform/index.ts';
+import { newDiscard } from '../../apps/web/src/sync/discard-operation.ts';
 import { insert } from '../fixtures/shops.ts';
 import { type Client, createHelpers, startApp } from './account-client.ts';
 import { connect } from './database.ts';
@@ -784,6 +785,19 @@ describe('ประวัติจากเครื่อง', () => {
       },
     ]);
     expect(Date.parse(found[0].receivedAt)).toBeGreaterThan(Date.parse(occurredAt) + 3_600_000);
+  });
+
+  it('งานลบบิลที่พักซึ่งแอปสร้างจริง เซิร์ฟเวอร์รับและได้ประวัติตรงกับบิล', async () => {
+    const audit = { staffId: cashierId, itemCount: 3, totalSatang: 19_500 };
+    const operation = { ...newDiscard(randomUUID(), audit), seq: till.nextSeq() } as Send;
+    expect(await sendOne(till, operation)).toMatchObject({ status: 'applied' });
+    expect(await logsOf(operation.entityId)).toMatchObject([
+      {
+        action: 'held_bill.discard',
+        actor_staff_id: cashierId,
+        after: { item_count: 3, total_satang: 19_500 },
+      },
+    ]);
   });
 
   it.each<[string, PushResponse['results'][number]['errorCode'], () => Send]>([

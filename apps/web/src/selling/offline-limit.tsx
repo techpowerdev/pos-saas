@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Button, Card, Notice } from '../platform/index.ts';
 import { type SyncStatus, syncNow } from '../sync/index.ts';
 import styles from './sale.module.css';
@@ -43,8 +43,13 @@ export function OfflineNotice({ status: { offline, pending } }: OfflineProps) {
   );
 }
 
+type OfflineLockProps = OfflineProps & {
+  /** บิลที่พักไว้ก่อนครบกำหนดยังเรียกมาปิดได้ */
+  children?: ReactNode;
+};
+
 /** แทนหน้าขายเมื่อครบกำหนดและไม่มีบิลที่ทำค้าง */
-export function OfflineLock({ status: { offline, pending } }: OfflineProps) {
+export function OfflineLock({ status: { offline, pending }, children }: OfflineLockProps) {
   const { busy, failed, retry } = useRetry();
   return (
     <div className={styles.message}>
@@ -62,6 +67,7 @@ export function OfflineLock({ status: { offline, pending } }: OfflineProps) {
           <Button variant="next" disabled={busy} onClick={retry}>
             {busy ? 'กำลังเชื่อมต่อ' : 'ลองเชื่อมต่ออีกครั้ง'}
           </Button>
+          {children}
         </div>
       </Card>
     </div>

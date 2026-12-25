@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Button, Notice } from '../platform/index.ts';
-import { syncNow, useSyncStatus } from '../sync/index.ts';
+import { syncNow, useHeldBills, useSyncStatus } from '../sync/index.ts';
 import { ApiError } from './api.ts';
 import { useTask } from './screen.tsx';
 import { useDeviceDatabase } from './use-device-database.ts';
@@ -29,9 +29,23 @@ export function UnsentNotice({ children }: { children: ReactNode }) {
   );
 }
 
+/** บิลที่พักไม่เคยส่งขึ้นเซิร์ฟเวอร์ จับคู่ใหม่แล้วจึงเปิดไม่ได้อีก */
+function HeldNotice() {
+  const count = useHeldBills(useDeviceDatabase().database)?.length ?? 0;
+  if (count === 0) return null;
+  return (
+    <Notice tone="error">
+      มีบิลที่พักไว้ {count} บิล ถ้าจับคู่ใหม่ตอนนี้จะเปิดบิลเหล่านี้ไม่ได้อีก ถ้ายังขายได้ควรขายต่อหรือลบให้หมดก่อน
+    </Notice>
+  );
+}
+
 /** วางไว้ทุกที่ที่จับคู่เครื่องนี้ใหม่ได้ */
 export const UnsentBeforePairing = () => (
-  <UnsentNotice>
-    ถ้าจับคู่ใหม่ตอนนี้ รายการเหล่านี้จะยังอยู่ในเครื่อง แต่แอปส่งให้เองไม่ได้อีก ควรส่งให้ครบก่อน
-  </UnsentNotice>
+  <>
+    <HeldNotice />
+    <UnsentNotice>
+      ถ้าจับคู่ใหม่ตอนนี้ รายการเหล่านี้จะยังอยู่ในเครื่อง แต่แอปส่งให้เองไม่ได้อีก ควรส่งให้ครบก่อน
+    </UnsentNotice>
+  </>
 );
