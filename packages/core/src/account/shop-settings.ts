@@ -37,6 +37,8 @@ export const shopSetupSchema = z.object({
   productCount: z.int().nonnegative(),
   hasDevice: z.boolean(),
   hasPromptpay: z.boolean(),
+  /** มีเลขผู้เสียภาษีให้แสดงบนใบเสร็จ */
+  hasTaxId: z.boolean(),
   /** รวมเจ้าของ */
   staffCount: z.int().nonnegative(),
   /** เซิร์ฟเวอร์มีบิลของร้านนี้แล้ว */

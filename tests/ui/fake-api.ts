@@ -25,6 +25,7 @@ import {
   type ShopPromptpay,
   type ShopSettings,
   type ShopSetup,
+  type ShopTaxProfile,
   type Staff,
   type StockHistory,
   type StockKind,
@@ -36,6 +37,8 @@ import {
   updateModifierGroupSchema,
   updateProductSchema,
   updateShopSettingsSchema,
+  updateTaxProfileSchema,
+  vatSchema,
 } from '@pos/core';
 import type { BrowserContext, Route } from 'playwright';
 import { FakeMembership } from './fake-membership.ts';
@@ -102,6 +105,7 @@ export class FakeApi {
   /** ร้านในชุดทดสอบส่วนใหญ่ขายไปแล้ว หน้าเริ่มต้นจึงไม่ขึ้น */
   hasSold = true;
   promptpay: ShopPromptpay['promptpay'] = null;
+  taxProfile: ShopTaxProfile = { vatRegistered: false, taxId: null };
   readonly membership = new FakeMembership(id(90), () => this.shopName);
   auditLogs: AuditLog[] = [];
   /** ตัวกรองของคำขอประวัติล่าสุด */
@@ -209,6 +213,23 @@ export class FakeApi {
       productBarcodes: changed(productBarcodes),
     };
     return reply({ json: page });
+  }
+
+  private createTaxProfile(input: unknown): void {
+    const { registered, taxId = null } = vatSchema.parse(input);
+    this.taxProfile = { vatRegistered: registered, taxId };
+  }
+
+  /** เพิ่มแถวใหม่ให้เครื่องดึงเหมือนเซิร์ฟเวอร์จริง แถวเดิมยังอยู่ */
+  changeTaxId(taxId: string | null): void {
+    this.taxProfile = { ...this.taxProfile, taxId };
+    const latest = this.shopData?.taxProfiles.at(-1);
+    if (!this.shopData || !latest) return;
+    const rev = this.shopData.to + 1;
+    const createdAt = new Date().toISOString();
+    const added = { ...latest, id: id(++this.last), rev, taxId, createdAt };
+    const taxProfiles = [...this.shopData.taxProfiles, added];
+    this.shopData = { ...this.shopData, to: rev, taxProfiles };
   }
 
   private handleQuarantine({ path, query, body }: Call): Reply {
@@ -570,6 +591,7 @@ export class FakeApi {
         return ok;
       case 'POST /v1/shops':
         this.shopName = String(body.name);
+        this.createTaxProfile(body.vat);
         this.staff = [
           { id: id(11), name: String(body.ownerName), role: 'owner', pin: String(body.pin) },
         ];
@@ -607,12 +629,14 @@ export class FakeApi {
         productCount: this.catalog.products.length,
         hasDevice: this.registers.some(({ device }) => device !== null),
         hasPromptpay: this.promptpay !== null,
+        hasTaxId: this.taxProfile.taxId !== null,
         staffCount: this.staff.length,
         hasSold: this.hasSold,
       };
       return { json: setup };
     }
     if (path === 'GET /v1/shop/promptpay') return { json: { promptpay: this.promptpay } };
+    if (path === 'GET /v1/shop/tax-profile') return { json: this.taxProfile };
     if (path === 'GET /v1/reports/sales') {
       this.reportQueries.push(Object.fromEntries(query));
       const report = this.salesReport?.(Object.fromEntries(query));
@@ -638,6 +662,10 @@ export class FakeApi {
     if (path === 'PUT /v1/shop/promptpay') {
       this.promptpay = shopPromptpaySchema.parse(body).promptpay;
       return { json: { promptpay: this.promptpay } };
+    }
+    if (path === 'PUT /v1/shop/tax-profile') {
+      this.changeTaxId(updateTaxProfileSchema.parse(body).taxId);
+      return { json: this.taxProfile };
     }
     const person = find();
     if (person) {

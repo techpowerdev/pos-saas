@@ -1,4 +1,5 @@
 import { ShopTypeCard } from './shop-type-card.tsx';
+import { TaxProfileCard } from './tax-profile-card.tsx';
 
 type ShopPageProps = {
   onEnded: () => void;
@@ -6,11 +7,12 @@ type ShopPageProps = {
   onChanged: () => Promise<void>;
 };
 
-/** ค่าของร้าน แต่ละเรื่องเป็นการ์ดของตัวเอง */
+/** ข้อมูลของร้าน แต่ละเรื่องเป็นการ์ดที่โหลดและบันทึกเอง */
 export function ShopPage({ onEnded, onChanged }: ShopPageProps) {
   return (
     <>
       <h1>ร้าน</h1>
+      <TaxProfileCard onEnded={onEnded} />
       <ShopTypeCard onEnded={onEnded} onChanged={onChanged} />
     </>
   );

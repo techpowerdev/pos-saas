@@ -198,6 +198,10 @@ it('แถวบอกว่าอะไรตั้งแล้ว อะไร
   await heading('เหลือจับคู่เครื่องขาย').waitFor();
   await row('พร้อมเพย์').getByText('ข้ามได้ รับเงินสดก่อน').waitFor();
   await row('พนักงาน').getByText('ข้ามได้ ขายคนเดียวได้').waitFor();
+  await row('เลขผู้เสียภาษี').getByText('กฎหมายกำหนดให้มีบนใบเสร็จ').waitFor();
+  await button('ใส่เลขผู้เสียภาษี').click();
+  await heading('ข้อมูลผู้เสียภาษี').waitFor();
+  await tab('เริ่มต้น').click();
   await button('จับคู่').click();
   await heading('เครื่องขาย').waitFor();
 
@@ -208,8 +212,10 @@ it('แถวบอกว่าอะไรตั้งแล้ว อะไร
     role: 'cashier',
     pin: '7316',
   });
+  api.taxProfile.taxId = '1234567890121';
   await tab('เริ่มต้น').click();
   await row('พร้อมเพย์').getByText('ตั้งแล้ว').waitFor();
+  await row('เลขผู้เสียภาษี').getByText('ใส่แล้ว').waitFor();
   await row('พนักงาน').getByText('2 คน').waitFor();
   expect(await button('ตั้งค่าพร้อมเพย์').count()).toBe(0);
   await openOnTill();

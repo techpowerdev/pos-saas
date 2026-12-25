@@ -6,6 +6,7 @@ import { ApiError, api } from './api.ts';
 import { Choice } from './choice.tsx';
 import { useNewPin } from './new-pin.tsx';
 import { Form, fieldErrors, Screen, useTask } from './screen.tsx';
+import { TaxIdField, TaxIdNotice } from './tax-id-field.tsx';
 import { BUSINESS_TYPE_TEXTS } from './texts.ts';
 
 type Draft = Pick<CreateShop, 'name' | 'businessType' | 'ownerName'> & {
@@ -49,10 +50,10 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
     ? {
         registered: true as const,
         legalName: draft.legalName,
-        taxId: draft.taxId.replace(/[\s-]/g, ''),
+        taxId: draft.taxId,
         address: draft.address,
       }
-    : { registered: false as const };
+    : { registered: false as const, ...(draft.taxId.trim() && { taxId: draft.taxId }) };
 
   const go = (next: number, found: Record<string, string> = {}) => {
     setErrors(found);
@@ -118,9 +119,15 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
           {draft.vat && (
             <>
               <TextField label="ชื่อผู้เสียภาษี" {...text('legalName')} />
-              <TextField label="เลขประจำตัวผู้เสียภาษี 13 หลัก" inputMode="numeric" {...text('taxId')} />
+              <TaxIdField {...text('taxId')} />
               <TextField label="ที่อยู่ตามใบทะเบียน" {...text('address')} />
               <Notice>ร้านที่จด VAT ต้องขออนุมัติเครื่องจากสรรพากรก่อน จึงออกใบกำกับภาษีอย่างย่อจากแอปได้</Notice>
+            </>
+          )}
+          {!draft.vat && (
+            <>
+              <TaxIdField isOptional {...text('taxId')} />
+              <TaxIdNotice />
             </>
           )}
         </Form>

@@ -13,7 +13,7 @@ type SetupPageProps = {
   /** เครื่องนี้เป็นเครื่องขาย */
   canSell: boolean;
   onAddProducts: (start: CatalogStart) => void;
-  onOpen: (tab: 'sale' | 'devices' | 'promptpay' | 'staff') => void;
+  onOpen: (tab: 'sale' | 'devices' | 'shop' | 'promptpay' | 'staff') => void;
 };
 
 /** หน้าแรกของร้านที่ยังไม่มีบิล บอกว่าต้องทำอะไรต่อจึงจะขายได้ */
@@ -83,7 +83,7 @@ function ChooseProducts({ isCafe, onNext }: ChooseProductsProps) {
 type SetupListProps = Pick<SetupPageProps, 'canSell' | 'onOpen'> & { setup: ShopSetup };
 
 function SetupList({ setup, canSell, onOpen }: SetupListProps) {
-  const { productCount, hasDevice, hasPromptpay, staffCount } = setup;
+  const { productCount, hasDevice, hasTaxId, hasPromptpay, staffCount } = setup;
   return (
     <>
       <h1>{hasDevice ? 'พร้อมขายแล้ว' : 'เหลือจับคู่เครื่องขาย'}</h1>
@@ -97,6 +97,17 @@ function SetupList({ setup, canSell, onOpen }: SetupListProps) {
             title="เครื่องขาย"
             detail={canSell ? 'เครื่องนี้' : hasDevice ? 'จับคู่แล้ว' : 'ยังไม่ได้จับคู่'}
             action={!hasDevice && <Button onClick={() => onOpen('devices')}>จับคู่</Button>}
+          />
+          <Row
+            title="เลขผู้เสียภาษี"
+            detail={hasTaxId ? 'ใส่แล้ว' : 'กฎหมายกำหนดให้มีบนใบเสร็จ'}
+            action={
+              !hasTaxId && (
+                <Button aria-label="ใส่เลขผู้เสียภาษี" onClick={() => onOpen('shop')}>
+                  ใส่เลข
+                </Button>
+              )
+            }
           />
           <Row
             title="พร้อมเพย์"

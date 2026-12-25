@@ -32,6 +32,7 @@ describe('สถานะการตั้งค่าร้าน', () => {
       productCount: 0,
       hasDevice: false,
       hasPromptpay: false,
+      hasTaxId: false,
       staffCount: 1,
       hasSold: false,
     };
@@ -44,8 +45,16 @@ describe('สถานะการตั้งค่าร้าน', () => {
     await owner.put('/v1/shop/promptpay', {
       promptpay: { id: '0000000000001', accountName: 'ร้านสมมติ' },
     });
+    await owner.put('/v1/shop/tax-profile', { taxId: '1234567890121' });
     await owner.post('/v1/staff', { name: 'คนขาย', pin: '4829' });
-    const ready = { ...empty, productCount: 1, hasDevice: true, hasPromptpay: true, staffCount: 2 };
+    const ready = {
+      ...empty,
+      productCount: 1,
+      hasDevice: true,
+      hasPromptpay: true,
+      hasTaxId: true,
+      staffCount: 2,
+    };
     expect(await setup()).toEqual(ready);
 
     await owner.post(`/v1/devices/${deviceId}/revoke`);
