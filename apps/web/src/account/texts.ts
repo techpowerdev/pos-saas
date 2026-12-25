@@ -1,4 +1,21 @@
+import type { BUSINESS_TYPES } from '@pos/core';
+
 export const ROLE_NAMES = { owner: 'เจ้าของ', cashier: 'คนขาย' };
+export const BUSINESS_TYPE_TEXTS: Record<
+  (typeof BUSINESS_TYPES)[number],
+  { name: string; detail: string }
+> = {
+  cafe: { name: 'กาแฟ / สั่งหน้าเคาน์เตอร์', detail: 'ตัวเลือกเมนู เลขคิว' },
+  retail: { name: 'ค้าปลีก', detail: 'บาร์โค้ด สต๊อก ขายตามน้ำหนัก' },
+  service: { name: 'บริการ', detail: 'รายการที่ไม่ตัดสต๊อก' },
+  other: { name: 'ร้านแบบอื่น', detail: 'ขายเป็นชิ้น ตามน้ำหนัก หรือเป็นครั้ง' },
+};
+/** ชื่อประเภทร้าน ค่าที่แอปรุ่นนี้ไม่รู้จักแสดงตามที่ได้รับ */
+export const businessTypeName = (type: string): string =>
+  Object.hasOwn(BUSINESS_TYPE_TEXTS, type)
+    ? BUSINESS_TYPE_TEXTS[type as keyof typeof BUSINESS_TYPE_TEXTS].name
+    : type;
+
 export const WRONG_PIN_TEXT = 'PIN ไม่ถูกต้อง ลองใหม่อีกครั้ง';
 
 export const OUTDATED_BROWSER_TEXT =

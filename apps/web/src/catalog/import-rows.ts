@@ -288,9 +288,11 @@ export function buildImport(
   );
   return {
     id: crypto.randomUUID(),
+    source: 'excel',
     categories,
+    modifierGroups: [],
     products: fresh.map(({ values, openingMilli, categoryName }) => {
-      const { modifierGroupIds: _groups, lowStockMilli: _lowStock, ...product } = values;
+      const { lowStockMilli: _lowStock, ...product } = values;
       const categoryId = categoryName === null ? null : (idOf.get(nameKey(categoryName)) ?? null);
       return { ...product, id: crypto.randomUUID(), categoryId, openingMilli };
     }),

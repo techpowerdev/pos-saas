@@ -2,7 +2,7 @@ import { type AuditLog, type CashMoveKind, cashDifference } from '@pos/core';
 import { formatBaht, formatQuantity } from '../platform/index.ts';
 import { SHIFT_REASON_NAMES } from '../shift-report/index.ts';
 import { AFTER_COUNT_TEXT, cashMoveTitle, refundText } from '../sync/index.ts';
-import { percentText } from './texts.ts';
+import { businessTypeName, percentText } from './texts.ts';
 
 type Details = Exclude<AuditLog['after'], null>;
 type EntryText = {
@@ -30,6 +30,17 @@ function staffUpdate(before: Details, after: Details): string {
     after.pinChanged === true && 'เปลี่ยน PIN',
   ].filter(Boolean);
   return `${changes.join(' และ') || 'แก้ข้อมูล'} ของ ${text(before, 'name')}`;
+}
+
+/** หนึ่งครั้งอาจแก้หลายช่อง */
+function settingsUpdate(before: Details, after: Details): string {
+  const typeName = (details: Details) => businessTypeName(text(details, 'businessType'));
+  const changes = [
+    'discountCapBp' in after && `เปลี่ยนส่วนลดที่คนขายให้เองได้ จาก ${cap(before)} เป็น ${cap(after)}`,
+    'businessType' in after && `เปลี่ยนประเภทร้าน จาก ${typeName(before)} เป็น ${typeName(after)}`,
+    'usesQueue' in after && (after.usesQueue ? 'เปิดใช้เลขคิว' : 'เลิกใช้เลขคิว'),
+  ].filter(Boolean);
+  return changes.join(', ') || 'แก้การตั้งค่าร้าน';
 }
 
 function promptpayUpdate(before: Details, after: Details): string {
@@ -212,9 +223,7 @@ const refundEntry =
 const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText> = {
   'shop.create': (_, after) => ({ what: `เปิดร้าน ${text(after, 'name')}` }),
   'shop.resume': (_, after) => ({ what: `เปิดร้าน ${text(after, 'name')}` }),
-  'shop.update_settings': (before, after) => ({
-    what: `เปลี่ยนส่วนลดที่คนขายให้เองได้ จาก ${cap(before)} เป็น ${cap(after)}`,
-  }),
+  'shop.update_settings': (before, after) => ({ what: settingsUpdate(before, after) }),
   'shop.update_promptpay': (before, after) => ({ what: promptpayUpdate(before, after) }),
   'shop.update_tax_id': (before, after) => ({ what: taxIdUpdate(before, after) }),
   'staff.create': (_, after) => ({ what: `เพิ่มพนักงาน ${text(after, 'name')}` }),
@@ -229,7 +238,7 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
     what: `เพิ่มสินค้า ${text(after, 'name')} ราคา ${bahtText(after, 'priceSatang')}`,
   }),
   'product.import': (_, after) => ({
-    what: `นำเข้าสินค้าจาก Excel ${(number(after, 'productCount') ?? 0).toLocaleString('en')} ตัว`,
+    what: `${text(after, 'source') === 'starter_menu' ? 'เพิ่มเมนูตัวอย่าง' : 'นำเข้าสินค้าจาก Excel'} ${(number(after, 'productCount') ?? 0).toLocaleString('en')} ตัว`,
   }),
   'product.update': (before, after) => ({ what: productUpdate(before, after) }),
   'product.archive': (before) => ({ what: `เลิกขาย ${text(before, 'name')}` }),

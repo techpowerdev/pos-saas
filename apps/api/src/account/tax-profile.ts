@@ -7,7 +7,7 @@ import { ownerOf } from './identity.ts';
 import { parse } from './validate.ts';
 
 /** แถวที่ใช้อยู่วันนี้ตามเวลาของร้าน เลือกแบบเดียวกับ `findTaxProfile` ใน core */
-async function currentProfile(tx: ShopTransaction): Promise<ShopTaxProfile> {
+export async function readTaxProfile(tx: ShopTransaction): Promise<ShopTaxProfile> {
   const { rows } = await tx.query<ShopTaxProfile>(
     `SELECT t.vat_registered AS "vatRegistered", t.tax_id AS "taxId"
      FROM pos.shop_tax_profiles t JOIN pos.shops s ON s.id = t.shop_id
@@ -24,7 +24,7 @@ const auditDetails = (taxId: string | null) => ({ tax_id_end: taxId?.slice(-4) ?
 
 export function registerTaxProfile(app: FastifyInstance, { database }: AccountDeps): void {
   app.get('/v1/shop/tax-profile', { config: { access: 'owner' } }, (request) =>
-    database.withShop(ownerOf(request).shopId, currentProfile),
+    database.withShop(ownerOf(request).shopId, readTaxProfile),
   );
 
   // มีผลกับใบเสร็จทุกใบถัดไป PIN อย่างเดียวจึงไม่พอ
@@ -34,7 +34,7 @@ export function registerTaxProfile(app: FastifyInstance, { database }: AccountDe
     return database.withShop(shopId, async (tx): Promise<ShopTaxProfile> => {
       // FOR UPDATE ชนกับงานอื่นที่เขียนประวัติ ซึ่งล็อกแถวร้านผ่าน foreign key แล้วรอกันเองได้
       await tx.query('SELECT 1 FROM pos.shops WHERE id = $1 FOR NO KEY UPDATE', [shopId]);
-      const before = await currentProfile(tx);
+      const before = await readTaxProfile(tx);
       if (before.vatRegistered) {
         throw new AppError(409, 'vat_registered', 'ร้านที่จด VAT แก้เลขจากหน้านี้ไม่ได้');
       }

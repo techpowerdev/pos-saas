@@ -1,6 +1,12 @@
 import type { DeviceProfile } from '@pos/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CatalogPage, type Connection, StockPage, type StockWorker } from '../catalog/index.ts';
+import {
+  CatalogPage,
+  type CatalogStart,
+  type Connection,
+  StockPage,
+  type StockWorker,
+} from '../catalog/index.ts';
 import { Dialog, type LeaveState, TextField } from '../platform/index.ts';
 import { ApiError, api, messageOf } from './api.ts';
 import { DatabaseOpening } from './database-opening.tsx';
@@ -21,10 +27,14 @@ type CatalogTabProps = {
   onEnded: () => void;
   onLeaveStateChange: (state: LeaveState) => void;
   leave: (action: () => void) => void;
+  /** เปิดมาจากหน้าเริ่มต้น */
+  start?: CatalogStart | undefined;
+  onStartClosed: () => void;
 };
 
 /** หน้าสินค้า พร้อมขอ PIN หรือ SMS ใหม่ในหน้าเดิมเมื่อสิทธิ์หมดอายุ ค่าที่กรอกไว้จึงไม่หาย */
-export function CatalogTab({ signIn, onEnded, onLeaveStateChange, leave }: CatalogTabProps) {
+export function CatalogTab(props: CatalogTabProps) {
+  const { signIn, onEnded, onLeaveStateChange, leave } = props;
   const [asking, setAsking] = useState(false);
   /** คำขอที่รอการยืนยันอยู่ ยืนยันครั้งเดียวทำต่อได้ทุกคำขอ */
   const waiting = useRef<((ok: boolean) => void)[]>([]);
@@ -101,6 +111,8 @@ export function CatalogTab({ signIn, onEnded, onLeaveStateChange, leave }: Catal
         worker={worker}
         onLeaveStateChange={onLeaveStateChange}
         leave={leave}
+        start={props.start}
+        onStartClosed={props.onStartClosed}
       />
       {asking && (
         <Dialog title="ยืนยันว่าเป็นเจ้าของ" onClose={() => finish(false)}>
