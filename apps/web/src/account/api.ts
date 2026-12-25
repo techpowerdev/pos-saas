@@ -25,6 +25,7 @@ import {
   taxProfileSchema,
   toJsonNames,
   type UpdateShopSettings,
+  type VatChange,
 } from '@pos/core';
 import { fetchJson } from '../platform/index.ts';
 import { LocalError } from '../sync/index.ts';
@@ -140,6 +141,9 @@ export const api = {
   taxProfile: () => call(taxProfileSchema, 'GET', '/v1/shop/tax-profile'),
   updateTaxId: (taxId: ShopTaxProfile['taxId']) =>
     call(taxProfileSchema, 'PUT', '/v1/shop/tax-profile', { taxId }),
+  scheduleVat: (change: VatChange) => call(taxProfileSchema, 'PUT', '/v1/shop/vat-change', change),
+  cancelVatChange: (effectiveFrom: string) =>
+    call(taxProfileSchema, 'POST', '/v1/shop/vat-change/cancel', { effectiveFrom }),
   membership: () => call(membershipSchema, 'GET', '/v1/shop/membership'),
   notifyTransfer: (notice: CreateMembershipNotice) =>
     call(membershipSchema, 'POST', '/v1/shop/membership/notices', notice),

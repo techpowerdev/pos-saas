@@ -7,8 +7,9 @@ import { api } from './api.ts';
 import { useOwnerTask } from './owner-task.tsx';
 import { Form, fieldErrors } from './screen.tsx';
 import { TaxIdField, TaxIdNotice } from './tax-id-field.tsx';
+import { VatStatusCard } from './vat-status-card.tsx';
 
-/** เลขผู้เสียภาษีบนใบเสร็จ ร้านที่จด VAT ดูได้อย่างเดียว */
+/** เลขผู้เสียภาษีบนใบเสร็จ ร้านที่จด VAT ดูได้อย่างเดียว และสถานะ VAT */
 export function TaxProfileCard({ onEnded }: { onEnded: () => void }) {
   const [profile, setProfile] = useState<ShopTaxProfile | null>(null);
   const [open, setOpen] = useState<'edit' | 'remove' | null>(null);
@@ -103,6 +104,14 @@ export function TaxProfileCard({ onEnded }: { onEnded: () => void }) {
           )}
         </div>
       </Card>
+      <VatStatusCard
+        profile={profile}
+        onEnded={onEnded}
+        onProfile={(next) => {
+          setProfile(next);
+          void syncNow();
+        }}
+      />
       {open === 'remove' && (
         <Dialog title="เอาเลขผู้เสียภาษีออก" onClose={cancel}>
           <p>ใบเสร็จของบิลใหม่จะไม่มีเลข ส่วนใบเสร็จของบิลเดิมยังมีเลขอยู่</p>

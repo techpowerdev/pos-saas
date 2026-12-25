@@ -1,11 +1,11 @@
-import { type Catalog, findVatRate, MoneyError } from '@pos/core';
+import { type Catalog, MoneyError, usesVat } from '@pos/core';
 import { type DeviceDatabase, readCatalog, readPullProgress, readShop } from '../sync/index.ts';
 
 /** สินค้าที่เครื่องขายเก็บไว้ ไม่มีต้นทุนและแก้ไม่ได้ คืน `null` ถ้ายังรับข้อมูลร้านไม่ครบ */
 export async function readLocalCatalog(database: DeviceDatabase): Promise<Catalog | null> {
   const { complete } = await readPullProgress(database);
   if (!complete) return null;
-  const [rows, { shop, taxProfiles, context }] = await Promise.all([
+  const [rows, { shop, taxProfiles }] = await Promise.all([
     readCatalog(database),
     readShop(database),
   ]);
@@ -19,10 +19,9 @@ export async function readLocalCatalog(database: DeviceDatabase): Promise<Catalo
   );
   return {
     vatRegistered: isVatRegistered({
-      soldAt: new Date(),
+      at: new Date(),
       timeZone: shop?.timezone ?? '',
       taxProfiles,
-      vatRates: context?.vatRates ?? [],
     }),
     categories: inOrder(rows.categories),
     products: rows.products.map((product) => ({
@@ -52,9 +51,9 @@ function groupBy<Row>(rows: readonly Row[], keyOf: (row: Row) => string): Map<st
 }
 
 /** หน้านี้ดูได้อย่างเดียว ข้อมูลภาษีที่ใช้ไม่ได้จึงแค่ทำให้เห็นช่อง VAT หน้าขายเป็นคนเตือน */
-function isVatRegistered(input: Parameters<typeof findVatRate>[0]): boolean {
+function isVatRegistered(input: Parameters<typeof usesVat>[0]): boolean {
   try {
-    return findVatRate(input) !== null;
+    return usesVat(input);
   } catch (error) {
     if (error instanceof MoneyError) return true;
     throw error;

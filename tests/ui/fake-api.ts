@@ -43,6 +43,7 @@ import {
   updateShopNameSchema,
   updateShopSettingsSchema,
   updateTaxProfileSchema,
+  vatChangeSchema,
   vatSchema,
 } from '@pos/core';
 import type { BrowserContext, Route } from 'playwright';
@@ -110,7 +111,11 @@ export class FakeApi {
   /** ร้านในชุดทดสอบส่วนใหญ่ขายไปแล้ว หน้าเริ่มต้นจึงไม่ขึ้น */
   hasSold = true;
   promptpay: ShopPromptpay['promptpay'] = null;
-  taxProfile: ShopTaxProfile = { vatRegistered: false, taxId: null };
+  /** ช่องที่ไม่ใส่ใช้ค่าว่าง ดู `taxReply` */
+  taxProfile: Partial<ShopTaxProfile> & Pick<ShopTaxProfile, 'vatRegistered' | 'taxId'> = {
+    vatRegistered: false,
+    taxId: null,
+  };
   readonly membership = new FakeMembership(id(90), () => this.shopName);
   auditLogs: AuditLog[] = [];
   /** ตัวกรองของคำขอประวัติล่าสุด */
@@ -235,6 +240,44 @@ export class FakeApi {
     this.taxProfile = { vatRegistered: registered, taxId };
   }
 
+  /** วันตามเวลาไทย */
+  readonly day = (daysAhead: number) =>
+    new Date(Date.parse(this.now()) + 7 * 3_600_000 + daysAhead * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+
+  private taxReply(): ShopTaxProfile {
+    return {
+      ...{ legalName: null, address: null, scheduled: null },
+      ...{ firstDate: this.day(1), lastDate: this.day(365) },
+      ...this.taxProfile,
+    };
+  }
+
+  scheduleVat(input: unknown): Reply {
+    const { effectiveFrom, vat } = vatChangeSchema.parse(input);
+    if (vat.registered === this.taxProfile.vatRegistered) {
+      return FakeApi.refuse(409, 'vat_change_started', 'สถานะ VAT ของร้านเปลี่ยนไปแล้ว');
+    }
+    const seller = vat.registered
+      ? { legalName: vat.legalName, taxId: vat.taxId, address: vat.address }
+      : { legalName: null, taxId: this.taxProfile.taxId, address: null };
+    const details = { vatRegistered: vat.registered, ...seller };
+    this.undoSchedule();
+    this.taxProfile.scheduled = { ...details, effectiveFrom, savedAt: this.now() };
+    this.addTaxRow({ ...details, effectiveFrom });
+    return { json: this.taxReply() };
+  }
+
+  /** แถวเดิมลบไม่ได้ จึงเพิ่มแถวของสถานะปัจจุบันทับวันที่ตั้งไว้ */
+  undoSchedule(): void {
+    const { scheduled, vatRegistered, taxId, legalName = null, address = null } = this.taxProfile;
+    if (!scheduled) return;
+    this.taxProfile.scheduled = null;
+    const { effectiveFrom } = scheduled;
+    this.addTaxRow({ effectiveFrom, vatRegistered, taxId, legalName, address });
+  }
+
   private readonly nameReply = (): ShopName => ({
     name: this.shopName,
     vatRegistered: this.taxProfile.vatRegistered,
@@ -253,11 +296,17 @@ export class FakeApi {
   /** เพิ่มแถวใหม่ให้เครื่องดึงเหมือนเซิร์ฟเวอร์จริง แถวเดิมยังอยู่ */
   changeTaxId(taxId: string | null): void {
     this.taxProfile = { ...this.taxProfile, taxId };
+    this.addTaxRow({ taxId });
+  }
+
+  private lastTaxRowMs = 0;
+  private addTaxRow(change: Partial<PullResponse['taxProfiles'][number]>): void {
     const latest = this.shopData?.taxProfiles.at(-1);
     if (!this.shopData || !latest) return;
     const rev = this.shopData.to + 1;
-    const createdAt = new Date().toISOString();
-    const added = { ...latest, id: id(++this.last), rev, taxId, createdAt };
+    this.lastTaxRowMs = Math.max(Date.parse(this.now()), this.lastTaxRowMs + 1);
+    const createdAt = new Date(this.lastTaxRowMs).toISOString();
+    const added = { ...latest, id: id(++this.last), rev, createdAt, ...change };
     const taxProfiles = [...this.shopData.taxProfiles, added];
     this.shopData = { ...this.shopData, to: rev, taxProfiles };
   }
@@ -672,7 +721,7 @@ export class FakeApi {
     }
     if (path === 'GET /v1/shop/promptpay') return { json: { promptpay: this.promptpay } };
     if (path === 'GET /v1/shop/name') return { json: this.nameReply() };
-    if (path === 'GET /v1/shop/tax-profile') return { json: this.taxProfile };
+    if (path === 'GET /v1/shop/tax-profile') return { json: this.taxReply() };
     if (path === 'GET /v1/reports/sales') {
       this.reportQueries.push(Object.fromEntries(query));
       const report = this.salesReport?.(Object.fromEntries(query));
@@ -714,7 +763,12 @@ export class FakeApi {
     }
     if (path === 'PUT /v1/shop/tax-profile') {
       this.changeTaxId(updateTaxProfileSchema.parse(body).taxId);
-      return { json: this.taxProfile };
+      return { json: this.taxReply() };
+    }
+    if (path === 'PUT /v1/shop/vat-change') return this.scheduleVat(body);
+    if (path === 'POST /v1/shop/vat-change/cancel') {
+      this.undoSchedule();
+      return { json: this.taxReply() };
     }
     const person = find();
     if (person) {

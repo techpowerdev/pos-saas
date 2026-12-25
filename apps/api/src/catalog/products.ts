@@ -8,7 +8,7 @@ import {
   updateProductSchema,
 } from '@pos/core';
 import type { FastifyInstance } from 'fastify';
-import { ownerOf, parse } from '../account/index.ts';
+import { ownerOf, parse, readTaxStatus } from '../account/index.ts';
 import { AppError, type Database, type ShopTransaction } from '../platform/index.ts';
 import { readCategories, requireCategory } from './categories.ts';
 import { type CatalogEdit, editCatalog, idParams } from './edit.ts';
@@ -76,15 +76,10 @@ async function readProduct(tx: ShopTransaction, id: string): Promise<CatalogProd
   return product;
 }
 
-/** ถ้าวันเริ่มใช้ตรงกันให้ถือแถวที่บันทึกล่าสุด เหมือนที่เครื่องขายใช้ตอนคิดเงิน */
-async function isVatRegistered(tx: ShopTransaction): Promise<boolean> {
-  const { rows } = await tx.query<{ registered: boolean }>(
-    `SELECT t.vat_registered AS registered
-     FROM pos.shop_tax_profiles t JOIN pos.shops s ON s.id = t.shop_id
-     WHERE t.effective_from <= (now() AT TIME ZONE s.timezone)::date
-     ORDER BY t.effective_from DESC, t.created_at DESC, t.id DESC LIMIT 1`,
-  );
-  return rows[0]?.registered ?? false;
+/** จดอยู่หรือตั้งวันเริ่มจดไว้ เจ้าของจึงเลือกสินค้าที่ยกเว้นได้ก่อนวันเริ่ม */
+async function usesVat(tx: ShopTransaction): Promise<boolean> {
+  const { current, scheduled } = await readTaxStatus(tx);
+  return current.vatRegistered || scheduled !== null;
 }
 
 /** ค่าที่อ้างถึงแถวอื่นต้องใช้ได้ และเลขที่ห้ามซ้ำต้องยังว่าง */
@@ -200,7 +195,7 @@ export function registerProducts(app: FastifyInstance, database: Database): void
     database.withShop(
       ownerOf(request).shopId,
       async (tx): Promise<Catalog> => ({
-        vatRegistered: await isVatRegistered(tx),
+        vatRegistered: await usesVat(tx),
         categories: await readCategories(tx),
         products: await readProducts(tx, null),
         modifierGroups: await readModifierGroups(tx),

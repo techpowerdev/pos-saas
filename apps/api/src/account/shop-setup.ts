@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { AppError } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
 import { ownerOf } from './identity.ts';
-import { readTaxProfile } from './tax-profile.ts';
+import { readTaxStatus } from './tax-status.ts';
 
 type SetupRow = Omit<ShopSetup, 'hasPromptpay' | 'hasTaxId'> & { settings: unknown };
 
@@ -25,11 +25,11 @@ export function registerShopSetup(app: FastifyInstance, { database }: AccountDep
       );
       if (!rows[0]) throw new AppError(404, 'shop_not_found', 'ไม่พบร้านนี้');
       const { settings, ...setup } = rows[0];
-      const { taxId } = await readTaxProfile(tx);
+      const { current } = await readTaxStatus(tx);
       return {
         ...setup,
         hasPromptpay: readPromptpay(settings) !== null,
-        hasTaxId: taxId !== null,
+        hasTaxId: current.taxId !== null,
       };
     });
   });

@@ -31,10 +31,10 @@ const pull = async (till: Pick<Till, 'client'>) =>
 describe('เลขผู้เสียภาษีของร้านที่ไม่จด VAT', () => {
   it('ใส่ เปลี่ยน และเอาออก เพิ่มแถวเฉพาะเมื่อค่าเปลี่ยน และประวัติมีแค่เลข 4 ตัวท้าย', async () => {
     const { owner, shopId, ownerId } = await openShop();
-    expect((await owner.get(url)).body).toEqual({ vatRegistered: false, taxId: null });
+    expect((await owner.get(url)).body).toMatchObject({ vatRegistered: false, taxId: null });
     const changes = ['1-2345-67890-12-1', first, second, null, null];
     for (const taxId of changes) expect((await owner.put(url, { taxId })).status).toBe(200);
-    expect((await owner.get(url)).body).toEqual({ vatRegistered: false, taxId: null });
+    expect((await owner.get(url)).body).toMatchObject({ vatRegistered: false, taxId: null });
     expect(await rowsOf(shopId)).toEqual(
       [null, first, second, null].map((taxId) => ({ vat_registered: false, tax_id: taxId })),
     );
@@ -80,7 +80,7 @@ describe('เลขผู้เสียภาษีของร้านที�
       const reply = await owner.put(url, { taxId });
       expect([reply.status, reply.body.code]).toEqual([409, 'vat_registered']);
     }
-    expect((await owner.get(url)).body).toEqual({ vatRegistered: true, taxId: first });
+    expect((await owner.get(url)).body).toMatchObject({ vatRegistered: true, taxId: first });
     expect(await rowsOf(shop.id)).toEqual([{ vat_registered: true, tax_id: first }]);
   });
 

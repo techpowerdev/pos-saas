@@ -91,6 +91,34 @@ it.each<[Partial<AuditLog>, string]>([
     { action: 'shop.update_tax_id', before: { taxIdEnd: was }, after: { taxIdEnd: now } },
     what,
   ]),
+  ...(
+    [
+      [{}, 'ตั้งให้เริ่มจด VAT วันที่ 1 ม.ค. 2570'],
+      [
+        { vatRegistered: true, effectiveFrom: '2027-01-15' },
+        'แก้จากเริ่มจด VAT วันที่ 15 ม.ค. 2570 เป็นเริ่มจด VAT วันที่ 1 ม.ค. 2570',
+      ],
+      [
+        { vatRegistered: true, effectiveFrom: '2027-01-01' },
+        'แก้ข้อมูลที่ตั้งให้เริ่มจด VAT วันที่ 1 ม.ค. 2570',
+      ],
+    ] as const
+  ).map(([before, what]): [Partial<AuditLog>, string] => [
+    {
+      action: 'shop.schedule_vat',
+      before,
+      after: { vatRegistered: true, effectiveFrom: '2027-01-01', taxIdEnd: '0121' },
+    },
+    what,
+  ]),
+  [
+    {
+      action: 'shop.cancel_vat_change',
+      before: { vatRegistered: false, effectiveFrom: '2027-01-01' },
+      after: {},
+    },
+    'ยกเลิกการเลิกจด VAT วันที่ 1 ม.ค. 2570',
+  ],
   [{ after: { name: 'ฝน' } }, 'เพิ่มพนักงาน ฝน'],
   [
     { action: 'staff.update', before: { name: 'ฝน' }, after: { name: 'ฝน', pinChanged: true } },

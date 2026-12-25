@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { findTaxProfile, findVatRate } from './vat-rate.ts';
+import { findTaxProfile, findVatRate, usesVat } from './vat-rate.ts';
 
 const vatRates = [
   { effectiveFrom: '2027-10-01', rateBp: 1000 },
@@ -93,4 +93,21 @@ it('ข้อมูลผู้เสียภาษีของวันที�
   expect(() => profileAt('2026-12-31T12:00:00+07:00', [fixed])).toThrow(
     expect.objectContaining({ code: 'tax_profile_missing' }),
   );
+});
+
+it('ใช้ช่อง VAT เมื่อจดอยู่หรือตั้งวันเริ่มจดไว้ ส่วนวันที่ยกเลิกแล้วไม่นับ', () => {
+  const row = (effectiveFrom: string, vatRegistered: boolean, createdAt: string) => ({
+    ...{ effectiveFrom, vatRegistered, createdAt },
+  });
+  const plain = row('2026-01-01', false, '2026-01-01T00:00:00Z');
+  const start = row('2027-01-01', true, '2026-12-20T00:00:00Z');
+  const cancelled = row('2027-01-01', false, '2026-12-21T00:00:00Z');
+  const uses = (taxProfiles: ReturnType<typeof row>[], at = '2026-12-25T12:00:00+07:00') =>
+    usesVat({ at: new Date(at), timeZone: 'Asia/Bangkok', taxProfiles });
+  expect(uses([plain])).toBe(false);
+  expect(uses([plain, start])).toBe(true);
+  expect(uses([plain, start, cancelled])).toBe(false);
+  const stop = row('2027-02-01', false, '2027-01-05T00:00:00Z');
+  expect(uses([plain, start, stop], '2027-01-10T12:00:00+07:00')).toBe(true);
+  expect(uses([plain, start, stop], '2027-02-01T00:00:00+07:00')).toBe(false);
 });
