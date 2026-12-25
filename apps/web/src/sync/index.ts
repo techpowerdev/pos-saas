@@ -16,6 +16,7 @@ export {
   CASH_KIND_NAMES,
   CASH_REASON_LABELS,
   cashMoveTitle,
+  cashReasonText,
 } from './cash-move-text.ts';
 export {
   type CashMovement,
@@ -80,7 +81,7 @@ export {
   readRefund,
   recordRefund,
 } from './refund.ts';
-export { refundText } from './refund-text.ts';
+export { refundReasonText, refundText } from './refund-text.ts';
 export { holdSaleTab, type SaleTabHold, type SaleTabState } from './sale-tab.ts';
 export { openShift, readShift } from './shift.ts';
 export {

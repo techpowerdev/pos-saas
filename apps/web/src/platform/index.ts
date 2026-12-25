@@ -3,6 +3,7 @@ import './ui/theme.css';
 export { dateText, formatBaht, formatPrice, formatQuantity } from './format.ts';
 export { fetchJson, type JsonReply } from './http.ts';
 export { type ApplyUpdate, startOfflineApp } from './offline/offline-app.ts';
+export { mustShare, saveFile } from './save-file.ts';
 export { AppShell, type NavItem } from './ui/app-shell.tsx';
 export { Button, ChoiceButton, IconButton } from './ui/button.tsx';
 export { ChoiceGroup } from './ui/choice-group.tsx';

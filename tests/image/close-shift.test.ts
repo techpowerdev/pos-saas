@@ -24,7 +24,7 @@ afterAll(running.close);
 const movementsOf = (shopId: string) =>
   admin<{ kind: string; amount_satang: string; reason: string; note: string | null }>(
     `SELECT kind, amount_satang::text, reason, note FROM pos.cash_movements
-     WHERE shop_id = $1 ORDER BY occurred_at`,
+     WHERE shop_id = $1 ORDER BY occurred_at, kind DESC`,
     [shopId],
   );
 const cashHistory = async (till: Pick<Till, 'owner'>) => {

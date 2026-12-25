@@ -887,6 +887,7 @@ describe('ใครเรียก API ไหนได้', () => {
       { reason: 'ทดสอบ' },
     ],
     'GET /v1/reports/sales': (shop) => [`/v1/reports/sales?period=today&shop_id=${shop.shopId}`],
+    'GET /v1/reports/export': (shop) => [`/v1/reports/export?period=today&shop_id=${shop.shopId}`],
     'GET /v1/reports/shifts': (shop) => [`/v1/reports/shifts?period=today&shop_id=${shop.shopId}`],
     'GET /v1/reports/shifts/:id': (shop) => [`/v1/reports/shifts/${shop.shiftId}`],
     'GET /v1/audit-logs': (shop) => [

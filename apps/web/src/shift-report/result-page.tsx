@@ -2,7 +2,8 @@ import { SHIFT_DIFFERENCE_REASONS, type ShiftDifferenceReason } from '@pos/core'
 import { useState } from 'react';
 import { Button, Card, ChoiceGroup, Notice } from '../platform/index.ts';
 import type { ShiftReport } from '../sync/index.ts';
-import { CashLines, differenceOf, REASON_LABELS } from './cash-lines.tsx';
+import { CashLines, differenceOf } from './cash-lines.tsx';
+import { REASON_LABELS } from './reason-names.ts';
 import styles from './shift.module.css';
 
 type ResultPageProps = {

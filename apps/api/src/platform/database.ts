@@ -81,7 +81,9 @@ function createPool(
   const pool = new Pool({
     connectionString,
     connectionTimeoutMillis: 2_000,
-    query_timeout: 10_000,
+    // ฐานข้อมูลหยุดคำสั่งเองก่อนแอปเลิกรอ คำสั่งที่ช้าจึงไม่ค้างกินแรงและการเชื่อมต่อยังใช้ต่อได้
+    statement_timeout: 10_000,
+    query_timeout: 11_000,
     onConnect: (client) => requireRole(client, role),
   });
   // ถ้าไม่รับ event นี้ การเชื่อมต่อที่ว่างอยู่หลุดครั้งเดียวจะทำให้ทั้งโปรเซสล่ม

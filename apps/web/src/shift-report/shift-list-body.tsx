@@ -7,8 +7,9 @@ import {
 import { Card, formatBaht, Notice } from '../platform/index.ts';
 import { timeText } from '../sync/index.ts';
 import { Line } from './cash-lines.tsx';
+import { shiftReasonText } from './reason-names.ts';
 import styles from './shift.module.css';
-import { countedText, reasonText, resultText, shiftTimeText } from './shift-text.ts';
+import { countedText, resultText, shiftTimeText } from './shift-text.ts';
 
 type ShiftListBodyProps = {
   list: ShiftList;
@@ -68,7 +69,7 @@ function ShiftRow({ shift, readAt, onOpen }: ShiftRowProps) {
   const result = resultText(closing);
   const notes = [
     countedText(closing),
-    reasonText(closing),
+    shiftReasonText(closing?.reason ?? null),
     missingFromServer(shift) !== 0 && 'ยอดไม่ตรงกับบิลที่เซิร์ฟเวอร์มี',
   ];
   return (

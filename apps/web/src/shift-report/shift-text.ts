@@ -1,7 +1,6 @@
 import { cashDifference, type ShiftSummary } from '@pos/core';
 import { formatBaht } from '../platform/index.ts';
 import { timeRangeText, timeText } from '../sync/index.ts';
-import { SHIFT_REASON_NAMES } from './cash-lines.tsx';
 
 type Closing = ShiftSummary['closing'];
 
@@ -21,13 +20,6 @@ export const countedText = (closing: Closing): string | null =>
   closing && closing.countTimes > 1
     ? `นับ ${closing.countTimes.toLocaleString('en')} ครั้ง ครั้งแรก${differenceText(closing.firstDifferenceSatang)}`
     : null;
-
-/** แอปรุ่นเก่าอาจเจอสาเหตุใหม่ */
-export function reasonText(closing: Closing): string | null {
-  if (!closing?.reason) return null;
-  const { reason } = closing;
-  return (Object.hasOwn(SHIFT_REASON_NAMES, reason) && SHIFT_REASON_NAMES[reason]) || 'สาเหตุอื่น';
-}
 
 export const shiftTimeText = (
   { openedAt, closing }: Pick<ShiftSummary, 'openedAt' | 'closing'>,

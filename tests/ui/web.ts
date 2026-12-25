@@ -48,7 +48,10 @@ export async function startWeb() {
   });
   await server.listen();
   const origin = new URL(server.resolvedUrls?.local[0] ?? '').origin;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({
+    // Linux ที่ไม่ได้ตั้งภาษาทำให้ Chromium ทิ้งชื่อไฟล์ภาษาไทย
+    env: { ...process.env, LC_ALL: 'C.UTF-8' },
+  });
   const close = async () => {
     await browser.close();
     await server.close();

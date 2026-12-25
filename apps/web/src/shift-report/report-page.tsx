@@ -18,11 +18,13 @@ import {
   TextField,
 } from '../platform/index.ts';
 import { type OwnerConnection, timeText } from '../sync/index.ts';
+import { ExportPanel } from './export-panel.tsx';
 import { ReportStatus } from './report-status.tsx';
 import styles from './sales-report.module.css';
 import { SalesReportBody } from './sales-report-body.tsx';
 import { ShiftDetailPage } from './shift-detail-page.tsx';
 import { ShiftListBody } from './shift-list-body.tsx';
+import { useExport } from './use-export.ts';
 import { useReport } from './use-report.ts';
 
 type View = 'sales' | 'shifts';
@@ -65,6 +67,8 @@ export function ReportPage({ connection }: { connection: OwnerConnection }) {
   });
   const shown = view === 'sales' ? sales : shifts;
   const { report, reload } = shown;
+  // ช่วงเดียวกันได้ไฟล์เดียวกัน สลับหน้าระหว่างทำไฟล์จึงไม่ต้องเริ่มใหม่
+  const exporting = useExport(connection, query);
 
   /** กลับจากกะแล้วเห็นแถวเดิม รายการยังอยู่จึงไม่ต้องโหลดใหม่ */
   const listScroll = useRef(0);
@@ -117,6 +121,14 @@ export function ReportPage({ connection }: { connection: OwnerConnection }) {
           <Button onClick={reload}>อัปเดตยอด</Button>
           {choice === 'custom' && <Button onClick={() => choose('custom')}>เปลี่ยนช่วงวันที่</Button>}
         </div>
+      )}
+      {report && (
+        <ExportPanel
+          state={exporting.state}
+          range={{ from: report.from, to: report.to }}
+          onStart={exporting.start}
+          onShare={exporting.share}
+        />
       )}
       {sales.report && <SalesReportBody report={sales.report} />}
       {shifts.report && <ShiftListBody list={shifts.report} onOpen={showShift} />}
