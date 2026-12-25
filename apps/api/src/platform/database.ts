@@ -21,6 +21,13 @@ export type AuthDatabase = {
   close(): Promise<void>;
 };
 
+export type BillingDatabase = {
+  ping(): Promise<void>;
+  /** ค่าสมาชิกของทุกร้าน ใช้ได้เฉพาะกลุ่ม account */
+  withBilling<T>(work: (tx: ShopTransaction) => Promise<T>): Promise<T>;
+  close(): Promise<void>;
+};
+
 export function createDatabase(
   connectionString: string,
   onIdleError: (error: Error) => void,
@@ -45,9 +52,22 @@ export function createAuthDatabase(
   };
 }
 
+export function createBillingDatabase(
+  connectionString: string,
+  onIdleError: (error: Error) => void,
+): BillingDatabase {
+  const pool = createPool(connectionString, 'pos_billing', onIdleError);
+  return {
+    ping: () => ping(pool),
+    withBilling: (work) => inTransaction(pool, async () => {}, work),
+    close: () => pool.end(),
+  };
+}
+
 const ROLES = {
   pos_app: { schema: 'pos', variable: 'DATABASE_URL' },
   pos_auth: { schema: 'auth', variable: 'AUTH_DATABASE_URL' },
+  pos_billing: { schema: 'pos', variable: 'BILLING_DATABASE_URL' },
 };
 
 function createPool(

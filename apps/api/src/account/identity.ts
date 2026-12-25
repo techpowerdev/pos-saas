@@ -12,9 +12,17 @@ import { hashToken } from './secrets.ts';
  * - device-or-owner: เครื่องที่จับคู่แล้ว หรือเจ้าของบนเครื่องใดก็ได้
  * - owner: เจ้าของ ทั้งแบบ PIN และ SMS
  * - owner-otp: เจ้าของที่ยืนยันด้วย SMS เท่านั้น
+ * - operator: ทีมงานที่เพิ่งยืนยันด้วย SMS เห็นค่าสมาชิกของทุกร้าน (ADR F4-01)
  */
 export type Access =
-  'public' | 'account' | 'device' | 'device-any' | 'device-or-owner' | 'owner' | 'owner-otp';
+  | 'public'
+  | 'account'
+  | 'device'
+  | 'device-any'
+  | 'device-or-owner'
+  | 'owner'
+  | 'owner-otp'
+  | 'operator';
 
 export type DeviceIdentity = {
   status: 'active' | 'revoked';
@@ -26,6 +34,8 @@ export type OwnerIdentity = {
   accountId: string;
   method: 'otp' | 'pin';
   expiresAt: Date;
+  /** เบอร์ของทีมงาน `null` คือไม่ใช่ทีมงาน และ `stale` คือต้องยืนยันด้วย SMS ใหม่ */
+  operator: { phone: string; stale: boolean } | null;
   /** null คือยังไม่ได้สร้างร้าน */
   shop: { shopId: string; staffId: string } | null;
 };
@@ -51,10 +61,13 @@ export const setDeviceCookie = (reply: FastifyReply, token: string) =>
 
 const NOBODY: Identity = { device: null, owner: null };
 
-type Databases = { database: Database; auth: AuthDatabase };
+type Options = { database: Database; auth: AuthDatabase; operatorPhones: readonly string[] };
+
+/** ทีมงานทำแทนได้ทุกร้าน จึงให้ยืนยันบ่อยกว่าเจ้าของ */
+const OPERATOR_SESSION = '12 hours';
 
 /** ต้องเรียกก่อนเพิ่มเส้นทางใด ๆ ใต้ /v1 เส้นทางที่ไม่ประกาศ access ทำให้ระบบไม่เริ่มทำงาน */
-export function registerAccess(app: FastifyInstance, databases: Databases): void {
+export function registerAccess(app: FastifyInstance, options: Options): void {
   // Fastify ไม่รับ object เป็นค่าตั้งต้น ค่าจริงใส่ก่อนถึงตัวจัดการเส้นทางเสมอ
   app.decorateRequest('identity', null as unknown as Identity);
 
@@ -68,7 +81,7 @@ export function registerAccess(app: FastifyInstance, databases: Databases): void
   app.addHook('onRequest', async (request, reply) => {
     const { access } = request.routeOptions.config;
     if (!access) return;
-    request.identity = await identify(databases, request, reply);
+    request.identity = await identify(options, request, reply);
     requireAccess(request.identity, access);
   });
 }
@@ -82,6 +95,12 @@ function requireAccess({ device, owner }: Identity, access: Access): void {
       : new AppError(401, 'device_required', 'เครื่องนี้ยังไม่ได้จับคู่กับร้าน');
   }
   if (access === 'device-or-owner' && device?.status === 'active') return;
+  if (access === 'operator') {
+    if (owner?.operator && !owner.operator.stale) return;
+    throw owner?.operator
+      ? new AppError(403, 'otp_required', 'เรื่องนี้ต้องยืนยันด้วยรหัสทาง SMS')
+      : new AppError(403, 'operator_required', 'ส่วนนี้สำหรับทีมงาน');
+  }
   if (!owner) throw new AppError(401, 'owner_required', 'ส่วนนี้สำหรับเจ้าของร้าน กรุณาเข้าใช้ใหม่');
   if ((access === 'account' || access === 'owner-otp') && owner.method !== 'otp') {
     throw new AppError(403, 'otp_required', 'เรื่องนี้ต้องยืนยันด้วยรหัสทาง SMS');
@@ -94,7 +113,7 @@ function requireAccess({ device, owner }: Identity, access: Access): void {
 }
 
 async function identify(
-  { database, auth }: Databases,
+  { database, auth, operatorPhones }: Options,
   request: FastifyRequest,
   reply: FastifyReply,
 ): Promise<Identity> {
@@ -122,14 +141,17 @@ async function identify(
           device_id: string | null;
           shop_id: string | null;
           staff_id: string | null;
+          phone_e164: string;
+          stale: boolean;
         }>(
-          `SELECT s.account_id, s.method, s.expires_at, s.device_id, m.shop_id, m.staff_id
+          `SELECT s.account_id, s.method, s.expires_at, s.device_id, m.shop_id, m.staff_id,
+                  a.phone_e164, s.created_at < now() - $2::interval AS stale
            FROM auth.sessions s
            JOIN auth.accounts a ON a.id = s.account_id AND a.disabled_at IS NULL
            LEFT JOIN auth.memberships m ON m.account_id = s.account_id
              AND (s.shop_id IS NULL OR m.shop_id = s.shop_id)
            WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()`,
-          [hashToken(sessionToken)],
+          [hashToken(sessionToken), OPERATOR_SESSION],
         )
       ).rows[0],
   }));
@@ -150,6 +172,11 @@ async function identify(
           accountId: session.account_id,
           method: session.method,
           expiresAt: session.expires_at,
+          // บนเครื่องขายคนอื่นใช้ร่วม จึงไม่เปิดงานของทีมงานแม้ยืนยันด้วย SMS
+          operator:
+            session.method === 'otp' && !activeDevice && operatorPhones.includes(session.phone_e164)
+              ? { phone: session.phone_e164, stale: session.stale }
+              : null,
           shop:
             session.shop_id && session.staff_id
               ? { shopId: session.shop_id, staffId: session.staff_id }
@@ -194,6 +221,13 @@ export function ownerOf(request: FastifyRequest): {
   const { owner } = request.identity;
   if (!owner?.shop) throw new Error('เส้นทางนี้ไม่ได้ประกาศว่าเป็นของเจ้าของ');
   return { accountId: owner.accountId, method: owner.method, ...owner.shop };
+}
+
+/** เบอร์ของทีมงานที่ทำรายการ ใช้ในเส้นทางที่ประกาศ operator */
+export function operatorOf(request: FastifyRequest): string {
+  const operator = request.identity.owner?.operator;
+  if (!operator) throw new Error('เส้นทางนี้ไม่ได้ประกาศว่าเป็นของทีมงาน');
+  return operator.phone;
 }
 
 /** รหัสร้านของเครื่องหรือเจ้าของ ใช้ในเส้นทางที่ประกาศ device-or-owner */

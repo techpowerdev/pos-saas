@@ -54,6 +54,12 @@ describe('ขอบเขตของกลุ่ม', () => {
     expect(checkBoundaries('apps/api/src/account/shops.ts', source)).toEqual([]);
   });
 
+  it('มีเฉพาะกลุ่ม account ที่เห็นค่าสมาชิกของทุกร้าน', () => {
+    const source = "import type { BillingDatabase } from '../platform/index.ts';";
+    expect(checkBoundaries('apps/api/src/sync/pull.ts', source).join()).toContain('account');
+    expect(checkBoundaries('apps/api/src/account/shops.ts', source)).toEqual([]);
+  });
+
   it('ไม่รับกลุ่มที่ไม่ได้ตกลงไว้', () => {
     expect(checkBoundaries('apps/api/src/helpers/x.ts', '')).toHaveLength(1);
   });

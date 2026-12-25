@@ -3,9 +3,11 @@ import type { FastifyInstance } from 'fastify';
 import { AppError, type ShopTransaction } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
 import { audit } from './audit.ts';
+import { startTrial } from './membership-store.ts';
 import { parse } from './validate.ts';
 
-export function registerShops(app: FastifyInstance, { database, auth }: AccountDeps): void {
+export function registerShops(app: FastifyInstance, deps: AccountDeps): void {
+  const { database, auth, billing, trialDays } = deps;
   app.post('/v1/shops', { config: { access: 'account' } }, async (request, reply) => {
     const input = parse(createShopSchema, request.body);
     const { owner } = request.identity;
@@ -38,6 +40,8 @@ export function registerShops(app: FastifyInstance, { database, auth }: AccountD
       const staffId = await database.withShop(shopId, (shopTx) =>
         createShop(shopTx, { shopId, accountId, pinHash, input }),
       );
+      // ก่อนเจ้าของเข้าร้านได้ ถ้าล้มตรงนี้การสมัครซ้ำจะทำต่อ และได้ช่วงทดลองครั้งเดียว
+      await billing.withBilling((billingTx) => startTrial(billingTx, shopId, trialDays));
       await tx.query(
         'INSERT INTO auth.memberships (account_id, shop_id, staff_id) VALUES ($1, $2, $3)',
         [accountId, shopId, staffId],

@@ -2,7 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { hashPin, meSchema, registerListSchema, staffListSchema, verifyPin } from '@pos/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAuthDatabase } from '../../apps/api/src/platform/index.ts';
-import { Client, createHelpers, newPhone, newShop, ownerPin, startApp } from './account-client.ts';
+import {
+  Client,
+  createHelpers,
+  membershipOffer,
+  newPhone,
+  newShop,
+  ownerPin,
+  startApp,
+} from './account-client.ts';
 import { databaseUrl, queryAs } from './database.ts';
 
 const server = startApp();
@@ -718,6 +726,13 @@ describe('ใครเรียก API ไหนได้', () => {
       { id: randomUUID(), name: 'ก', priceSatang: 0, isDefault: false, isAvailable: true },
     ],
   });
+  const membershipNotice = (id: string, payerName = 'ผู้โอนสมมติ') => ({
+    id,
+    plan: 'month',
+    amountSatang: membershipOffer.amounts.month,
+    payerName,
+    transferredAt: new Date().toISOString(),
+  });
   type Shop = Awaited<ReturnType<typeof openShop>> & {
     cashierId: string;
     deviceId: string;
@@ -725,10 +740,13 @@ describe('ใครเรียก API ไหนได้', () => {
     categoryId: string;
     modifierGroupId: string;
     quarantineId: string;
+    noticeId: string;
+    paymentId: string;
   };
   let own: Shop;
   let other: Shop;
   let clients: Record<'nobody' | 'device' | 'pin' | 'otp', Client>;
+  let operator: Client;
 
   beforeAll(async () => {
     const prepare = async () => {
@@ -751,7 +769,20 @@ describe('ใครเรียก API ไหนได้', () => {
          VALUES ($1, $2, '{}', 'device_revoked')`,
         [shop.shopId, quarantineId, deviceId],
       );
-      const ids = { deviceId, categoryId, productId, modifierGroupId, quarantineId };
+      const noticeId = randomUUID();
+      const paymentId = randomUUID();
+      await shop.owner.post(
+        '/v1/shop/membership/notices',
+        membershipNotice(noticeId, `ผู้โอนของ ${shop.shopId}`),
+      );
+      await admin(
+        `INSERT INTO pos.subscription_payments
+           (shop_id, id, plan, amount_satang, period_from, period_to, method, recorded_by, paid_at)
+         VALUES ($1, $2, 'month', 100, '2027-01-01', '2027-01-31', 'cash', 'ทีมงานลับ', now())`,
+        [shop.shopId, paymentId],
+      );
+      const items = { categoryId, productId, modifierGroupId, quarantineId };
+      const ids = { deviceId, ...items, noticeId, paymentId };
       return { ...shop, ...ids, device, cashierId: body.id as string };
     };
     const mine = await prepare();
@@ -759,6 +790,9 @@ describe('ใครเรียก API ไหนได้', () => {
     other = await prepare();
     const pin = mine.device.copy();
     await pin.post('/v1/auth/pin', { staffId: mine.ownerId, pin: ownerPin });
+    const staff = await openShop();
+    server.operatorPhones.push(`+66${staff.phone.slice(1)}`);
+    operator = staff.owner;
     clients = { nobody: new Client(app), device: mine.device, pin, otp: mine.owner };
   });
 
@@ -791,6 +825,31 @@ describe('ใครเรียก API ไหนได้', () => {
     'PATCH /v1/shop/settings': (shop) => [
       `/v1/shop/settings?shop_id=${shop.shopId}`,
       { discountCapBp: 0 },
+    ],
+    'GET /v1/shop/membership': (shop) => [`/v1/shop/membership?shop_id=${shop.shopId}`],
+    'POST /v1/shop/membership/notices': (shop) => [
+      '/v1/shop/membership/notices',
+      { ...membershipNotice(shop.noticeId), shopId: shop.shopId },
+    ],
+    'POST /v1/shop/membership/notices/:id/cancel': (shop) => [
+      `/v1/shop/membership/notices/${shop.noticeId}/cancel`,
+    ],
+    'GET /v1/operator/memberships': () => ['/v1/operator/memberships'],
+    'GET /v1/operator/shops/:shopId': (shop) => [`/v1/operator/shops/${shop.shopId}`],
+    'POST /v1/operator/shops/:shopId/notices/:id/confirm': (shop) => [
+      `/v1/operator/shops/${shop.shopId}/notices/${shop.noticeId}/confirm`,
+    ],
+    'POST /v1/operator/shops/:shopId/notices/:id/reject': (shop) => [
+      `/v1/operator/shops/${shop.shopId}/notices/${shop.noticeId}/reject`,
+      { reason: 'ไม่พบเงิน' },
+    ],
+    'POST /v1/operator/shops/:shopId/payments': (shop) => [
+      `/v1/operator/shops/${shop.shopId}/payments`,
+      { id: randomUUID(), method: 'free', days: 1, note: 'ทดสอบ' },
+    ],
+    'POST /v1/operator/shops/:shopId/payments/:id/void': (shop) => [
+      `/v1/operator/shops/${shop.shopId}/payments/${shop.paymentId}/void`,
+      { reason: 'ทดสอบ' },
     ],
     'GET /v1/audit-logs': (shop) => [
       `/v1/audit-logs?from=${today()}&shop_id=${shop.shopId}&staff_id=${shop.ownerId}`,
@@ -873,6 +932,9 @@ describe('ใครเรียก API ไหนได้', () => {
             'categories',
             'product_barcodes',
             'stock_movements',
+            'subscription_notices',
+            'subscription_payments',
+            'entitlements',
           ].map((table) => `${table} WHERE shop_id`),
           'shops WHERE id',
           'sync_quarantine WHERE shop_id',
@@ -888,7 +950,9 @@ describe('ใครเรียก API ไหนได้', () => {
       other.productId,
       other.categoryId,
       other.modifierGroupId,
+      other.paymentId,
       other.quarantineId,
+      'ทีมงานลับ',
     ];
     // logout ไม่รับข้อมูลใด และ enroll จบ session จึงทำท้ายสุด
     const last = 'POST /v1/devices/enroll';
@@ -907,15 +971,16 @@ describe('ใครเรียก API ไหนได้', () => {
 
   it('แต่ละตัวตนผ่านเฉพาะ API ที่ประกาศไว้', async () => {
     const allowed = {
-      public: ['nobody', 'device', 'pin', 'otp'],
-      account: ['otp'],
+      public: ['nobody', 'device', 'pin', 'otp', 'operator'],
+      account: ['otp', 'operator'],
       device: ['device', 'pin'],
       'device-any': ['device', 'pin'],
-      'device-or-owner': ['device', 'pin', 'otp'],
-      owner: ['pin', 'otp'],
-      'owner-otp': ['otp'],
+      'device-or-owner': ['device', 'pin', 'otp', 'operator'],
+      owner: ['pin', 'otp', 'operator'],
+      'owner-otp': ['otp', 'operator'],
+      operator: ['operator'],
     };
-    const denied = ['owner_required', 'device_required', 'otp_required'];
+    const denied = ['owner_required', 'device_required', 'otp_required', 'operator_required'];
     // ถอดเครื่องทำท้ายสุด เพราะข้ออื่นต้องใช้เครื่องนี้
     const isRevoke = (route: { url: string }) => Number(route.url.endsWith('/revoke'));
     const order = routes()
@@ -928,7 +993,7 @@ describe('ใครเรียก API ไหนได้', () => {
         pin: ownerPin,
       });
       expect(signedIn.status).toBe(200);
-      for (const [who, client] of Object.entries(clients)) {
+      for (const [who, client] of Object.entries({ ...clients, operator })) {
         const { body } = await call(client, `${method} ${url}`, own);
         const passed = !denied.includes(body.code);
         expect(passed, `${who} เรียก ${method} ${url} ได้ ${body.code ?? 'ผ่าน'}`).toBe(

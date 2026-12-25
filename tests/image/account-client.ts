@@ -2,10 +2,21 @@ import { randomInt } from 'node:crypto';
 import { fromJsonNames, toJsonNames } from '@pos/core';
 import type { FastifyInstance } from 'fastify';
 import { createApp } from '../../apps/api/src/app.ts';
-import { createAuthDatabase, createDatabase } from '../../apps/api/src/platform/index.ts';
+import {
+  createAuthDatabase,
+  createBillingDatabase,
+  createDatabase,
+} from '../../apps/api/src/platform/index.ts';
 import { databaseUrl } from './database.ts';
 
 export const appOrigin = 'http://localhost';
+
+export const trialDays = 14;
+export const membershipOffer = {
+  promptpayId: '0800000000',
+  payeeName: 'ผู้รับเงินสมมติ',
+  amounts: { month: 10_000, year: 100_000 },
+};
 
 type Sms = { phone: string; text: string };
 
@@ -15,9 +26,16 @@ export function startApp(overrides: Partial<Parameters<typeof createApp>[0]> = {
   const log: string[] = [];
   const database = createDatabase(databaseUrl('pos_app'), () => {});
   const auth = createAuthDatabase(databaseUrl('pos_auth'), () => {});
+  const billing = createBillingDatabase(databaseUrl('pos_billing'), () => {});
+  /** เพิ่มเบอร์แบบ +66 ภายหลังได้ */
+  const operatorPhones: string[] = [];
   const app = createApp({
     database,
     auth,
+    billing,
+    operatorPhones,
+    trialDays,
+    membershipOffer,
     authSecret: 'test-only-test-only-test-only-test-only',
     appOrigin,
     otpDailyLimit: 1_000_000,
@@ -32,9 +50,9 @@ export function startApp(overrides: Partial<Parameters<typeof createApp>[0]> = {
   });
   const close = async () => {
     await app.close();
-    await Promise.all([database.close(), auth.close()]);
+    await Promise.all([database.close(), auth.close(), billing.close()]);
   };
-  return { app, database, auth, sms, log, close };
+  return { app, database, auth, billing, operatorPhones, sms, log, close };
 }
 
 // สุ่มจุดเริ่ม เพราะทุกไฟล์ทดสอบใช้ฐานข้อมูลเดียวกัน แต่เริ่มนับใหม่ทุกไฟล์
