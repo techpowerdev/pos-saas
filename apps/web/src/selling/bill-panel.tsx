@@ -56,12 +56,15 @@ type BillPanelProps = {
   /** `null` คือลดทั้งบิล */
   onDiscount: (line: CartLine | null) => void;
   onClearDiscount: () => void;
+  onHold: () => void;
+  /** กำลังพักหรือเรียกบิล */
+  isBusy: boolean;
   onPay: () => void;
 };
 
 export function BillPanel(props: BillPanelProps) {
   const { lines, channel, totals, oversold, snack, warning } = props;
-  const { onBack, onChannel, onQuantity, onRemove, onPay } = props;
+  const { onBack, onChannel, onQuantity, onRemove, onHold, isBusy, onPay } = props;
   const { discount, isApprovalMissing, onDiscount, onClearDiscount } = props;
   const bill = totals.status === 'ok' ? totals.bill : null;
   const vatRateBp = bill?.vatRateBp ?? null;
@@ -145,7 +148,7 @@ export function BillPanel(props: BillPanelProps) {
                       label={`ลดราคา ${title}`}
                       variant="plain"
                       size="small"
-                      disabled={!bill}
+                      disabled={!bill || isBusy}
                       onClick={({ nativeEvent }) => {
                         ignoreRepeatTap(nativeEvent);
                         onDiscount(line);
@@ -178,20 +181,38 @@ export function BillPanel(props: BillPanelProps) {
             เอาส่วนลดออก
           </Button>
         )}
-        {bill && (
+        {bill && discount && (
           <div className={styles.discountRow}>
+            <span>ลดทั้งบิล</span>
+            <span>−{formatBaht(bill.billDiscountSatang)}</span>
+          </div>
+        )}
+        {lines.length > 0 && (
+          <div className={styles.billTools}>
+            {bill && (
+              <Button
+                size="small"
+                onClick={({ nativeEvent }) => {
+                  // แป้นตัวเลขของหน้าต่างส่วนลดเปิดทับตรงปุ่มนี้บนจอเตี้ย
+                  ignoreRepeatTap(nativeEvent);
+                  onDiscount(null);
+                }}
+              >
+                <Icon name="tag" size={20} />
+                ส่วนลด{discount && ` ${discountText(discount)}`}
+              </Button>
+            )}
             <Button
               size="small"
+              disabled={isBusy}
               onClick={({ nativeEvent }) => {
-                // แป้นตัวเลขของหน้าต่างส่วนลดเปิดทับตรงปุ่มนี้บนจอเตี้ย
+                // พักแล้วจอเปลี่ยน การแตะซ้ำต้องไม่ใส่สินค้าลงบิลใหม่
                 ignoreRepeatTap(nativeEvent);
-                onDiscount(null);
+                onHold();
               }}
             >
-              <Icon name="tag" size={20} />
-              ส่วนลด{discount && ` ${discountText(discount)}`}
+              พักบิล
             </Button>
-            {discount && <span>−{formatBaht(bill.billDiscountSatang)}</span>}
           </div>
         )}
         {bill && vatRateBp !== null && (
@@ -204,7 +225,7 @@ export function BillPanel(props: BillPanelProps) {
         <div className={styles.wideButton}>
           <Button
             variant="next"
-            disabled={!bill}
+            disabled={!bill || isBusy}
             onClick={({ nativeEvent }) => {
               // ปุ่มปิดบิลหรือหน้าใส่ PIN เปิดทับตรงปุ่มนี้
               ignoreRepeatTap(nativeEvent);

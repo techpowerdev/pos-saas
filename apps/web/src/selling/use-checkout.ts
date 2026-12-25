@@ -13,7 +13,7 @@ import {
   savePayments,
 } from '../sync/index.ts';
 import { isOverCap, type Seller } from './discount.ts';
-import { forgetUnsavedCart, takeCart } from './use-saved-cart.ts';
+import { replaceCart, UncertainError } from './use-saved-cart.ts';
 
 const NOT_CLOSED = 'ยังไม่ได้ปิดบิล อย่าเพิ่งให้ลูกค้าไป';
 const UNCERTAIN = 'ยังไม่แน่ใจว่าปิดบิลแล้วหรือยัง อย่าเพิ่งให้ลูกค้าไปและอย่ารับเงินซ้ำ กดตรวจอีกครั้ง';
@@ -38,17 +38,15 @@ function closeErrorText(code: LocalErrorCode): string {
   }
 }
 
-/** สั่งปิดบิลแล้วไม่รู้ผล และอ่านในเครื่องเพื่อตรวจก็ไม่ได้ */
-class UncertainError extends Error {}
-
 /** เบราว์เซอร์อาจบอกว่าล้มทั้งที่บันทึกแล้ว จึงดูในเครื่องก่อนบอกว่ายังไม่ได้ปิด */
 async function closeOrFind(database: DeviceDatabase, request: Checkout): Promise<ClosedBill> {
+  const find = () => readClosedBill(database, request.opId);
   try {
     return await closeBill(database, request);
   } catch (error) {
     if (codeOf(error) === 'tab_replaced') throw error;
-    const closed = await readClosedBill(database, request.opId).catch(() => {
-      throw new UncertainError();
+    const closed = await find().catch(() => {
+      throw new UncertainError(codeOf(error), async () => (await find()) !== null);
     });
     if (!closed) throw error;
     return closed;
@@ -125,11 +123,9 @@ export function useCheckout(options: CheckoutOptions): CheckoutState {
   };
   const submit = async (request: Checkout): Promise<boolean> => {
     try {
-      return finish(await takeCart(database, () => closeOrFind(database, request)));
+      return finish(await replaceCart(database, () => closeOrFind(database, request)));
     } catch (cause) {
       if (cause instanceof UncertainError) {
-        // อาจปิดไปแล้ว บิลเดิมจึงต้องไม่ถูกเก็บกลับลงเครื่อง
-        forgetUnsavedCart(database);
         setUncertain(request);
         setError(UNCERTAIN);
         return false;
