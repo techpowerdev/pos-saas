@@ -82,9 +82,15 @@ const setOnline = async (online: boolean) => {
 };
 
 type Goods = { name: string; satang: number; qtyMilli?: number; weight?: boolean; track?: boolean };
-type Sale = { method?: 'cash' | 'promptpay' | 'card'; discountSatang?: number };
+type Sale = {
+  method?: 'cash' | 'promptpay' | 'card';
+  discountSatang?: number;
+  /** นาฬิกาเร็วไปเท่านี้ตอนขาย */
+  minutesFast?: number;
+};
 /** ปิดบิลด้วยโค้ดเดียวกับหน้าขาย ต้องเปิดหน้าขายหรือหน้าบิลอยู่ */
-function sell(goods: Goods[], { method = 'cash', discountSatang = 0 }: Sale = {}): Promise<string> {
+function sell(goods: Goods[], change: Sale = {}): Promise<string> {
+  const { method = 'cash', discountSatang = 0, minutesFast = 0 } = change;
   const discount = discountSatang ? { type: 'amount' as const, satang: discountSatang } : null;
   const lines = goods.map(({ name, satang, qtyMilli = 1000, weight, track = true }, index) => ({
     id: index + 1,
@@ -99,7 +105,7 @@ function sell(goods: Goods[], { method = 'cash', discountSatang = 0 }: Sale = {}
     trackStock: track,
   }));
   const { totalSatang } = calculateBill({ lines, vatRateBp: 700, ...(discount && { discount }) });
-  const soldAt = new Date().toISOString();
+  const soldAt = new Date(Date.now() + minutesFast * 60_000).toISOString();
   const tenderedSatang = method === 'cash' ? totalSatang : null;
   const checkout = {
     opId: randomUUID(),
@@ -718,11 +724,49 @@ describe('บิลของเครื่องอื่น', () => {
     const bill = serverBill(shopping, { documentNo: 'R02A-000594' });
     bill.order.soldAt = minutesAgo(-70);
     api.bills.set(bill.documentNo, bill);
+    api.clockAheadMs = 70 * 60_000;
     await pauseTaps();
     await search().fill(bill.documentNo);
     await openRefund(bill.documentNo);
     await choose('ทั้งบิล', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 270.00');
-    await page.getByText('นาฬิกาของเครื่องนี้ช้ากว่าเวลาที่ขาย').waitFor();
+    await page.getByText('นาฬิกาของเครื่องนี้ช้ากว่าเวลาจริง').waitFor();
+    expect(await pinDialog().count()).toBe(0);
+    expect(await refunds()).toEqual([]);
+  });
+
+  it('ขายตอนนาฬิกาเร็วแล้วนาฬิกากลับมาถูก คืนได้ทั้งตอนมีเน็ตและไม่มีเน็ต', async () => {
+    await openShop(['0']);
+    const bill = serverBill(shopping);
+    bill.order.soldAt = minutesAgo(-180);
+    api.bills.set(OTHER_BILL, bill);
+    await button('บิล').click();
+    await search().fill(OTHER_BILL);
+    await openRefund(OTHER_BILL);
+    await choose('ทั้งบิล', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 270.00');
+    await typeOwnerPin();
+    await payout().waitFor();
+    await button('เสร็จแล้ว').click();
+
+    await sell(shopping, { minutesFast: 180 });
+    await setOnline(false);
+    await search().fill('');
+    await openRefund('R01A-000001');
+    await choose('ทั้งบิล', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 270.00');
+    await typeOwnerPin();
+    await payout().waitFor();
+    expect(await refunds()).toHaveLength(2);
+  });
+
+  it('ไม่มีเน็ตและรู้จากการติดต่อครั้งล่าสุดว่านาฬิกาช้า ให้ตั้งเวลาก่อนคืน', async () => {
+    await openShop(['0']);
+    await sell(shopping, { minutesFast: 70 });
+    api.clockAheadMs = 70 * 60_000;
+    expect(await run('return sync.syncNow();')).toBe(true);
+    await setOnline(false);
+    await button('บิล').click();
+    await openRefund('R01A-000001');
+    await choose('ทั้งบิล', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 270.00');
+    await page.getByText('นาฬิกาของเครื่องนี้ช้ากว่าเวลาจริง').waitFor();
     expect(await pinDialog().count()).toBe(0);
     expect(await refunds()).toEqual([]);
   });

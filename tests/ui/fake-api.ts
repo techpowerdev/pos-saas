@@ -117,6 +117,9 @@ export class FakeApi {
   salesReport: ((query: Record<string, string>) => SalesReport) | null = null;
   /** บิลที่เครื่องค้นได้ด้วยเลขเต็ม */
   readonly bills = new Map<string, ServerBill>();
+  /** เวลาเซิร์ฟเวอร์นำหน้านาฬิกาเครื่องเท่านี้ */
+  clockAheadMs = 0;
+  private readonly now = () => new Date(Date.now() + this.clockAheadMs).toISOString();
   private last = 100;
 
   async attach(context: BrowserContext): Promise<void> {
@@ -178,7 +181,7 @@ export class FakeApi {
       const lastRev = this.shopData?.to ?? 0;
       const { quarantined } = this;
       return reply({
-        json: { results, serverTime: new Date().toISOString(), lastRev, quarantined },
+        json: { results, serverTime: this.now(), lastRev, quarantined },
       });
     }
     if (device.status === 'revoked') {
@@ -190,7 +193,7 @@ export class FakeApi {
         onHandMilli,
       }));
       const { deviceId } = device;
-      const serverTime = new Date().toISOString();
+      const serverTime = this.now();
       return reply({ json: { deviceId, serverTime, lastSeq: this.lastSeq, balances } });
     }
     if (!this.shopData) return reply(FakeApi.refuse(500, 'internal', 'ระบบขัดข้อง'));
@@ -205,7 +208,7 @@ export class FakeApi {
       shopId,
       deviceId,
       from,
-      serverTime: new Date().toISOString(),
+      serverTime: this.now(),
       quarantined: this.quarantined,
       shops: changed(shops).map((shop) => ({ ...shop, id: shopId })),
       taxProfiles: changed(taxProfiles),
@@ -580,7 +583,7 @@ export class FakeApi {
       case 'GET /v1/orders': {
         const bill = this.bills.get(query.get('document_no') ?? '');
         if (!bill) return FakeApi.refuse(404, 'bill_not_found', 'ไม่พบบิลเลขนี้ในร้าน');
-        return { json: { ...bill, serverTime: new Date().toISOString() } };
+        return { json: { ...bill, serverTime: this.now() } };
       }
       case 'POST /v1/auth/otp':
         return { json: { challengeId: id(++this.last) } };

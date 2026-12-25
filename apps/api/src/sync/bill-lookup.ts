@@ -6,6 +6,7 @@ type RefundRow = Omit<ServerBill['refunds'][number], 'documentNo'> & {
   docNo: number;
 };
 type Row = Omit<ServerBill, 'documentNo' | 'refunds' | 'serverTime'> & {
+  docNo: number;
   serverTime: Date;
   refunds: RefundRow[];
 };
@@ -14,12 +15,13 @@ type Row = Omit<ServerBill, 'documentNo' | 'refunds' | 'serverTime'> & {
 export async function lookUpBill(
   database: Database,
   shopId: string,
-  documentNo: string,
+  receiptNo: string,
 ): Promise<ServerBill> {
-  const dash = documentNo.lastIndexOf('-');
+  const dash = receiptNo.lastIndexOf('-');
+  const prefix = receiptNo.slice(0, dash);
   const { rows } = await database.withShop(shopId, (tx) =>
     tx.query<Row>(
-      `SELECT now() AS "serverTime", o.id AS "orderId", seller.name AS "sellerName",
+      `SELECT now() AS "serverTime", d.doc_no AS "docNo", o.id AS "orderId", seller.name AS "sellerName",
          EXISTS (SELECT 1 FROM pos.documents WHERE shop_id = $1 AND order_id = o.id
                  AND doc_type IN ('tax_abbreviated', 'tax_full')) AS "isTaxInvoice",
          json_build_object('deviceId', o.device_id, 'registerName', g.name,
@@ -65,11 +67,11 @@ export async function lookUpBill(
        JOIN pos.registers g ON g.shop_id = $1 AND g.id = o.register_id
        JOIN pos.devices v ON v.shop_id = $1 AND v.id = o.device_id
        WHERE s.shop_id = $1 AND s.prefix = $2`,
-      [shopId, documentNo.slice(0, dash), Number(documentNo.slice(dash + 1))],
+      [shopId, prefix, Number(receiptNo.slice(dash + 1))],
     ),
   );
-  const bill = rows[0];
-  if (!bill) throw new AppError(404, 'bill_not_found', 'ไม่พบบิลเลขนี้ในร้าน');
+  if (!rows[0]) throw new AppError(404, 'bill_not_found', 'ไม่พบบิลเลขนี้ในร้าน');
+  const { docNo: billNo, ...bill } = rows[0];
   const lines = bill.order.lines.map((line) => ({
     ...line,
     // ตัวเลือกเก็บด้วยชื่อช่องแบบฐานข้อมูล
@@ -78,11 +80,12 @@ export async function lookUpBill(
   return serverBillSchema.parse({
     ...bill,
     order: { ...bill.order, lines },
-    documentNo,
+    // เลขที่พิมพ์มาอาจมีศูนย์นำเกิน ใบคืนต้องอ้างเลขเดียวกับใบเสร็จ
+    documentNo: formatDocumentNo(prefix, billNo),
     serverTime: bill.serverTime.toISOString(),
-    refunds: bill.refunds.map(({ prefix, docNo, ...refund }) => ({
+    refunds: bill.refunds.map(({ prefix: slipPrefix, docNo, ...refund }) => ({
       ...refund,
-      documentNo: formatDocumentNo(prefix, docNo),
+      documentNo: formatDocumentNo(slipPrefix, docNo),
     })),
   });
 }

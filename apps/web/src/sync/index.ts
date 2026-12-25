@@ -24,7 +24,7 @@ export {
   recordCashMovement,
 } from './cash-movements.ts';
 export { type ClosedBill, closeBill, readClosedBill } from './checkout.ts';
-export { type OfflineState, readSyncStatus, type SyncStatus } from './contact.ts';
+export { isClockSlow, type OfflineState, readSyncStatus, type SyncStatus } from './contact.ts';
 export type {
   Cart,
   CartChannel,

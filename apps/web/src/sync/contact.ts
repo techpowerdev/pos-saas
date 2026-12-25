@@ -57,6 +57,15 @@ export type SyncStatus = {
   offline: OfflineState;
 };
 
+/** นาฬิกาเครื่องช้ากว่าเซิร์ฟเวอร์เกิน 5 นาที ไม่มี `serverTime` ใช้ที่วัดได้ตอนติดต่อครั้งล่าสุด */
+export async function isClockSlow(
+  database: DeviceDatabase,
+  serverTime: string | null,
+): Promise<boolean> {
+  if (serverTime !== null) return Date.now() < Date.parse(serverTime) - MAX_CLOCK_SKEW_MS;
+  return ((await readSyncStatus(database)).clockSkewMs ?? 0) < 0;
+}
+
 /** สถานะการส่งจากข้อมูลในเครื่อง ไม่ถามเซิร์ฟเวอร์ */
 export function readSyncStatus(database: DeviceDatabase): Promise<SyncStatus> {
   return withLocalErrors(() =>

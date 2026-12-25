@@ -675,6 +675,9 @@ describe('ค้นบิลจากเครื่องอื่น', () => {
     });
     expect(Date.parse(found.order.soldAt)).toBe(Date.parse(soldAt));
     expect(JSON.stringify(body)).not.toMatch(/cost/i);
+    // ศูนย์นำเกินเป็นบิลเดียวกัน แต่ใบคืนต้องอ้างเลขตามใบเสร็จ
+    const padded = await find(till, noOf(bill).replace('-', '-0'));
+    expect(padded.body).toMatchObject({ orderId: bill.entityId, documentNo: noOf(bill) });
 
     // เครื่องที่รู้ใบแรกจากเซิร์ฟเวอร์คืนส่วนที่เหลือได้พอดี
     const known = found.refunds.flatMap((refund) => refund.lines);
