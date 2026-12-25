@@ -35,6 +35,15 @@
   color: var(--bad);
 }
 
+.button[data-variant="commit-danger"] {
+  min-height: 72px;
+  background: var(--bad);
+  box-shadow: var(--shadow-next);
+  color: #fff;
+  font-size: var(--text-xl);
+  font-weight: 700;
+}
+
 .button[data-variant="plain"] {
   background: transparent;
   box-shadow: none;

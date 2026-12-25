@@ -21,8 +21,8 @@ function pressable({ disabled, onClick }: Pick<BaseProps, 'disabled' | 'onClick'
 }
 
 type ButtonProps = BaseProps & {
-  /** next คือปุ่มเหลือง ใช้ได้ปุ่มเดียวต่อหน้า และเป็นขั้นตอนถัดไปเสมอ */
-  variant?: 'next' | 'secondary' | 'danger' | 'plain';
+  /** next คือปุ่มเหลือง ใช้ได้ปุ่มเดียวต่อหน้า และเป็นขั้นตอนถัดไปเสมอ ส่วน commit-danger ใช้แทนเมื่อขั้นตอนนั้นย้อนไม่ได้ เช่น คืนเงิน */
+  variant?: 'next' | 'secondary' | 'danger' | 'commit-danger' | 'plain';
   size?: 'regular' | 'small';
 };
 

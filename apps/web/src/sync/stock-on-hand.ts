@@ -1,9 +1,9 @@
-import { type StockMove, stockDelta, stockMoveSchema } from '@pos/core';
+import { refundCreateSchema, type StockMove, stockDelta, stockMoveSchema } from '@pos/core';
 import type { JsonValue, Operation, StockSnapshot } from './database.ts';
 
 /** สิ่งที่งานหนึ่งทำกับสินค้าหนึ่งตัว */
 type Effect = { id: string; productId: string } & (
-  | { reason: 'sale' | Exclude<StockMove['kind'], 'count'>; deltaMilli: number }
+  | { reason: 'sale' | 'refund' | Exclude<StockMove['kind'], 'count'>; deltaMilli: number }
   | { reason: 'count'; countedMilli: number }
 );
 
@@ -19,7 +19,7 @@ export type LocalStock = {
 
 type StockOperation = Pick<
   Operation,
-  'opId' | 'seq' | 'pendingSeq' | 'type' | 'entityId' | 'occurredAt' | 'payload'
+  'opId' | 'seq' | 'pendingSeq' | 'type' | 'entityId' | 'occurredAt' | 'payload' | 'refundedBill'
 >;
 
 /** จำนวนที่ขายของสินค้าที่ตัดสต๊อก งานจากแอปรุ่นอื่นที่อ่านไม่ได้แค่ไม่มีผลบนจอ */
@@ -36,7 +36,21 @@ function soldIn(payload: JsonValue): Map<string, number> {
   return sold;
 }
 
-function effectsOf({ opId, type, entityId, payload }: StockOperation): Effect[] {
+/** จำนวนที่กลับเข้าสต๊อก รหัสสินค้าอยู่ในข้อมูลบิลเดิมที่เก็บคู่กับงาน */
+function returnedIn({ payload, refundedBill }: StockOperation): Map<string, number> {
+  const returned = new Map<string, number>();
+  for (const { lineNo, qtyMilli, restock } of refundCreateSchema.safeParse(payload).data?.lines ??
+    []) {
+    const sold = refundedBill?.lines.find((line) => line.lineNo === lineNo);
+    if (!restock || !sold?.trackStock) continue;
+    const { productId } = sold;
+    returned.set(productId, (returned.get(productId) ?? 0) + qtyMilli);
+  }
+  return returned;
+}
+
+function effectsOf(operation: StockOperation): Effect[] {
+  const { opId, type, entityId, payload } = operation;
   if (type === 'stock.move') {
     const move = stockMoveSchema.safeParse(payload).data;
     if (!move) return [];
@@ -45,6 +59,14 @@ function effectsOf({ opId, type, entityId, payload }: StockOperation): Effect[] 
       return [{ id: entityId, productId, reason: kind, countedMilli: qtyMilli }];
     }
     return [{ id: entityId, productId, reason: kind, deltaMilli: stockDelta(move) ?? 0 }];
+  }
+  if (type === 'refund.create') {
+    return [...returnedIn(operation)].map(([productId, qtyMilli]) => ({
+      id: `${opId}/${productId}`,
+      productId,
+      reason: 'refund',
+      deltaMilli: qtyMilli,
+    }));
   }
   if (type !== 'order.create') return [];
   return [...soldIn(payload)].map(([productId, qtyMilli]) => ({

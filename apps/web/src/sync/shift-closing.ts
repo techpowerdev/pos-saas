@@ -11,6 +11,7 @@ import {
   shiftOpenSchema,
   stockMoveSchema,
   sumCashMovements,
+  sumCashRefunds,
   sumShiftSales,
 } from '@pos/core';
 import { readPaymentRows } from './cart.ts';
@@ -18,6 +19,7 @@ import { type CashMovement, readMovement } from './cash-movements.ts';
 import type { DeviceDatabase, OpenShift, Operation, ShiftCount } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 import { addOperations } from './operations.ts';
+import { describeRefund, type LocalRefund } from './refund.ts';
 import { lastShiftClose, nameOf, openShiftSeq } from './shift.ts';
 import { newShiftClose, type ShiftClosing } from './shift-close.ts';
 
@@ -41,6 +43,12 @@ export type OwnerApproval = {
       product: { name: string; unitName: string } | null;
       qtyMilli: number;
     }
+  | {
+      type: 'refund';
+      /** เลขใบคืนเงิน `null` เมื่อไม่รู้เลข */
+      documentNo: string | null;
+      totalSatang: number;
+    }
 );
 
 /** ยอดของกะที่คิดจากงานในเครื่อง */
@@ -50,6 +58,9 @@ export type ShiftReport = {
   cash: CashMovementTotals;
   /** เรียงจากเก่าสุด */
   movements: CashMovement[];
+  /** ใบคืนเงินทุกวิธีที่ทำในกะนี้ บิลเดิมอาจขายในกะอื่น เรียงจากเก่าสุด */
+  refunds: LocalRefund[];
+  cashRefundsSatang: number;
   expectedSatang: number;
   approvals: OwnerApproval[];
 };
@@ -61,6 +72,8 @@ export type ClosedShift = {
   closing: ShiftClose & { byName: string | null };
   report: ShiftReport;
 };
+
+const REPORTED_TYPES = ['order.create', 'stock.move', 'cash.move', 'refund.create'];
 
 /** `null` คือไม่ได้ให้เจ้าของอนุมัติ งานที่อ่านไม่ได้ก็ข้าม เพราะไม่เกี่ยวกับเงิน จึงไม่ควรกันการปิดกะ */
 async function stockApproval(
@@ -81,7 +94,7 @@ async function stockApproval(
 }
 
 /**
- * รวมบิลและเงินเข้า-ออกทุกรายการของกะ ทั้งที่ยังไม่ส่งและที่ถูกกัก เพราะเงินอยู่ในลิ้นชักแล้ว (ADR D2-01)
+ * รวมบิล ใบคืนเงิน และเงินเข้า-ออกทุกรายการของกะ ทั้งที่ยังไม่ส่งและที่ถูกกัก เพราะเงินอยู่ในลิ้นชักแล้ว (ADR D2-01)
  * บิลหรือรายการที่อ่านไม่ได้แม้รายการเดียวทำให้ยอดผิด จึงหยุดแทนการเดา
  */
 async function buildReport(
@@ -92,11 +105,12 @@ async function buildReport(
   const operations = await database.operations
     .where('seq')
     .between(await openShiftSeq(database, shift.id), beforeSeq, false, false)
-    .filter(({ type }) => ['order.create', 'stock.move', 'cash.move'].includes(type))
+    .filter(({ type }) => REPORTED_TYPES.includes(type))
     .toArray();
   const orders: OrderCreate[] = [];
   const approvals: OwnerApproval[] = [];
   const movements: CashMovement[] = [];
+  const refunds: LocalRefund[] = [];
   for (const operation of operations) {
     const { opId, type, payload, document } = operation;
     if (type === 'stock.move') {
@@ -107,6 +121,14 @@ async function buildReport(
     if (type === 'cash.move') {
       const movement = await readMovement(database, operation, shift.id);
       if (movement) movements.push(movement);
+      continue;
+    }
+    if (type === 'refund.create') {
+      const refund = await describeRefund(database, operation);
+      if (refund.shiftId !== shift.id) continue;
+      refunds.push(refund);
+      const { at, approverName, documentNo, totalSatang } = refund;
+      approvals.push({ type: 'refund', opId, at, approverName, documentNo, totalSatang });
       continue;
     }
     const { data: order, error } = orderCreateSchema.safeParse(payload);
@@ -127,10 +149,12 @@ async function buildReport(
   const { openingFloatSatang } = shift;
   const cash = sumCashMovements(movements);
   const cashSalesSatang = sales.receivedSatang.cash;
-  // แอปยังไม่มีปุ่มคืนเงิน ส่วนที่ 2 ของ D3 อ่านจากงาน `refund.create`
-  const drawer = { openingFloatSatang, cashSalesSatang, cashRefundsSatang: 0 };
-  const expectedSatang = expectedCash({ ...drawer, ...cash });
-  return { openingFloatSatang, sales, cash, movements, expectedSatang, approvals };
+  const cashRefundsSatang = sumCashRefunds(refunds);
+  const drawer = { openingFloatSatang, cashSalesSatang, cashRefundsSatang };
+  return {
+    ...{ openingFloatSatang, sales, cash, movements, refunds, cashRefundsSatang, approvals },
+    expectedSatang: expectedCash({ ...drawer, ...cash }),
+  };
 }
 
 /** เรียกใน transaction ที่ตรวจ `requireSaleTab` แล้ว บิลที่ยังไม่จบจะข้ามไปอยู่กะของคนถัดไปไม่ได้ */

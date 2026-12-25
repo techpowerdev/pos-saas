@@ -4,9 +4,8 @@ import type { OrderCreate } from '../sync/index.ts';
 import { calendarDate } from './calendar-date.ts';
 import { formatDocumentNo } from './document-no.ts';
 
-/** สิ่งที่ใบเสร็จต้องรู้ ยอดทุกช่องมาจากบิลที่บันทึกแล้ว */
-export type ReceiptSource = {
-  order: OrderCreate;
+/** หัวเอกสารที่ใบเสร็จและใบคืนเงินใช้ร่วมกัน */
+export type DocumentHeader = {
   document: { prefix: string; docNo: number };
   shopName: string;
   timeZone: string;
@@ -16,6 +15,9 @@ export type ReceiptSource = {
   /** `null` คือคนขายถูกลบออกจากเครื่องแล้ว */
   staffName: string | null;
 };
+
+/** สิ่งที่ใบเสร็จต้องรู้ ยอดทุกช่องมาจากบิลที่บันทึกแล้ว */
+export type ReceiptSource = DocumentHeader & { order: OrderCreate };
 
 /** บอกหน้าที่ของบรรทัด ขนาดตัวหนังสือเป็นเรื่องของตัววาด */
 export type ReceiptStyle =
@@ -40,8 +42,11 @@ function momentText(at: Date, timeZone: string): string {
   return `${day}/${month}/${Number(year) + BUDDHIST_YEARS} ${time}`;
 }
 
-function headerLines(source: ReceiptSource): ReceiptLine[] {
-  const { order, document, shopName, timeZone, taxProfile, registerCode, staffName } = source;
+export function headerLines(
+  source: DocumentHeader,
+  { title, at }: { title: string; at: string },
+): ReceiptLine[] {
+  const { document, shopName, timeZone, taxProfile, registerCode, staffName } = source;
   const { legalName, taxId, address } = taxProfile;
   const seller = [legalName, address, taxId && `เลขประจำตัวผู้เสียภาษี ${taxId}`];
   const register = registerCode && `จุดคิดเงิน ${registerCode}`;
@@ -49,12 +54,12 @@ function headerLines(source: ReceiptSource): ReceiptLine[] {
   return [
     { style: 'shop', text: shopName },
     ...seller.flatMap((text): ReceiptLine[] => (text ? [{ style: 'seller', text }] : [])),
-    { style: 'title', text: 'ใบเสร็จรับเงิน' },
+    { style: 'title', text: title },
     { style: 'rule' },
     {
       style: 'info',
       text: formatDocumentNo(document.prefix, document.docNo),
-      value: momentText(new Date(order.soldAt), timeZone),
+      value: momentText(new Date(at), timeZone),
     },
     ...(register || staff
       ? [{ style: 'info' as const, text: register || '', ...(staff && { value: staff }) }]
@@ -73,11 +78,22 @@ function queueLines({ queueNo, channel }: OrderCreate): ReceiptLine[] {
   ];
 }
 
+/** เช่น "2" หรือ "0.85 กก." */
+export const quantityText = ({
+  qtyMilli,
+  sellBy,
+  unitName,
+}: Pick<OrderCreate['lines'][number], 'qtyMilli' | 'sellBy' | 'unitName'>): string =>
+  `${formatQuantity(qtyMilli)}${sellBy === 'weight' ? ` ${unitName}` : ''}`;
+
 function itemLines(line: OrderCreate['lines'][number]): ReceiptLine[] {
   const isWeighed = line.sellBy === 'weight';
-  const quantity = `${formatQuantity(line.qtyMilli)}${isWeighed ? ` ${line.unitName}` : ''}`;
   const lines: ReceiptLine[] = [
-    { style: 'item', text: `${quantity} ${line.name}`, value: formatBaht(line.grossSatang) },
+    {
+      style: 'item',
+      text: `${quantityText(line)} ${line.name}`,
+      value: formatBaht(line.grossSatang),
+    },
   ];
   if (line.modifiers.length > 0) {
     lines.push({ style: 'detail', text: line.modifiers.map(({ name }) => name).join(', ') });
@@ -124,7 +140,7 @@ export function composeReceipt(source: ReceiptSource): ReceiptLine[] {
     throw new RangeError(`ยังจัดหน้าเอกสารชนิด ${order.document.docType} ไม่ได้`);
   }
   return [
-    ...headerLines(source),
+    ...headerLines(source, { title: 'ใบเสร็จรับเงิน', at: order.soldAt }),
     ...queueLines(order),
     ...order.lines.flatMap(itemLines),
     { style: 'rule' },
