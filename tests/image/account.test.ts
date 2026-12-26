@@ -826,6 +826,23 @@ describe('ใครเรียก API ไหนได้', () => {
       '/v1/auth/otp/verify',
       { challengeId: randomUUID(), code: '482915' },
     ],
+    'POST /v1/auth/phone-restore': () => [
+      '/v1/auth/phone-restore',
+      { challengeId: randomUUID(), code: '482915' },
+    ],
+    'GET /v1/owner-phone': (shop) => [`/v1/owner-phone?shop_id=${shop.shopId}`],
+    'POST /v1/owner-phone/current-code': (shop) => [
+      '/v1/owner-phone/current-code',
+      { phone: shop.phone },
+    ],
+    'POST /v1/owner-phone/new-code': () => [
+      '/v1/owner-phone/new-code',
+      { challengeId: randomUUID(), code: '482915', phone: newPhone() },
+    ],
+    'POST /v1/owner-phone/change': () => [
+      '/v1/owner-phone/change',
+      { currentChallengeId: randomUUID(), challengeId: randomUUID(), code: '482915' },
+    ],
     'POST /v1/auth/pin': (shop) => ['/v1/auth/pin', { staffId: shop.ownerId, pin: ownerPin }],
     'POST /v1/auth/logout': () => ['/v1/auth/logout'],
     'GET /v1/me': () => ['/v1/me'],

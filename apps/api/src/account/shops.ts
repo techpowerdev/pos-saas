@@ -19,7 +19,9 @@ export function registerShops(app: FastifyInstance, deps: AccountDeps): void {
 
     const shopId = await auth.withAuth(async (tx) => {
       await tx.query(
-        `INSERT INTO auth.shop_signups (account_id, shop_id) VALUES ($1, uuidv7())
+        // บัญชีเปล่าอาจเพิ่งถูกปิด เพราะร้านอื่นเปลี่ยนมาใช้เบอร์นี้ (ADR A6-01)
+        `INSERT INTO auth.shop_signups (account_id, shop_id)
+         SELECT id, uuidv7() FROM auth.accounts WHERE id = $1 AND disabled_at IS NULL FOR SHARE
          ON CONFLICT (account_id) DO NOTHING`,
         [accountId],
       );
@@ -27,7 +29,8 @@ export function registerShops(app: FastifyInstance, deps: AccountDeps): void {
         'SELECT shop_id FROM auth.shop_signups WHERE account_id = $1',
         [accountId],
       );
-      return rows[0]?.shop_id ?? '';
+      if (!rows[0]) throw new AppError(401, 'owner_required', 'กรุณาเข้าใช้ใหม่');
+      return rows[0].shop_id;
     });
     // ทำทีละคำขอต่อบัญชี คำขอที่มาพร้อมกันจึงรอ แล้วเห็นว่าร้านเปิดใช้แล้วและไม่เขียนทับ
     await auth.withAuth(async (tx) => {

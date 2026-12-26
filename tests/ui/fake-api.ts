@@ -13,9 +13,13 @@ import {
   hashPin,
   type Me,
   type ModifierGroupValues,
+  newPhoneCodeSchema,
+  type OwnerPhone,
+  otpRequestSchema,
   type PullResponse,
   type PushedOperation,
   type PushResponse,
+  phoneEnd,
   productImportSchema,
   pushRequestSchema,
   type QuarantineDetail,
@@ -119,6 +123,15 @@ export class FakeApi {
     vatRegistered: false,
     taxId: null,
   };
+  /** เบอร์แบบ +66 ที่ใช้เข้าร้าน `oldPhone` คือเบอร์ที่ยังเอากลับได้ */
+  phone = '+66812345678';
+  oldPhone: string | null = null;
+  phoneChangedAt: string | null = null;
+  private nextPhone = '';
+  /** เบอร์ที่ขอรหัสเข้าใช้ล่าสุด */
+  private signInPhone = '';
+  private readonly restorableUntil = () =>
+    new Date(Date.parse(this.phoneChangedAt ?? '') + 7 * 86_400_000).toISOString();
   readonly membership = new FakeMembership(id(90), () => this.shopName);
   auditLogs: AuditLog[] = [];
   /** ตัวกรองของคำขอประวัติล่าสุด */
@@ -658,6 +671,39 @@ export class FakeApi {
     return null;
   }
 
+  private phoneReply(): OwnerPhone {
+    return {
+      phoneEnd: phoneEnd(this.phone),
+      changedAt: this.phoneChangedAt,
+      changeableAt: this.phoneChangedAt && this.restorableUntil(),
+    };
+  }
+
+  /** `null` คือไม่ใช่เส้นทางของเบอร์เจ้าของ กฎจริงทดสอบใน tests/image/phone-change.test.ts */
+  private handlePhone({ path, body }: Call): Reply | null {
+    if (path === 'GET /v1/owner-phone') return { json: this.phoneReply() };
+    if (path === 'POST /v1/owner-phone/current-code') {
+      return { json: { challengeId: id(++this.last) } };
+    }
+    if (!path.startsWith('POST /v1/owner-phone/')) return null;
+    if (body.code !== smsCode) return FakeApi.refuse(400, 'otp_wrong', 'รหัสไม่ถูกต้อง');
+    if (path.endsWith('/new-code')) {
+      this.nextPhone = newPhoneCodeSchema.parse(body).phone;
+      return { json: { challengeId: id(++this.last) } };
+    }
+    if (this.phone === this.nextPhone) {
+      return FakeApi.refuse(400, 'otp_expired', 'รหัสนี้ใช้ไม่ได้แล้ว กรุณาขอรหัสใหม่');
+    }
+    this.changePhone(this.nextPhone);
+    return { json: this.phoneReply() };
+  }
+
+  changePhone(phone: string): void {
+    this.oldPhone = this.phone;
+    this.phone = phone;
+    this.phoneChangedAt = this.now();
+  }
+
   private async handle({ path, query, body }: Call): Promise<Reply> {
     const ok: Reply = { json: { status: 'ok' } };
     const find = () => this.staff.find((person) => path.endsWith(person.id));
@@ -674,10 +720,27 @@ export class FakeApi {
         return { json: { ...bill, serverTime: this.now() } };
       }
       case 'POST /v1/auth/otp':
+        this.signInPhone = otpRequestSchema.parse(body).phone;
         return { json: { challengeId: id(++this.last) } };
       case 'POST /v1/auth/otp/verify':
         if (body.code !== smsCode) return FakeApi.refuse(400, 'otp_wrong', 'รหัสไม่ถูกต้อง');
+        if (this.oldPhone === this.signInPhone && this.phoneChangedAt) {
+          return {
+            json: {
+              status: 'phone_changed',
+              changedAt: this.phoneChangedAt,
+              restorableUntil: this.restorableUntil(),
+              newPhoneEnd: phoneEnd(this.phone),
+            },
+          };
+        }
         this.signInAs('otp', this.me.device !== null);
+        return ok;
+      case 'POST /v1/auth/phone-restore':
+        this.phone = this.signInPhone;
+        this.oldPhone = null;
+        this.phoneChangedAt = null;
+        this.signInAs('otp');
         return ok;
       case 'POST /v1/auth/pin':
         if (!this.staff.some((person) => person.id === body.staffId && person.pin === body.pin)) {
@@ -707,6 +770,8 @@ export class FakeApi {
     const stockReply = this.handleStock({ path, query, body });
     if (stockReply) return stockReply;
     if (!this.me.owner) return FakeApi.refuse(401, 'owner_required', 'กรุณาเข้าใช้ใหม่');
+    const phoneReply = this.handlePhone({ path, query, body });
+    if (phoneReply) return phoneReply;
     const membershipReply = this.membership.handle(path, query, body);
     if (membershipReply) return membershipReply;
     const catalogReply = this.handleCatalog({ path, query, body });

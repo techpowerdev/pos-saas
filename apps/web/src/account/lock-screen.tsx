@@ -124,7 +124,7 @@ function ForgotPin({ person, onClose, onChanged }: ForgotPinProps) {
       {step === 'phone' && (
         <>
           <p>ยืนยันด้วยเบอร์โทรที่ใช้สมัครร้าน</p>
-          <PhoneSignIn onDone={() => setStep('pin')} />
+          <PhoneSignIn setsPinNext onDone={() => setStep('pin')} />
         </>
       )}
       {step === 'pin' && (

@@ -1,12 +1,21 @@
-import { type Me, otpRequestSchema, otpVerifySchema, ownerPinSchema, verifyPin } from '@pos/core';
+import {
+  type Me,
+  otpRequestSchema,
+  otpVerifySchema,
+  ownerPinSchema,
+  phoneEnd,
+  type SignInResult,
+  verifyPin,
+} from '@pos/core';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { AppError, type ShopTransaction } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
-import { clientNetwork } from './client-network.ts';
 import { clearCookie, readCookie, setCookie } from './cookies.ts';
 import { deviceOf } from './identity.ts';
-import { clear, count, deleteExpired, hit, isFull, type Limit } from './rate-limit.ts';
-import { createToken, hashToken, type Keyed, randomDigits, sameBytes } from './secrets.ts';
+import { checkOtp, knownBrowser, otpError, sendOtp, useOtp } from './otp.ts';
+import { lockPhoneChange, restorePhone } from './phone-change.ts';
+import { clear, count, isFull } from './rate-limit.ts';
+import { createToken, hashToken, type Keyed } from './secrets.ts';
 import { parse } from './validate.ts';
 
 const MINUTE = 60;
@@ -19,39 +28,7 @@ const DEVICE_SESSION_SECONDS = 30 * MINUTE;
 
 /** จำเบราว์เซอร์ที่เคยยืนยันเบอร์แล้วนานเท่าที่ Chrome ยอม */
 const KNOWN_BROWSER_SECONDS = 400 * DAY;
-const knownBrowser = (keyed: Keyed, phone: string) =>
-  keyed('known-browser', phone).toString('base64url');
 
-/**
- * โควตารหัส SMS ของเบอร์หนึ่งแยกเป็นกอง คนนอกหรือคนขายที่รู้เบอร์จึงใช้โควตาบนมือถือของเจ้าของหมดไม่ได้
- * known คือเบราว์เซอร์ที่เคยยืนยันเบอร์นี้ ส่วนเครื่องขายของร้านที่เบอร์นี้เป็นเจ้าของมีกองของตัวเอง
- */
-async function quotaOf(
-  tx: ShopTransaction,
-  keyed: Keyed,
-  request: FastifyRequest,
-  phone: string,
-): Promise<string> {
-  const { device } = request.identity;
-  // ดูเครื่องขายก่อนคุกกี้ เพราะมือถือเจ้าของที่กลายเป็นเครื่องขายยังมีคุกกี้ แต่คนขายใช้ร่วมแล้ว
-  if (device?.status !== 'active') {
-    const cookie = readCookie(request, 'known') ?? '';
-    const known = sameBytes(Buffer.from(cookie), Buffer.from(knownBrowser(keyed, phone)));
-    return known ? 'known' : 'stranger';
-  }
-  const { rowCount } = await tx.query(
-    `SELECT 1 FROM auth.memberships m JOIN auth.accounts a ON a.id = m.account_id
-     WHERE a.phone_e164 = $1 AND m.shop_id = $2`,
-    [phone, device.shopId],
-  );
-  return rowCount ? `device:${device.deviceId}` : 'stranger';
-}
-
-const wrongCodesPerPhone = (keyed: Keyed, quota: string, phone: string): Limit => ({
-  bucket: keyed('otp-wrong', quota, phone),
-  max: 20,
-  seconds: DAY,
-});
 const pinBuckets = (keyed: Keyed, shopId: string, staffId: string) => ({
   wrong: keyed('pin-wrong', shopId, staffId),
   pause: keyed('pin-pause', shopId, staffId),
@@ -64,6 +41,10 @@ export const clearPinAttempts = (
   shopId: string,
   staffId: string,
 ) => clear(tx, Object.values(pinBuckets(keyed, shopId, staffId)));
+
+/** จำเบราว์เซอร์ที่ยืนยันเบอร์นี้แล้ว ใช้แยกโควตารหัสเท่านั้น ไม่ให้สิทธิ์ใด */
+export const rememberBrowser = (reply: FastifyReply, keyed: Keyed, phone: string) =>
+  setCookie(reply, 'known', knownBrowser(keyed, phone), KNOWN_BROWSER_SECONDS);
 
 type NewSession = {
   accountId: string;
@@ -105,87 +86,48 @@ export async function endOtherSessions(
 }
 
 export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
-  const { database, auth, keyed, sendSms, otpDailyLimit } = deps;
+  const { database, auth, keyed } = deps;
 
   app.post('/v1/auth/otp', { config: { access: 'public' } }, async (request) => {
     const { phone } = parse(otpRequestSchema, request.body);
-    const code = randomDigits(6);
-    await auth.withAuth(deleteExpired);
-    const outcome = await auth.withAuth(async (tx) => {
-      // เพดานทั้งระบบอยู่ท้ายสุด คำขอที่ติดเพดานอื่นจึงไม่กินโควตาของทุกคน
-      // และ IP อยู่แรกสุด IP ที่ติดเพดานแล้วจึงใช้โควตาของเบอร์คนอื่นไม่ได้
-      const quota = await quotaOf(tx, keyed, request, phone);
-      const cooldown = keyed('otp-cooldown', quota, phone);
-      const network = keyed('otp-ip', clientNetwork(request.ip));
-      if (!(await hit(tx, { bucket: network, max: 30, seconds: HOUR })))
-        return { blocked: 'limit' } as const;
-      if (!(await hit(tx, { bucket: cooldown, max: 1, seconds: MINUTE })))
-        return { blocked: 'cooldown' } as const;
-      const perPhone: Limit[] = [
-        { bucket: keyed('otp-hour', quota, phone), max: 5, seconds: HOUR },
-        { bucket: keyed('otp-day', quota, phone), max: 10, seconds: DAY },
-      ];
-      for (const limit of perPhone) {
-        if (!(await hit(tx, limit))) return { blocked: 'limit' } as const;
-      }
-      const total = { bucket: keyed('otp-total'), max: otpDailyLimit, seconds: DAY };
-      if (!(await hit(tx, total))) return { blocked: 'total' } as const;
-
-      const { rows } = await tx.query<{ id: string }>('SELECT uuidv7() AS id');
-      const id = rows[0]?.id ?? '';
-      await tx.query(
-        `INSERT INTO auth.otp_challenges (id, phone_e164, code_hash, expires_at)
-         VALUES ($1, $2, $3, now() + interval '5 minutes')`,
-        [id, phone, keyed('otp', id, code).toString('hex')],
-      );
-      return { id, cooldown };
-    });
-
-    if ('blocked' in outcome) {
-      if (outcome.blocked === 'cooldown') {
-        throw new AppError(429, 'otp_cooldown', 'เพิ่งส่งรหัสไป กรุณารอ 1 นาทีแล้วขอใหม่');
-      }
-      if (outcome.blocked === 'total') request.log.error('daily otp limit reached');
-      throw new AppError(429, 'otp_limit', 'ขอรหัสบ่อยเกินไป กรุณาลองใหม่ภายหลัง');
-    }
-    try {
-      await sendSms(phone, `รหัสเข้าใช้ POS คือ ${code} ใช้ได้ 5 นาที ห้ามบอกใคร`);
-    } catch (error) {
-      // ข้อความของผู้ให้บริการอาจมีเบอร์โทร จึงเก็บแค่ชนิด
-      request.log.error({ reason: error instanceof Error ? error.name : 'unknown' }, 'sms failed');
-      // ผู้ใช้ไม่ได้รหัส จึงไม่ต้องรอครบนาที แต่ยังนับในเพดานรายชั่วโมง
-      await auth.withAuth((tx) => clear(tx, [outcome.cooldown]));
-      throw new AppError(502, 'sms_failed', 'ส่ง SMS ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
-    }
-    return { challengeId: outcome.id };
+    return { challengeId: await sendOtp(deps, request, phone, { purpose: 'sign_in' }) };
   });
 
-  app.post('/v1/auth/otp/verify', { config: { access: 'public' } }, async (request, reply) => {
+  app.post('/v1/auth/otp/verify', { config: { access: 'public' } }, (request, reply) =>
+    verifyOtp(request, reply, false),
+  );
+
+  /** ใช้รหัสเข้าใช้ของเบอร์เดิม แล้วเข้าร้านต่อทันที */
+  app.post('/v1/auth/phone-restore', { config: { access: 'public' } }, (request, reply) =>
+    verifyOtp(request, reply, true),
+  );
+
+  async function verifyOtp(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    restores: boolean,
+  ): Promise<SignInResult> {
     const { challengeId: id, code } = parse(otpVerifySchema, request.body);
     const { device } = request.identity;
     const boundDevice = device?.status === 'active' ? device : null;
 
     // คืนผลแทนการ throw เพราะจำนวนครั้งที่ผิดต้องถูกบันทึก
     const outcome = await auth.withAuth(async (tx) => {
-      const { rows } = await tx.query<{ phone_e164: string; code_hash: string; usable: boolean }>(
-        `SELECT phone_e164, code_hash,
-                used_at IS NULL AND expires_at > now() AND attempts < 5 AS usable
-         FROM auth.otp_challenges WHERE id = $1 FOR UPDATE`,
-        [id],
-      );
-      const challenge = rows[0];
-      if (!challenge?.usable) return 'expired';
-      const phone = challenge.phone_e164;
-      const wrong = wrongCodesPerPhone(keyed, await quotaOf(tx, keyed, request, phone), phone);
-      if (await isFull(tx, wrong)) return 'limit';
-      if (!sameBytes(Buffer.from(challenge.code_hash, 'hex'), keyed('otp', id, code))) {
-        await count(tx, wrong.bucket, wrong.seconds);
-        await tx.query('UPDATE auth.otp_challenges SET attempts = attempts + 1 WHERE id = $1', [
-          id,
-        ]);
-        return 'wrong';
-      }
-      await tx.query('UPDATE auth.otp_challenges SET used_at = now() WHERE id = $1', [id]);
+      const checked = await checkOtp(tx, keyed, request, { id, code }, { purpose: 'sign_in' });
+      if (typeof checked === 'string') return checked;
+      const { phone } = checked;
+      const change = await lockPhoneChange(tx, phone);
+      if (change) {
+        const { rowCount } = await tx.query(
+          'SELECT 1 FROM auth.memberships WHERE account_id = $1 AND ($2::uuid IS NULL OR shop_id = $2)',
+          [change.accountId, boundDevice?.shopId ?? null],
+        );
+        if (!rowCount) return 'other_shop';
+        // ยังไม่ใช้รหัสทิ้ง เจ้าของจึงกดเอาเบอร์กลับต่อได้ด้วยรหัสเดิม
+        if (!restores) return { change };
+        await restorePhone(tx, deps, change, boundDevice?.deviceId);
+      } else if (restores) return 'not_restorable';
+      await useOtp(tx, id);
 
       if (!boundDevice) {
         // เบอร์ใหม่ได้บัญชีใหม่ เบอร์เดิมได้บัญชีเดิม
@@ -195,38 +137,50 @@ export function registerSignIn(app: FastifyInstance, deps: AccountDeps): void {
           [phone],
         );
       }
+      // ล็อกบัญชีจน session เสร็จ ถ้าเจ้าของเดิมเอาเบอร์กลับพร้อมกัน session นี้จึงจบไปด้วยหรือไม่เกิดขึ้น
       const account = (
         await tx.query<{ id: string; disabled: boolean; member: boolean }>(
           `SELECT id, disabled_at IS NOT NULL AS disabled,
                   EXISTS (SELECT 1 FROM auth.memberships m
                           WHERE m.account_id = a.id AND m.shop_id = $2) AS member
-           FROM auth.accounts a WHERE phone_e164 = $1`,
+           FROM auth.accounts a WHERE phone_e164 = $1 FOR SHARE`,
           [phone, boundDevice?.shopId ?? null],
         )
       ).rows[0];
       if (boundDevice && !account?.member) return 'other_shop';
-      if (!account || account.disabled) return 'disabled';
+      if (!account) return 'expired';
+      if (account.disabled) return 'disabled';
       await endSession(tx, request);
       const session = { accountId: account.id, method: 'otp', device: boundDevice } as const;
       return { ...(await startSession(tx, session)), phone };
     });
 
     if (typeof outcome === 'object') {
+      if ('change' in outcome) {
+        const { changedAt, restorableUntil, newPhone } = outcome.change;
+        return {
+          status: 'phone_changed',
+          changedAt: changedAt.toISOString(),
+          restorableUntil: restorableUntil.toISOString(),
+          newPhoneEnd: phoneEnd(newPhone),
+        };
+      }
       outcome.setSession(reply);
       // เครื่องขายใช้ร่วมกันหลายคน จึงจำเฉพาะเครื่องส่วนตัว
-      if (!boundDevice) {
-        setCookie(reply, 'known', knownBrowser(keyed, outcome.phone), KNOWN_BROWSER_SECONDS);
-      }
+      if (!boundDevice) rememberBrowser(reply, keyed, outcome.phone);
       return { status: 'ok' };
     }
-    throw {
-      expired: new AppError(400, 'otp_expired', 'รหัสนี้ใช้ไม่ได้แล้ว กรุณาขอรหัสใหม่'),
-      wrong: new AppError(400, 'otp_wrong', 'รหัสไม่ถูกต้อง กรุณาดู SMS ล่าสุดแล้วลองใหม่'),
-      limit: new AppError(429, 'otp_limit', 'ใส่รหัสผิดหลายครั้งเกินไป กรุณาลองใหม่พรุ่งนี้'),
-      other_shop: new AppError(403, 'other_shop', 'เบอร์นี้ไม่ใช่เจ้าของร้านที่ใช้เครื่องนี้'),
-      disabled: new AppError(403, 'account_disabled', 'บัญชีนี้ถูกปิด กรุณาติดต่อผู้ดูแลระบบ'),
-    }[outcome];
-  });
+    if (outcome === 'other_shop') {
+      throw new AppError(403, 'other_shop', 'เบอร์นี้ไม่ใช่เจ้าของร้านที่ใช้เครื่องนี้');
+    }
+    if (outcome === 'disabled') {
+      throw new AppError(403, 'account_disabled', 'บัญชีนี้ถูกปิด กรุณาติดต่อผู้ดูแลระบบ');
+    }
+    if (outcome === 'not_restorable') {
+      throw new AppError(409, 'not_restorable', 'เบอร์นี้เอากลับไม่ได้แล้ว กรุณาเข้าใช้ใหม่');
+    }
+    throw otpError(outcome);
+  }
 
   app.post('/v1/auth/pin', { config: { access: 'device' } }, async (request, reply) => {
     const { staffId, pin } = parse(ownerPinSchema, request.body);

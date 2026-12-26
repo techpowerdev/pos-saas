@@ -18,6 +18,14 @@ const owner = { id: '00000000-0000-4000-8000-000000000002', name: 'สมชา�
 
 it.each<[Partial<AuditLog>, string]>([
   [
+    { action: 'owner.change_phone', before: { phoneEnd: '4567' }, after: { phoneEnd: '9876' } },
+    'เปลี่ยนเบอร์ที่ใช้เข้าร้าน ลงท้ายจาก 4567 เป็น 9876',
+  ],
+  [
+    { action: 'owner.restore_phone', before: { phoneEnd: '9876' }, after: { phoneEnd: '4567' } },
+    'เบอร์เดิมเอาเบอร์กลับ ลงท้ายจาก 9876 เป็น 4567',
+  ],
+  [
     { action: 'product.import', after: { productCount: 1234, categoryNames: [], openingCount: 5 } },
     'นำเข้าสินค้าจาก Excel 1,234 ตัว',
   ],

@@ -257,6 +257,12 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   'staff.create': (_, after) => ({ what: `เพิ่มพนักงาน ${text(after, 'name')}` }),
   'staff.update': (before, after) => ({ what: staffUpdate(before, after) }),
   'staff.archive': (before) => ({ what: `เลิกใช้พนักงาน ${text(before, 'name')}` }),
+  'owner.change_phone': (before, after) => ({
+    what: `เปลี่ยนเบอร์ที่ใช้เข้าร้าน ลงท้ายจาก ${text(before, 'phoneEnd')} เป็น ${text(after, 'phoneEnd')}`,
+  }),
+  'owner.restore_phone': (before, after) => ({
+    what: `เบอร์เดิมเอาเบอร์กลับ ลงท้ายจาก ${text(before, 'phoneEnd')} เป็น ${text(after, 'phoneEnd')}`,
+  }),
   'register.create': (_, after) => ({
     what: `เพิ่มจุดคิดเงิน ${text(after, 'code')} ${text(after, 'name')}`,
   }),

@@ -1,6 +1,7 @@
 import {
   type AuditQuery,
   auditPageSchema,
+  type ChangePhone,
   type CreateMembershipNotice,
   type CreateShop,
   deviceProfileSchema,
@@ -8,9 +9,11 @@ import {
   enrollmentCodeSchema,
   membershipSchema,
   meSchema,
+  type NewPhoneCode,
   operatorMembershipsSchema,
   operatorShopDetailSchema,
   otpChallengeSchema,
+  ownerPhoneSchema,
   type RecordMembershipPayment,
   registerListSchema,
   registerSchema,
@@ -20,6 +23,7 @@ import {
   shopPromptpaySchema,
   shopSettingsSchema,
   shopSetupSchema,
+  signInResultSchema,
   staffListSchema,
   staffSchema,
   taxProfileSchema,
@@ -103,7 +107,15 @@ export const api = {
   me: () => call(meSchema, 'GET', '/v1/me'),
   requestOtp: (phone: string) => call(otpChallengeSchema, 'POST', '/v1/auth/otp', { phone }),
   verifyOtp: (challengeId: string, code: string) =>
-    call(done, 'POST', '/v1/auth/otp/verify', { challengeId, code }),
+    call(signInResultSchema, 'POST', '/v1/auth/otp/verify', { challengeId, code }),
+  restorePhone: (challengeId: string, code: string) =>
+    call(done, 'POST', '/v1/auth/phone-restore', { challengeId, code }),
+  ownerPhone: () => call(ownerPhoneSchema, 'GET', '/v1/owner-phone'),
+  currentPhoneCode: () => call(otpChallengeSchema, 'POST', '/v1/owner-phone/current-code'),
+  newPhoneCode: (input: NewPhoneCode) =>
+    call(otpChallengeSchema, 'POST', '/v1/owner-phone/new-code', input),
+  changePhone: (input: ChangePhone) =>
+    call(ownerPhoneSchema, 'POST', '/v1/owner-phone/change', input),
   /** รอไม่นาน เพราะตรวจในเครื่องแทนได้ */
   ownerPin: (staffId: string, pin: string) =>
     call(done, 'POST', '/v1/auth/pin', { staffId, pin }, 5000),

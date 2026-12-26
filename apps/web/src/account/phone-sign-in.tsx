@@ -2,16 +2,28 @@ import { otpRequestSchema } from '@pos/core';
 import { useEffect, useState } from 'react';
 import { Button, TextField } from '../platform/index.ts';
 import { api } from './api.ts';
+import { type PhoneChanged, PhoneRestore, PinAfterRestore } from './phone-restore.tsx';
 import { Form, fieldErrors, onlyDigits, useTask } from './screen.tsx';
 
 const RESEND_SECONDS = 60;
 
+type PhoneSignInProps = {
+  /** `restored` คือเพิ่งเอาเบอร์กลับจากคนที่เปลี่ยนไป */
+  onDone: (restored: boolean) => void;
+  /** เข้าหรือออกจากขั้นเอาเบอร์กลับ หน้าที่ครอบอยู่จึงเปลี่ยนหัวข้อได้ */
+  onRestoring?: (active: boolean) => void;
+  /** หน้าถัดไปให้ตั้ง PIN ใหม่อยู่แล้ว */
+  setsPinNext?: boolean;
+};
+
 /** ยืนยันเบอร์โทรด้วยรหัส SMS ใช้ทั้งสมัคร เข้าใช้ และลืม PIN */
-export function PhoneSignIn({ onDone }: { onDone: () => void }) {
+export function PhoneSignIn({ onDone, onRestoring, setsPinNext = false }: PhoneSignInProps) {
   const [phone, setPhone] = useState('');
   const [phoneError, setPhoneError] = useState<string>();
   const [challenge, setChallenge] = useState<string | null>(null);
   const [code, setCode] = useState('');
+  const [changed, setChanged] = useState<PhoneChanged | null>(null);
+  const [isRestored, setIsRestored] = useState(false);
   const [wait, setWait] = useState(0);
   const { busy, error, run } = useTask();
 
@@ -33,6 +45,23 @@ export function PhoneSignIn({ onDone }: { onDone: () => void }) {
     });
   };
 
+  if (isRestored) return <PinAfterRestore onDone={() => onDone(true)} />;
+  if (changed && challenge) {
+    return (
+      <PhoneRestore
+        change={changed}
+        challengeId={challenge}
+        code={code}
+        onRestored={() => (setsPinNext ? onDone(true) : setIsRestored(true))}
+        onCancel={() => {
+          setChanged(null);
+          onRestoring?.(false);
+          setChallenge(null);
+          setPhone('');
+        }}
+      />
+    );
+  }
   if (challenge === null) {
     return (
       <Form submit="ส่งรหัสทาง SMS" busy={busy} error={error} onSubmit={sendCode}>
@@ -57,8 +86,11 @@ export function PhoneSignIn({ onDone }: { onDone: () => void }) {
         error={error}
         onSubmit={() =>
           run(async () => {
-            await api.verifyOtp(challenge, code);
-            onDone();
+            const result = await api.verifyOtp(challenge, code);
+            if (result.status === 'phone_changed') {
+              setChanged(result);
+              onRestoring?.(true);
+            } else onDone(false);
           })
         }
       >

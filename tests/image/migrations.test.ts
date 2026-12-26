@@ -1,6 +1,6 @@
 import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createDatabase, migrate } from '../../apps/api/src/platform/index.ts';
 import { cafe, grocery, idOf, seedShop } from '../fixtures/shops.ts';
@@ -37,7 +37,7 @@ it('image จริงสร้างฐานจากศูนย์ได้ 
   const run = () =>
     compose('run', '--rm', '-T', '-e', `MIGRATION_DATABASE_URL=${inside}`, 'migrate');
   expect(await run()).toBe(
-    'รันแล้ว: 0001-initial.sql, 0002-account-access.sql, 0003-sync-conflicts.sql, 0004-default-modifier.sql, 0005-quarantine-review.sql, 0006-stock-reasons.sql, 0007-membership.sql, 0008-cash-note.sql, 0009-document-shop-name.sql',
+    'รันแล้ว: 0001-initial.sql, 0002-account-access.sql, 0003-sync-conflicts.sql, 0004-default-modifier.sql, 0005-quarantine-review.sql, 0006-stock-reasons.sql, 0007-membership.sql, 0008-cash-note.sql, 0009-document-shop-name.sql, 0011-phone-change.sql',
   );
   expect(await run()).toBe('ไม่มี migration ใหม่');
 });
@@ -111,7 +111,10 @@ it('ไม่รับเลขซ้ำหรือเลขย้อนหล�
 it('0009 เติมชื่อร้านให้เอกสารเก่าทุกใบ และ API รุ่นก่อนยังบันทึกต่อได้', async () => {
   const source = new URL('../../apps/api/migrations/', import.meta.url);
   const file = '0009-document-shop-name.sql';
-  await cp(source, directory, { recursive: true, filter: (path) => !path.endsWith(file) });
+  await cp(source, directory, {
+    recursive: true,
+    filter: (path) => !path.endsWith('.sql') || basename(path) < file,
+  });
   await migrate(url, directory);
   const app = createDatabase(databaseUrl('pos_app', database), () => {});
   const names = () =>

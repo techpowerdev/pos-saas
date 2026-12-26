@@ -37,7 +37,7 @@ type View =
   | { name: 'pair'; dataLost: boolean }
   | { name: 'choose-device'; usesFirstPin: boolean }
   | { name: 'failed'; message: string }
-  | { name: 'owner'; shop: OwnShop; isOperator: boolean }
+  | { name: 'owner'; shop: OwnShop; isOperator: boolean; firstTab?: 'devices' }
   | { name: 'operator'; shop: OwnShop | null }
   | { name: 'device'; profile: DeviceProfile };
 
@@ -82,11 +82,13 @@ const REFRESH_MS = 60_000;
 export function AccountApp() {
   const [view, setView] = useState<View>({ name: 'loading' });
   const goPair = () => setView({ name: 'pair', dataLost: false });
-  const load = useCallback(async (justSignedIn: boolean) => {
+  /** `restored` คือเพิ่งเอาเบอร์กลับ จึงเปิดหน้าเครื่องขายให้ตรวจก่อน */
+  const load = useCallback(async (justSignedIn: boolean, restored = false) => {
     // เปิดหน้าล็อกจากข้อมูลในเครื่องทันที แล้วค่อยปรับตามเซิร์ฟเวอร์
     const stored = await storedView().catch(() => null);
     if (stored?.name === 'device') setView(stored);
-    setView(await findView(justSignedIn));
+    const found = await findView(justSignedIn);
+    setView(restored && found.name === 'owner' ? { ...found, firstTab: 'devices' } : found);
   }, []);
   const start = useCallback(() => load(false), [load]);
   useEffect(() => {
@@ -136,16 +138,7 @@ export function AccountApp() {
         </Screen>
       );
     case 'sign-in':
-      return (
-        <Screen
-          step={1}
-          title="ใส่เบอร์โทรของเจ้าของร้าน"
-          lead="เราจะส่งรหัส 6 ตัวทาง SMS ใช้ได้ทั้งสมัครใหม่และเข้าร้านเดิม ไม่ต้องตั้งรหัสผ่าน"
-        >
-          <PhoneSignIn onDone={() => load(true)} />
-          <Button onClick={goPair}>จับคู่เครื่องนี้กับร้าน</Button>
-        </Screen>
-      );
+      return <SignInScreen onDone={(restored) => load(true, restored)} onPair={goPair} />;
     case 'pair':
       return (
         <PairDevice
@@ -179,6 +172,7 @@ export function AccountApp() {
           }
           online
           signIn={{ method: 'otp', shopId: view.shop.id }}
+          firstTab={view.firstTab}
           exitLabel={view.isOperator ? 'กลับหน้าทีมงาน' : 'ออกจากระบบ'}
           onExit={view.isOperator ? start : signOut}
         />
@@ -212,6 +206,28 @@ export function AccountApp() {
         />
       );
   }
+}
+
+type SignInScreenProps = { onDone: (restored: boolean) => void; onPair: () => void };
+
+function SignInScreen({ onDone, onPair }: SignInScreenProps) {
+  /** เบอร์ที่ใส่เพิ่งถูกเปลี่ยนออกจากร้าน ไม่ใช่ขั้นของการสมัครแล้ว */
+  const [isRestoring, setIsRestoring] = useState(false);
+  const signIn = <PhoneSignIn onDone={onDone} onRestoring={setIsRestoring} />;
+  return (
+    <Screen
+      {...(isRestoring
+        ? { title: 'เอาเบอร์กลับมาใช้' }
+        : {
+            step: 1,
+            title: 'ใส่เบอร์โทรของเจ้าของร้าน',
+            lead: 'เราจะส่งรหัส 6 ตัวทาง SMS ใช้ได้ทั้งสมัครใหม่และเข้าร้านเดิม ไม่ต้องตั้งรหัสผ่าน',
+          })}
+    >
+      {signIn}
+      {!isRestoring && <Button onClick={onPair}>จับคู่เครื่องนี้กับร้าน</Button>}
+    </Screen>
+  );
 }
 
 type DeviceAppProps = {
