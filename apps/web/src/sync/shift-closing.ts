@@ -22,6 +22,7 @@ import { addOperations } from './operations.ts';
 import { describeRefund, type LocalRefund } from './refund.ts';
 import { lastShiftClose, nameOf, openShiftSeq } from './shift.ts';
 import { newShiftClose, type ShiftClosing } from './shift-close.ts';
+import { countTicketRows } from './tickets.ts';
 
 /** การใช้ PIN เจ้าของหนึ่งครั้ง งานใหม่ที่ให้เจ้าของอนุมัติต้องเพิ่มที่นี่และใน `buildReport` */
 export type OwnerApproval = {
@@ -164,7 +165,8 @@ async function requireReadyShift(database: DeviceDatabase, shiftId: string): Pro
   const isBusy =
     (await database.readState('heldBills'))?.length ||
     (await database.readState('cart'))?.length ||
-    (await readPaymentRows(database)).length;
+    (await readPaymentRows(database)).length ||
+    (await countTicketRows(database));
   if (isBusy) throw new LocalError('bills_left');
   return shift;
 }
@@ -182,9 +184,9 @@ export function confirmCount(
   database: DeviceDatabase,
   { id, shiftId, countedSatang }: { id: string; shiftId: string; countedSatang: number },
 ): Promise<CountResult> {
-  const { state, operations, staff, products } = database;
+  const { state, operations, staff, products, tickets } = database;
   return withLocalErrors(() =>
-    database.transaction('rw', [state, operations, staff, products], async () => {
+    database.transaction('rw', [state, operations, staff, products, tickets], async () => {
       await database.requireSaleTab();
       const report = await buildReport(database, await requireReadyShift(database, shiftId));
       const before = await readCount(database, shiftId);
@@ -251,9 +253,9 @@ export const readLatestClosedShift = (database: DeviceDatabase) =>
  */
 export function closeShift(database: DeviceDatabase, closing: ShiftClosing): Promise<void> {
   const { opId, shiftId, expectedSatang } = closing;
-  const { state, operations, staff, products } = database;
+  const { state, operations, staff, products, tickets } = database;
   return withLocalErrors(() =>
-    database.transaction('rw', [state, operations, staff, products], async () => {
+    database.transaction('rw', [state, operations, staff, products, tickets], async () => {
       await database.requireSaleTab();
       if (await operations.get({ opId })) return;
       const shift = await requireReadyShift(database, shiftId);
@@ -267,7 +269,8 @@ export function closeShift(database: DeviceDatabase, closing: ShiftClosing): Pro
       const { success, error } = shiftCloseSchema.safeParse(operation.payload);
       if (!success) throw new LocalError('invalid_data', { cause: error });
       await addOperations(database, [operation]);
-      await state.bulkDelete(['shift', 'shiftCount']);
+      // เปิดโต๊ะว่างค้างไว้โดยไม่ใส่อะไร กะถัดไปเริ่มที่หน้าโต๊ะ
+      await state.bulkDelete(['shift', 'shiftCount', 'cartTable']);
     }),
   );
 }

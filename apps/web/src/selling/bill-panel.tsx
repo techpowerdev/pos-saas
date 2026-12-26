@@ -1,4 +1,4 @@
-import type { Bill, Discount } from '@pos/core';
+import { type Bill, type Discount, tableLabel } from '@pos/core';
 import { type ReactNode, useEffect, useRef } from 'react';
 import {
   Button,
@@ -11,7 +11,7 @@ import {
   QuantityStepper,
   Snackbar,
 } from '../platform/index.ts';
-import type { CartChannel, CartLine } from '../sync/index.ts';
+import type { CartChannel, CartLine, CartTable } from '../sync/index.ts';
 import { formatQuantity, modifierNames } from './cart.ts';
 import { discountText } from './discount.ts';
 import styles from './sale.module.css';
@@ -37,6 +37,8 @@ const CHANNELS = [
 ] as const satisfies readonly { value: CartChannel; label: string }[];
 
 type BillPanelProps = {
+  /** โต๊ะของบิลนี้ รอบที่กำลังสั่งยังไม่มีส่วนลด และบิลที่คิดเงินแก้รายการไม่ได้ */
+  table: CartTable | null;
   lines: readonly CartLine[];
   /** `null` คือร้านนี้ไม่ใช้ */
   channel: CartChannel | null;
@@ -68,6 +70,9 @@ export function BillPanel(props: BillPanelProps) {
   const { discount, isApprovalMissing, onDiscount, onClearDiscount } = props;
   const bill = totals.status === 'ok' ? totals.bill : null;
   const vatRateBp = bill?.vatRateBp ?? null;
+  const { table } = props;
+  const isOrdering = table?.mode === 'order';
+  const isPaying = table?.mode === 'pay';
 
   // บิลยาวเกินจอ แถวที่เพิ่งใส่ต้องเห็นเสมอ
   const list = useRef<HTMLUListElement>(null);
@@ -79,12 +84,14 @@ export function BillPanel(props: BillPanelProps) {
 
   return (
     <section className={styles.bill} aria-label="บิล">
-      <div className={styles.phoneOnly}>
-        <Button onClick={onBack}>
-          <Icon name="back" />
-          เพิ่มสินค้า
-        </Button>
-      </div>
+      {!isPaying && (
+        <div className={styles.phoneOnly}>
+          <Button onClick={onBack}>
+            <Icon name="back" />
+            เพิ่มสินค้า
+          </Button>
+        </div>
+      )}
       {channel && (
         <div className={styles.channel}>
           <ChoiceGroup
@@ -98,7 +105,7 @@ export function BillPanel(props: BillPanelProps) {
       )}
       {lines.length === 0 ? (
         <div className={styles.emptyBill}>
-          <strong>บิลยังว่าง</strong>
+          <strong>{isOrdering ? 'รอบนี้ยังว่าง' : 'บิลยังว่าง'}</strong>
           <span>แตะสินค้า หรือสแกนบาร์โค้ด</span>
         </div>
       ) : (
@@ -132,6 +139,8 @@ export function BillPanel(props: BillPanelProps) {
                     <span>
                       {formatQuantity(line.qtyMilli)} {line.unitName}
                     </span>
+                  ) : isPaying ? (
+                    <span>จำนวน {line.qtyMilli / 1000}</span>
                   ) : (
                     <QuantityStepper
                       name={title}
@@ -143,25 +152,29 @@ export function BillPanel(props: BillPanelProps) {
                     <span className={styles.lineNote}>ยกเว้น VAT</span>
                   )}
                   <span className={styles.lineButtons}>
-                    <IconButton
-                      icon="tag"
-                      label={`ลดราคา ${title}`}
-                      variant="plain"
-                      size="small"
-                      disabled={!bill || isBusy}
-                      onClick={({ nativeEvent }) => {
-                        ignoreRepeatTap(nativeEvent);
-                        onDiscount(line);
-                      }}
-                    />
-                    <IconButton
-                      icon="bin"
-                      label={`ลบ ${title}`}
-                      variant="plain"
-                      size="small"
-                      tone="bad"
-                      onClick={() => onRemove(line)}
-                    />
+                    {!isOrdering && (
+                      <IconButton
+                        icon="tag"
+                        label={`ลดราคา ${title}`}
+                        variant="plain"
+                        size="small"
+                        disabled={!bill || isBusy}
+                        onClick={({ nativeEvent }) => {
+                          ignoreRepeatTap(nativeEvent);
+                          onDiscount(line);
+                        }}
+                      />
+                    )}
+                    {!isPaying && (
+                      <IconButton
+                        icon="bin"
+                        label={`ลบ ${title}`}
+                        variant="plain"
+                        size="small"
+                        tone="bad"
+                        onClick={() => onRemove(line)}
+                      />
+                    )}
                   </span>
                 </div>
                 {onHand !== undefined && isLastOfProduct && (
@@ -187,7 +200,7 @@ export function BillPanel(props: BillPanelProps) {
             <span>−{formatBaht(bill.billDiscountSatang)}</span>
           </div>
         )}
-        {lines.length > 0 && (
+        {lines.length > 0 && !isOrdering && (
           <div className={styles.billTools}>
             {bill && (
               <Button
@@ -202,17 +215,19 @@ export function BillPanel(props: BillPanelProps) {
                 ส่วนลด{discount && ` ${discountText(discount)}`}
               </Button>
             )}
-            <Button
-              size="small"
-              disabled={isBusy}
-              onClick={({ nativeEvent }) => {
-                // พักแล้วจอเปลี่ยน การแตะซ้ำต้องไม่ใส่สินค้าลงบิลใหม่
-                ignoreRepeatTap(nativeEvent);
-                onHold();
-              }}
-            >
-              พักบิล
-            </Button>
+            {!table && (
+              <Button
+                size="small"
+                disabled={isBusy}
+                onClick={({ nativeEvent }) => {
+                  // พักแล้วจอเปลี่ยน การแตะซ้ำต้องไม่ใส่สินค้าลงบิลใหม่
+                  ignoreRepeatTap(nativeEvent);
+                  onHold();
+                }}
+              >
+                พักบิล
+              </Button>
+            )}
           </div>
         )}
         {bill && vatRateBp !== null && (
@@ -232,7 +247,7 @@ export function BillPanel(props: BillPanelProps) {
               onPay();
             }}
           >
-            <span>รับเงิน</span>
+            <span>{isOrdering ? `สั่งเข้า${tableLabel(table.tableName)}` : 'รับเงิน'}</span>
             <span className={styles.total}>
               {totals.status === 'failed' ? '–' : formatBaht(bill?.totalSatang ?? 0)}
             </span>

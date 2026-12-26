@@ -19,7 +19,7 @@ function sourceOf(
     payments = [],
     ...rest
   }: { items?: LineInfo[]; payments?: Paid[] } & Partial<
-    Pick<OrderCreate, 'queueNo' | 'channel'>
+    Pick<OrderCreate, 'queueNo' | 'channel' | 'table'>
   > = {},
 ): ReceiptSource {
   const { lines, ...totals } = calculateBill({ vatRateBp: null, ...bill });
@@ -231,4 +231,15 @@ it('บิลทดสอบไม่มีเลขบิล ข้อมูล
     'เงินสด 100.00',
     'เงินทอน 35.00',
   ]);
+});
+
+it('บิลของโต๊ะบอกชื่อโต๊ะแทนเลขคิว', () => {
+  const lines = [
+    { unitPriceSatang: 1000, qtyMilli: 1000, modifiersSatang: 0, taxCategory: 'vat' as const },
+  ];
+  const text = receiptText(
+    composeReceipt(sourceOf({ lines }, { channel: 'dine_in', table: { id, name: '5' } })),
+  );
+  expect(text).toContain('โต๊ะ 5');
+  expect(text).not.toContain('คิว');
 });

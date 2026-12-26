@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import {
   type Cart,
   type CartPayment,
+  type CartTable,
   type Checkout,
   type ClosedBill,
   closeBill,
@@ -31,6 +32,8 @@ function closeErrorText(code: LocalErrorCode): string {
     case 'invalid_data':
     case 'amount_changed':
       return `${NOT_CLOSED} บิลนี้มีข้อมูลที่บันทึกไม่ได้ กลับไปตรวจรายการในบิล`;
+    case 'ticket_changed':
+      return `${NOT_CLOSED} รายการของโต๊ะเปลี่ยนไปจากที่จอแสดง กลับไปที่โต๊ะแล้วกดคิดเงินใหม่`;
     case 'device_replaced':
     case 'not_enrolled':
       return `${NOT_CLOSED} เครื่องนี้ถูกเปลี่ยนการจับคู่แล้ว โหลดหน้านี้ใหม่`;
@@ -74,6 +77,8 @@ async function hasSavedPayments(
 type CheckoutOptions = {
   database: DeviceDatabase;
   cart: Cart;
+  /** `null` คือบิลหน้าร้าน */
+  table: CartTable | null;
   /** `null` คือคิดเงินไม่ได้ */
   bill: Bill | null;
   seller: Seller;
@@ -100,7 +105,7 @@ export type CheckoutState = {
 
 /** ยอดที่รับและการปิดบิล ทำทีละอย่าง การแตะซ้ำระหว่างบันทึกจึงไม่มีผล */
 export function useCheckout(options: CheckoutOptions): CheckoutState {
-  const { database, cart, bill, seller, approve, onClosed, onTabReplaced } = options;
+  const { database, cart, table, bill, seller, approve, onClosed, onTabReplaced } = options;
   const [payments, setPayments] = useState(options.savedPayments);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -173,6 +178,7 @@ export function useCheckout(options: CheckoutOptions): CheckoutState {
       soldAt,
       staffId: seller.id,
       cart: approved,
+      ...(table && { table }),
       payments: all,
       totalSatang: bill.totalSatang,
       discountApprovedBy: isOverCap(bill, seller) ? (approved.approval?.approvedBy ?? null) : null,

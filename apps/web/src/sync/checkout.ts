@@ -11,6 +11,7 @@ import { recordWithDocument } from './document-number.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 import { buildOrder, type Checkout } from './order.ts';
 import { takeQueueNo } from './queue-no.ts';
+import { closeTicket, requirePayableTable } from './tickets.ts';
 
 /** สิ่งที่หน้าปิดบิลแล้วแสดง */
 export type ClosedBill = Pick<OrderCreate, 'channel' | 'queueNo' | 'totalSatang'> & {
@@ -19,12 +20,14 @@ export type ClosedBill = Pick<OrderCreate, 'channel' | 'queueNo' | 'totalSatang'
   /** เช่น `R01A-000593` */
   documentNo: string;
   changeSatang: number;
+  /** `null` คือไม่ใช่บิลของโต๊ะ */
+  tableName: string | null;
 };
 
 function describeBill({ opId, payload, document }: Operation): ClosedBill {
   const order = orderCreateSchema.safeParse(payload);
   if (!order.success || !document) throw new LocalError('operation_conflict');
-  const { channel, queueNo, totalSatang, payments } = order.data;
+  const { channel, queueNo, totalSatang, payments, table } = order.data;
   return {
     opId,
     channel,
@@ -32,6 +35,7 @@ function describeBill({ opId, payload, document }: Operation): ClosedBill {
     totalSatang,
     documentNo: formatDocumentNo(document.prefix, document.docNo),
     changeSatang: paymentTotals(totalSatang, payments).changeSatang,
+    tableName: table?.name ?? null,
   };
 }
 
@@ -47,12 +51,15 @@ export function readClosedBill(database: DeviceDatabase, opId: string): Promise<
 }
 
 /**
- * ปิดบิลในการบันทึกเดียว: เลขคิว เลขบิล งาน `order.create` และล้างบิลที่ทำอยู่ ได้ครบหรือไม่ได้เลย
+ * ปิดบิลในการบันทึกเดียว: เลขคิว เลขบิล งาน `order.create` ล้างบิลที่ทำอยู่ และลบบิลของโต๊ะ ได้ครบหรือไม่ได้เลย
  * บอกว่าปิดแล้วได้หลังฟังก์ชันนี้สำเร็จเท่านั้น สั่งซ้ำด้วยคำขอเดิมได้บิลเดิม
  */
 export function closeBill(database: DeviceDatabase, checkout: Checkout): Promise<ClosedBill> {
   const { state, operations, shops, registers, taxProfiles, products } = database;
-  const tables = [state, operations, shops, registers, taxProfiles, products];
+  const tables = [
+    ...[state, operations, shops, registers, taxProfiles, products],
+    ...[database.tickets, database.ticketItems, database.ticketCancels],
+  ];
   return withLocalErrors(() =>
     database.transaction('rw', tables, async () => {
       await database.requireSaleTab();
@@ -60,6 +67,7 @@ export function closeBill(database: DeviceDatabase, checkout: Checkout): Promise
       const existing = await operations.get({ opId });
       if (existing) return describeBill(existing);
 
+      const table = await requirePayableTable(database, checkout.table, checkout.cart);
       const shift = await database.readState('shift');
       if (!shift) throw new LocalError('no_shift');
       const shop = await shops.toCollection().first();
@@ -74,7 +82,7 @@ export function closeBill(database: DeviceDatabase, checkout: Checkout): Promise
         taxProfiles: await taxProfiles.toArray(),
         vatRates: context.vatRates,
         shiftId: shift.id,
-        queueNo: usesQueue(shop) ? await takeQueueNo(database, new Date(soldAt)) : null,
+        queueNo: usesQueue(shop) && !table ? await takeQueueNo(database, new Date(soldAt)) : null,
         tracksStock: (productId: string) => tracked.has(productId),
       };
       const recorded = await recordWithDocument(database, {
@@ -87,7 +95,10 @@ export function closeBill(database: DeviceDatabase, checkout: Checkout): Promise
           if (!parsed.success) throw new LocalError('invalid_data', { cause: parsed.error });
           return [{ opId, type: 'order.create', entityId: orderId, occurredAt: soldAt, payload }];
         },
-        alsoWrite: clearCart,
+        alsoWrite: async () => {
+          await clearCart(database);
+          if (table) await closeTicket(database, table);
+        },
       });
       const [operation] = recorded.operations;
       if (!operation) throw new LocalError('storage_failed');

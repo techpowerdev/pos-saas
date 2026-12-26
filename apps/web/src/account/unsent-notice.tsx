@@ -1,6 +1,12 @@
 import type { ReactNode } from 'react';
 import { Button, Notice } from '../platform/index.ts';
-import { syncNow, useHeldBills, useOpenShift, useSyncStatus } from '../sync/index.ts';
+import {
+  syncNow,
+  useHeldBills,
+  useOpenShift,
+  useSyncStatus,
+  useTicketCount,
+} from '../sync/index.ts';
 import { ApiError } from './api.ts';
 import { useTask } from './screen.tsx';
 import { useDeviceDatabase } from './use-device-database.ts';
@@ -40,6 +46,17 @@ function HeldNotice() {
   );
 }
 
+/** โต๊ะที่ยังไม่คิดเงินไม่เคยส่งขึ้นเซิร์ฟเวอร์เหมือนบิลที่พัก */
+function TablesNotice() {
+  const count = useTicketCount(useDeviceDatabase().database);
+  if (count === 0) return null;
+  return (
+    <Notice tone="error">
+      มีโต๊ะที่ยังไม่คิดเงิน {count} โต๊ะ ถ้าจับคู่ใหม่ตอนนี้รายการของโต๊ะจะไม่ตามมา ถ้ายังขายได้ควรคิดเงินหรือยกเลิกให้หมดก่อน
+    </Notice>
+  );
+}
+
 /** กะเป็นของเครื่อง จับคู่ใหม่แล้วได้เครื่องใหม่ จึงกลับมาปิดกะเดิมไม่ได้ */
 function OpenShiftNotice() {
   const shift = useOpenShift(useDeviceDatabase().database);
@@ -55,6 +72,7 @@ function OpenShiftNotice() {
 export const UnsentBeforePairing = () => (
   <>
     <HeldNotice />
+    <TablesNotice />
     <OpenShiftNotice />
     <UnsentNotice>
       ถ้าจับคู่ใหม่ตอนนี้ รายการเหล่านี้จะยังอยู่ในเครื่อง แต่แอปส่งให้เองไม่ได้อีก ควรส่งให้ครบก่อน

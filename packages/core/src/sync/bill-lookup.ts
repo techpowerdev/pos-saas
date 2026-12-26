@@ -24,6 +24,8 @@ const { shape: order } = orderCreateSchema;
 const soldOrderSchema = z.object({
   soldAt: order.soldAt,
   queueNo: order.queueNo,
+  /** ชื่อ ณ เวลาขาย เซิร์ฟเวอร์รุ่นก่อนส่วนที่ 2 ของ R1 ไม่ส่ง */
+  table: order.table.unwrap().nullish(),
   calcVersion: order.calcVersion,
   totalSatang: order.totalSatang,
   billDiscountSatang: order.billDiscountSatang,

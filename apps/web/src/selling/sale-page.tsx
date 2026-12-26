@@ -1,4 +1,4 @@
-import { discountTotals, findVatRate, MoneyError, type Promptpay } from '@pos/core';
+import { discountTotals, findVatRate, MoneyError, type Promptpay, tableLabel } from '@pos/core';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
@@ -16,17 +16,23 @@ import {
   type CartLine,
   type CartModifier,
   type CartPayment,
+  type CartTable,
   type ClosedBill,
   type DeviceDatabase,
   discardHeldBill,
   EMPTY_CART,
   type HeldBill,
+  hasTicketItem,
   holdBill,
   type LocalErrorCode,
+  leaveTable,
   MAX_HELD_BILLS,
   type NewOperation,
   newDiscard,
+  readCartTable,
+  readHeldBills,
   recallBill,
+  sendRound,
   useHeldBills,
   useLocalStock,
   useMembership,
@@ -71,7 +77,7 @@ import { WeightDialog } from './weight-dialog.tsx';
 
 export type TaxInfo = Omit<Parameters<typeof findVatRate>[0], 'soldAt'>;
 
-type SalePageProps = {
+export type SalePageProps = {
   catalog: Catalog;
   tax: TaxInfo;
   /** ร้านนี้ให้เลือกกลับบ้านหรือกินที่ร้าน */
@@ -90,6 +96,12 @@ type SalePageProps = {
   askOwner: AskOwner;
   /** ไปต่ออายุค่าสมาชิก คนขายต้องให้เจ้าของใส่ PIN ก่อน */
   onRenew: () => void;
+  /** โต๊ะของบิลนี้ `null` คือบิลหน้าร้าน */
+  table: CartTable | null;
+  /** โต๊ะยังไม่เคยสั่ง ถ้าเครื่องเปิดบิลใหม่ไม่ได้ก็เปิดโต๊ะนี้ไม่ได้ */
+  isNewTable: boolean;
+  /** ไปหน้าโต๊ะ `null` คือร้านไม่ใช้โต๊ะ `message` บอกสิ่งที่เพิ่งทำ */
+  onTables: ((message: string | null) => void) | null;
 };
 
 /** จอกว้างเห็นสินค้ากับบิลพร้อมกัน ส่วนมือถือเห็นทีละส่วน หน้ารับเงินและปิดบิลแล้วเต็มจอเสมอ */
@@ -132,6 +144,7 @@ function currentVatRate(hour: number, tax: TaxInfo): number | null | undefined {
   }
 }
 
+const PAYING_TABLE_TEXT = 'กำลังคิดเงิน สแกนเพิ่มไม่ได้ กลับไปหน้าโต๊ะแล้วกดสั่งเพิ่ม';
 const DEVICE_CHANGED_TEXT = 'เครื่องนี้ถูกเปลี่ยนการจับคู่แล้ว บิลนี้จึงเก็บต่อไม่ได้ โหลดหน้านี้ใหม่';
 
 /** `null` คือไม่ต้องบอกอะไร */
@@ -145,13 +158,17 @@ function saveWarning(problem: LocalErrorCode | null): string | null {
 export function SalePage(props: SalePageProps) {
   const { catalog, tax, hasChannel, promptpay, savedCart, savedPayments } = props;
   const { database, seller, askOwner, onRenew, onTabReplaced } = props;
+  const { table, isNewTable, onTables } = props;
+  const isPayingTable = table?.mode === 'pay';
   const [sale, setSale] = useState<Sale>({
     cart: savedCart,
     message: null,
     beforeRemove: null,
     lastAdded: null,
   });
-  const [view, setView] = useState<View>(savedPayments.length > 0 ? 'payment' : 'products');
+  const [view, setView] = useState<View>(
+    savedPayments.length > 0 ? 'payment' : isPayingTable ? 'bill' : 'products',
+  );
   const [closed, setClosed] = useState<ClosedBill | null>(null);
   const [receipt, setReceipt] = useState<ReceiptView>('closed');
   const [scannedInPayment, setScannedInPayment] = useState(false);
@@ -180,7 +197,8 @@ export function SalePage(props: SalePageProps) {
   const isOffline = status?.offline.level === 'blocked';
   const isBlocked = isOffline || membership?.status === 'blocked';
   // บิลที่ทำค้างปิดได้ และรายการสุดท้ายที่เพิ่งลบยังย้อนกลับได้
-  const isLocked = isBlocked && lines.length === 0 && !sale.beforeRemove;
+  const isLocked =
+    isBlocked && lines.length === 0 && !sale.beforeRemove && (!table || isNewTable) && !closed;
   // อัตราเปลี่ยนตอนเที่ยงคืนของร้านเท่านั้น จึงหาใหม่ชั่วโมงละครั้งแทนทุกครั้งที่แตะ
   const hour = Math.floor(Date.now() / HOUR_MS);
   const vatRateBp = useMemo(() => currentVatRate(hour, tax), [hour, tax]);
@@ -296,6 +314,7 @@ export function SalePage(props: SalePageProps) {
   const checkout = useCheckout({
     database,
     cart,
+    table,
     bill: totals.status === 'ok' ? totals.bill : null,
     seller,
     savedPayments,
@@ -322,7 +341,7 @@ export function SalePage(props: SalePageProps) {
     void billSwitch.run({
       name: 'hold',
       work: () => holdBill(database, bill),
-      isDone: (held) => held.some(({ id }) => id === bill.id),
+      isDone: async () => (await readHeldBills(database)).some(({ id }) => id === bill.id),
       onDone: (next) =>
         showCart(next, `พักบิล ${total === null ? '' : `${formatBaht(total)} `}แล้ว`, bill.id),
     });
@@ -332,7 +351,7 @@ export function SalePage(props: SalePageProps) {
     void billSwitch.run({
       name: 'recall',
       work: () => recallBill(database, id, current),
-      isDone: (held) => held.every((bill) => bill.id !== id),
+      isDone: async () => (await readHeldBills(database)).every((bill) => bill.id !== id),
       onDone: (next) => showCart(next, current ? 'พักบิลที่ทำอยู่แทนแล้ว' : null),
     });
   };
@@ -340,7 +359,7 @@ export function SalePage(props: SalePageProps) {
     void billSwitch.run({
       name: 'discard',
       work: () => discardHeldBill(database, operation),
-      isDone: (held) => held.every(({ id }) => id !== bill.id),
+      isDone: async () => (await readHeldBills(database)).every(({ id }) => id !== bill.id),
       onDone: () => {
         setPopup(heldBills?.some(({ id }) => id !== bill.id) ? { name: 'held' } : null);
         setSale((now) => ({
@@ -350,6 +369,33 @@ export function SalePage(props: SalePageProps) {
           lastAdded: null,
         }));
       },
+    });
+  };
+
+  const leave = () => {
+    if (!table) return onTables?.(null);
+    void billSwitch.run({
+      name: 'leave',
+      work: () => leaveTable(database, table, cart),
+      isDone: async () => (await readCartTable(database))?.ticketId !== table.ticketId,
+      onDone: () => onTables?.(null),
+    });
+  };
+  const send = () => {
+    if (!table) return;
+    const orderedAt = new Date().toISOString();
+    const roundId = crypto.randomUUID();
+    const items = lines.map((line, position) => ({
+      id: crypto.randomUUID(),
+      ...{ ticketId: table.ticketId, roundId, position, orderedBy: seller.id, orderedAt, line },
+    }));
+    const [first] = items;
+    if (!first) return;
+    void billSwitch.run({
+      name: 'send',
+      work: () => sendRound(database, { table, items }),
+      isDone: () => hasTicketItem(database, first.id),
+      onDone: () => onTables?.(`สั่งเข้า${tableLabel(table.tableName)} แล้ว`),
     });
   };
 
@@ -382,6 +428,7 @@ export function SalePage(props: SalePageProps) {
     if (view === 'payment') return setScannedInPayment(true);
     if (isFilling) return setPopup({ ...popup, scanRejected: true });
     if (receipt !== 'closed') return setReceipt('scanned');
+    if (isPayingTable) return closed ? undefined : say(PAYING_TABLE_TEXT);
     // เริ่มบิลใหม่เลย คนขายยังต้องเห็นเงินทอนของบิลก่อน
     const change = closed ? `บิลก่อนทอน ${formatBaht(closed.changeSatang)} ` : '';
     setClosed(null);
@@ -397,6 +444,7 @@ export function SalePage(props: SalePageProps) {
     if (isLocked || isApproving || isDeciding || closed) return;
     if (view === 'payment') return setScannedInPayment(true);
     if (isFilling) return setPopup({ ...popup, scanRejected: true });
+    if (isPayingTable) return say(PAYING_TABLE_TEXT);
     setPopup(null);
     // บิลไม่เปลี่ยน รายการที่เพิ่งลบจึงยังย้อนกลับได้
     updateSale((now) => ({
@@ -463,7 +511,7 @@ export function SalePage(props: SalePageProps) {
     </div>
   );
 
-  const heldBar = <HeldBar bills={heldBills} onOpen={() => setPopup({ name: 'held' })} />;
+  const heldBar = !table && <HeldBar bills={heldBills} onOpen={() => setPopup({ name: 'held' })} />;
   const heldDialogs = (
     <>
       {popup?.name === 'held' && heldBills && (
@@ -504,6 +552,25 @@ export function SalePage(props: SalePageProps) {
     </>
   );
 
+  const placeBar = onTables && (
+    <div className={styles.placeBar}>
+      <Button
+        size="small"
+        disabled={billSwitch.isRunning}
+        onClick={({ nativeEvent }) => {
+          // โต๊ะขึ้นมาแทนที่ปุ่มนี้
+          ignoreRepeatTap(nativeEvent);
+          leave();
+        }}
+      >
+        <Icon name="back" size={20} />
+        หน้าโต๊ะ
+      </Button>
+      <strong>{table ? tableLabel(table.tableName) : 'ขายหน้าร้าน'}</strong>
+      {table && <span>{isPayingTable ? 'คิดเงิน' : 'กำลังสั่ง'}</span>}
+    </div>
+  );
+
   if (closed) {
     return (
       <ClosedPage
@@ -511,13 +578,14 @@ export function SalePage(props: SalePageProps) {
         closed={closed}
         receipt={receipt}
         onReceipt={setReceipt}
-        onNext={() => setClosed(null)}
+        onNext={() => (table ? onTables?.(null) : setClosed(null))}
       />
     );
   }
   if (isLocked) {
     return (
       <>
+        {placeBar}
         {/* เครื่องที่ไม่ได้ต่อเน็ตนานอาจยังไม่รู้ว่าร้านต่ออายุแล้ว จึงให้ต่อเน็ตก่อน */}
         {status && isOffline && <OfflineLock status={status}>{heldBar}</OfflineLock>}
         {membership && !isOffline && (
@@ -544,6 +612,7 @@ export function SalePage(props: SalePageProps) {
   }
   return (
     <div className={styles.frame}>
+      {placeBar}
       {status && status.offline.level !== 'ok' && <OfflineNotice status={status} />}
       {membership && !isOffline && (
         <MembershipNotice membership={membership} role={seller.role} onRenew={onRenew} />
@@ -556,8 +625,8 @@ export function SalePage(props: SalePageProps) {
           </Notice>
         </div>
       )}
-      <div className={styles.sale} data-view={view}>
-        {view === 'scan' ? (
+      <div className={styles.sale} data-view={view} data-paying={isPayingTable ? '' : undefined}>
+        {isPayingTable ? null : view === 'scan' ? (
           <section className={styles.scan} aria-label="สแกนด้วยกล้อง">
             <div>
               <Button onClick={() => setView('products')}>
@@ -620,8 +689,9 @@ export function SalePage(props: SalePageProps) {
           </section>
         )}
         <BillPanel
+          table={table}
           lines={lines}
-          channel={hasChannel ? channel : null}
+          channel={hasChannel && !table ? channel : null}
           totals={totals}
           oversold={oversold}
           snack={snack}
@@ -653,7 +723,7 @@ export function SalePage(props: SalePageProps) {
           }
           onHold={hold}
           isBusy={billSwitch.isRunning}
-          onPay={startPayment}
+          onPay={table?.mode === 'order' ? send : startPayment}
         />
         {heldDialogs}
         {popup?.name === 'discount' && discountedLine !== undefined && vatRateBp !== undefined && (

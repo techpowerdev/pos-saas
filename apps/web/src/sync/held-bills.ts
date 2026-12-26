@@ -10,6 +10,8 @@ const readRows = async (database: DeviceDatabase) => (await database.readState('
 
 /** เงินที่รับแล้วต้องไม่ค้างในบิลที่มองไม่เห็น และต้องไม่ติดไปกับบิลอื่น */
 async function requireUnpaid(database: DeviceDatabase): Promise<void> {
+  // บิลของโต๊ะต้องกลับไปอยู่กับโต๊ะ ไม่ใช่กับบิลที่พัก
+  if (await database.readState('cartTable')) throw new LocalError('ticket_changed');
   if ((await readPaymentRows(database)).length > 0) throw new LocalError('cart_has_payments');
 }
 

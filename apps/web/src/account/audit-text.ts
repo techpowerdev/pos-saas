@@ -1,9 +1,4 @@
-import {
-  type AuditLog,
-  type CashMoveKind,
-  cashDifference,
-  type TicketCancelReason,
-} from '@pos/core';
+import { type AuditLog, type CashMoveKind, cashDifference, TICKET_CANCEL_NAMES } from '@pos/core';
 import { dateText, formatBaht, formatQuantity } from '../platform/index.ts';
 import { SHIFT_REASON_NAMES } from '../shift-report/index.ts';
 import { AFTER_COUNT_TEXT, cashMoveTitle, refundText } from '../sync/index.ts';
@@ -160,12 +155,8 @@ function tableUpdate(before: Details, after: Details): string {
   return `แก้โต๊ะ ${text(before, 'name')}: ${changes.join(', ')}`;
 }
 
-const TICKET_CANCEL_TEXTS: Record<string, string> = {
-  changed_mind: 'ลูกค้าเปลี่ยนใจ',
-  wrong_order: 'สั่งผิด',
-  out_of_stock: 'ของหมด',
-  food_problem: 'อาหารมีปัญหา',
-} satisfies Record<TicketCancelReason, string>;
+/** ประวัติอาจมีเหตุผลจากแอปรุ่นที่ใหม่กว่า */
+const TICKET_CANCEL_TEXTS: Record<string, string> = TICKET_CANCEL_NAMES;
 
 /** ยกเลิกสิ่งที่สั่งเข้าโต๊ะแล้ว ยอดคือที่ไม่ได้เก็บเงิน */
 const ticketCancel =

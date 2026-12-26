@@ -27,7 +27,10 @@ export async function lookUpBill(
          json_build_object('deviceId', o.device_id, 'registerName', g.name,
                            'lastSeenAt', v.last_seen_at) AS "soldBy",
          json_build_object(
-           'soldAt', o.sold_at, 'queueNo', o.queue_no, 'calcVersion', o.calc_version,
+           'soldAt', o.sold_at, 'queueNo', o.queue_no,
+           'table', CASE WHEN o.table_id IS NOT NULL
+                    THEN json_build_object('id', o.table_id, 'name', o.table_name) END,
+           'calcVersion', o.calc_version,
            'totalSatang', o.total_satang, 'billDiscountSatang', o.bill_discount_satang,
            'serviceChargeSatang', o.service_charge_satang,
            'lines', (SELECT json_agg(json_build_object(

@@ -1,4 +1,4 @@
-import { CHANNEL_NAMES } from '@pos/core';
+import { CHANNEL_NAMES, tableLabel } from '@pos/core';
 import { Button, Card, formatBaht, ignoreRepeatTap } from '../platform/index.ts';
 import { ReceiptDialog } from '../receipt-tax/index.ts';
 import type { ClosedBill, DeviceDatabase } from '../sync/index.ts';
@@ -17,7 +17,8 @@ type ClosedPageProps = {
 
 /** แสดงหลังบันทึกบิลลงเครื่องสำเร็จแล้วเท่านั้น */
 export function ClosedPage({ database, closed, receipt, onReceipt, onNext }: ClosedPageProps) {
-  const { opId, documentNo, totalSatang, changeSatang, queueNo, channel } = closed;
+  const { opId, documentNo, totalSatang, changeSatang, queueNo, channel, tableName } = closed;
+  const nextText = tableName === null ? 'ขายบิลต่อไป' : 'กลับไปหน้าโต๊ะ';
   const channelName = CHANNEL_NAMES[channel];
   const { isPractice } = database;
   const title = isPractice ? 'ปิดบิลทดสอบแล้ว' : 'ปิดบิลแล้ว';
@@ -35,6 +36,11 @@ export function ClosedPage({ database, closed, receipt, onReceipt, onNext }: Clo
                 <span>เงินทอน</span>
                 <strong>{formatBaht(changeSatang)}</strong>
               </div>
+              {tableName !== null && (
+                <div className={styles.queue}>
+                  <strong>{tableLabel(tableName)}</strong>
+                </div>
+              )}
               {queueNo && (
                 <div className={styles.queue}>
                   <span>คิว</span>
@@ -51,7 +57,7 @@ export function ClosedPage({ database, closed, receipt, onReceipt, onNext }: Clo
                 onNext();
               }}
             >
-              {isPractice ? 'ลองขายอีกบิล' : 'ขายบิลต่อไป'}
+              {isPractice ? 'ลองขายอีกบิล' : nextText}
             </Button>
             {/* อยู่ใต้ปุ่มเหลือง ปุ่มที่กดทุกบิลจึงไม่ขยับ */}
             <Button onClick={() => onReceipt('open')}>{isPractice ? 'ดูใบทดสอบ' : 'ดูใบเสร็จ'}</Button>

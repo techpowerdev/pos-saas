@@ -51,6 +51,27 @@
   flex-basis: 200px;
 }
 
+/* บอกว่าบิลนี้เป็นของโต๊ะไหน มีเฉพาะร้านที่ใช้โต๊ะ */
+.placeBar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 12px 0;
+}
+
+.placeBar > strong {
+  min-width: 0;
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
+
+.placeBar > span {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
 .sale {
   position: relative;
   display: flex;
@@ -649,4 +670,12 @@
     border-radius: var(--radius-panel);
     box-shadow: var(--shadow-panel);
   }
+}
+
+/* คิดเงินของโต๊ะ เห็นบิลอย่างเดียว */
+.sale[data-paying] .bill {
+  flex: 1;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
 }

@@ -32,6 +32,7 @@ export type {
   CartLine,
   CartModifier,
   CartPayment,
+  CartTable,
   DeviceAccess,
   DeviceDatabase,
   EnrolledDevice,
@@ -41,6 +42,9 @@ export type {
   OpenShift,
   Operation,
   PinAttempts,
+  Ticket,
+  TicketCancel,
+  TicketItem,
 } from './database.ts';
 export { enrollDevice, openCurrentDevice, type StorageStatus, storageStatus } from './device.ts';
 export {
@@ -50,7 +54,7 @@ export {
   readDeviceAccess,
   saveDeviceProfile,
 } from './device-access.ts';
-export { newDiscard } from './discard-operation.ts';
+export { newDiscard, newItemCancel, newTicketCancel } from './discard-operation.ts';
 export { recordWithDocument } from './document-number.ts';
 export {
   discardHeldBill,
@@ -112,8 +116,27 @@ export {
 } from './stock.ts';
 export { startSync, syncNow } from './sync-loop.ts';
 export { SyncPill, useOffline } from './sync-pill.tsx';
+export { mergeOrdered, type OrderedItem, orderedTotal } from './ticket-lines.ts';
+export {
+  cancelItem,
+  cancelTicket,
+  countTickets,
+  hasTicketCancel,
+  hasTicketItem,
+  leaveTable,
+  type OpenTables,
+  type OpenTicket,
+  openTable,
+  type PlacedCart,
+  type Round,
+  readCartTable,
+  readTables,
+  sendRound,
+} from './tickets.ts';
 export { useBill, useBillLookup, useBills } from './use-bills.ts';
 export { useHeldBills } from './use-held-bills.ts';
+export { type LiveRead, useLiveRead } from './use-live-read.ts';
 export { useSaleTab } from './use-sale-tab.ts';
 export { useOpenShift, useShiftProblem } from './use-shift.ts';
 export { useMembership, useSyncStatus } from './use-sync-status.ts';
+export { useTicketCount } from './use-ticket-count.ts';

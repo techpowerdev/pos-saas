@@ -1,11 +1,14 @@
-import { type Promptpay, readPromptpay, usesQueue } from '@pos/core';
+import { type Promptpay, readPromptpay, usesQueue, usesTables } from '@pos/core';
 import { useEffect, useState } from 'react';
 import { Button, Notice } from '../platform/index.ts';
 import {
   type Cart,
   type CartPayment,
+  type CartTable,
+  countTickets,
   type DeviceDatabase,
   type OpenShift,
+  readCartTable,
   readCatalog,
   readPayments,
   readPullProgress,
@@ -18,7 +21,8 @@ import { buildCatalog, type Catalog } from './catalog.ts';
 import type { AskOwner, Seller } from './discount.ts';
 import { OpenShiftPage } from './open-shift.tsx';
 import styles from './sale.module.css';
-import { SalePage, type TaxInfo } from './sale-page.tsx';
+import { SaleFloor } from './sale-floor.tsx';
+import type { TaxInfo } from './sale-page.tsx';
 import { OpenFailed, Opening, SaleTabGate } from './sale-tab-gate.tsx';
 import { forgetUnsavedCart, loadCart } from './use-saved-cart.ts';
 
@@ -33,6 +37,10 @@ type State =
       promptpay: Promptpay | null;
       savedCart: Cart;
       savedPayments: readonly CartPayment[];
+      /** โต๊ะของบิลที่ทำค้าง `null` คือบิลหน้าร้าน */
+      savedTable: CartTable | null;
+      /** เจ้าของเปิดใช้โต๊ะ หรือยังมีโต๊ะที่เปิดค้างจากก่อนปิดสวิตช์ */
+      hasTables: boolean;
       /** `null` คือต้องเปิดกะก่อนขาย */
       shift: OpenShift | null;
     };
@@ -40,15 +48,16 @@ type State =
 async function load(database: DeviceDatabase): Promise<State> {
   const { complete } = await readPullProgress(database);
   if (!complete) return { name: 'not-ready' };
-  const [rows, { shop, taxProfiles, context }, savedCart, savedPayments, shift] = await Promise.all(
-    [
+  const savedCart = await loadCart(database);
+  const [rows, { shop, taxProfiles, context }, savedPayments, savedTable, tickets, shift] =
+    await Promise.all([
       readCatalog(database),
       readShop(database),
-      loadCart(database),
       readPayments(database),
+      readCartTable(database),
+      countTickets(database),
       readShift(database),
-    ],
-  );
+    ]);
   if (!shop || !context) return { name: 'not-ready' };
   if (!context.docSeries.some(({ docType }) => docType === 'receipt')) {
     return { name: 'no-doc-series' };
@@ -61,6 +70,8 @@ async function load(database: DeviceDatabase): Promise<State> {
     promptpay: readPromptpay(shop.settings),
     savedCart,
     savedPayments,
+    savedTable,
+    hasTables: usesTables(shop) || tickets > 0,
     shift,
   };
 }
@@ -108,8 +119,14 @@ function LoadedSale(props: LoadedSaleProps) {
         // ขายอยู่แล้วรับสินค้าและภาษีชุดใหม่ ส่วนบิลที่ทำอยู่คงราคาเดิม
         if (loaded.name !== 'ready') return now;
         // การอ่านที่เริ่มก่อนเปิดกะยังไม่เห็นกะที่เพิ่งเปิด
-        const { savedCart, savedPayments } = now;
-        return { ...loaded, savedCart, savedPayments, shift: loaded.shift ?? now.shift };
+        const { savedCart, savedPayments, savedTable } = now;
+        return {
+          ...loaded,
+          savedCart,
+          savedPayments,
+          savedTable,
+          shift: loaded.shift ?? now.shift,
+        };
       });
     };
     const stop = watchShopData(database, reload, fail);
@@ -139,7 +156,7 @@ function LoadedSale(props: LoadedSaleProps) {
         />
       );
     }
-    return <SalePage {...shop} {...person} database={database} onTabReplaced={onTabReplaced} />;
+    return <SaleFloor {...shop} {...person} database={database} onTabReplaced={onTabReplaced} />;
   }
   if (state.name === 'loading') return <Opening />;
   if (state.name === 'failed') return <OpenFailed onRetry={retry} />;

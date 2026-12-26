@@ -41,6 +41,9 @@ export const diningTableSchema = z.object({
 /** เรียงตามลำดับที่แสดง */
 export const diningTableListSchema = z.object({ tables: z.array(diningTableSchema) });
 
+/** ชื่อโต๊ะในประโยค ร้านที่ตั้งชื่อว่า "A1" ได้ "โต๊ะ A1" */
+export const tableLabel = (name: string): string => (name.startsWith('โต๊ะ') ? name : `โต๊ะ ${name}`);
+
 export type DiningTable = z.infer<typeof diningTableSchema>;
 export type DiningTableList = z.infer<typeof diningTableListSchema>;
 export type NewDiningTable = z.infer<typeof createTablesSchema>['tables'][number];
@@ -57,3 +60,10 @@ export const TICKET_CANCEL_REASONS = [
   'food_problem',
 ] as const;
 export type TicketCancelReason = (typeof TICKET_CANCEL_REASONS)[number];
+
+export const TICKET_CANCEL_NAMES: Record<TicketCancelReason, string> = {
+  changed_mind: 'ลูกค้าเปลี่ยนใจ',
+  wrong_order: 'สั่งผิด',
+  out_of_stock: 'ของหมด',
+  food_problem: 'อาหารมีปัญหา',
+};

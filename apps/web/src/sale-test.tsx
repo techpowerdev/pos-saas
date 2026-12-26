@@ -5,10 +5,12 @@ import { openTestShop, type Scenario, scenarios } from './sale-test-data.ts';
 import { type AskOwner, SaleScreen, type Seller } from './selling/index.ts';
 import { testId } from './storage-test-data.ts';
 import type { DeviceDatabase } from './sync/index.ts';
+import { fillTables } from './table-test-data.ts';
 
 /**
  * หน้าลองขายด้วยร้านสมมติ ไม่อยู่ในแอปที่ปล่อย
  * เลือกได้ที่ท้ายที่อยู่ เช่น ?shop=no-vat&products=2000&text=large&stock=low&shift=none
+ * ใส่ tables=100 เพื่อเปิดใช้โต๊ะ และทุกโต๊ะมีลูกค้าโต๊ะละ 30 รายการ
  * ขายเป็นเจ้าของด้วย seller=owner และตั้งเพดานส่วนลดด้วย cap=5
  */
 
@@ -60,10 +62,13 @@ const reactRoot = createRoot(root);
 
 async function show(shop: Scenario): Promise<void> {
   const total = Number(parameters.get('products') ?? 0);
+  const tableTotal = Number(parameters.get('tables') ?? 0);
   const database = await openTestShop(shop, total, {
     hasLowStock: parameters.get('stock') === 'low',
     hasShift: parameters.get('shift') !== 'none',
+    tableTotal,
   });
+  if (tableTotal > 0) await fillTables(database, tableTotal, 30);
   reactRoot.render(
     <StrictMode>
       <SaleTest database={database} />

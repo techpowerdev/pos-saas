@@ -11,6 +11,8 @@ export type LocalErrorCode =
   | 'too_many_held_bills'
   | 'cart_has_payments'
   | 'bills_left'
+  | 'ticket_changed'
+  | 'ticket_full'
   | 'invalid_data'
   | 'wrong_shop'
   | 'wrong_device'

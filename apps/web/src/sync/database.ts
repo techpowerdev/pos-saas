@@ -11,6 +11,7 @@ import type {
   ShiftClose,
   ShiftOpen,
   StockPull,
+  TicketCancelReason,
 } from '@pos/core';
 import { Dexie, type EntityTable, type Table } from 'dexie';
 import { LocalError } from './local-error.ts';
@@ -135,6 +136,53 @@ export type HeldBill = Cart & {
   heldAt: string;
 };
 
+/** บิลเปิดค้างของโต๊ะ อยู่ในเครื่องนี้เท่านั้นจนปิดบิล (ADR R1-01) */
+export type Ticket = {
+  id: string;
+  tableId: string;
+  /** ชื่อตอนเปิดโต๊ะ เจ้าของแก้ชื่อระหว่างนั้นไม่เปลี่ยนบิลนี้ */
+  tableName: string;
+  openedBy: string;
+  /** แบบ ISO 8601 */
+  openedAt: string;
+  /** รอบที่ยังไม่กดสั่ง */
+  draft: readonly CartLine[];
+  /** บิลที่คิดเงินค้างไว้พร้อมส่วนลด ต้องล้างเมื่อสั่งเพิ่มหรือยกเลิก */
+  bill: Cart | null;
+};
+
+/** รายการที่สั่งแล้ว เพิ่มอย่างเดียว ห้ามแก้ (ADR R1-01) */
+export type TicketItem = {
+  id: string;
+  ticketId: string;
+  /** รายการที่กดสั่งพร้อมกันมีรหัสเดียวกัน */
+  roundId: string;
+  /** ลำดับในรอบ */
+  position: number;
+  orderedBy: string;
+  /** แบบ ISO 8601 */
+  orderedAt: string;
+  line: CartLine;
+};
+
+/** การยกเลิกรายการที่สั่งแล้ว เพิ่มอย่างเดียว รหัสเดียวกับงานประวัติ */
+export type TicketCancel = {
+  id: string;
+  ticketId: string;
+  itemId: string;
+  qtyMilli: number;
+  reason: TicketCancelReason;
+  cancelledBy: string;
+  /** แบบ ISO 8601 */
+  cancelledAt: string;
+};
+
+/** โต๊ะของบิลที่ทำอยู่ `pay` คือกำลังคิดเงิน จึงแก้รายการไม่ได้ */
+export type CartTable = Pick<Ticket, 'tableId' | 'tableName' | 'openedBy' | 'openedAt'> & {
+  ticketId: string;
+  mode: 'order' | 'pay';
+};
+
 /** ยอดที่รับแล้วของบิลที่ทำอยู่ คนขายเป็นผู้ยืนยัน */
 export type CartPayment = PaymentAmount & {
   /** แบบ ISO 8601 */
@@ -187,6 +235,8 @@ type State = {
   cartDiscount: CartDiscount;
   /** ของบิลใน `cart` ต้องล้างพร้อมกัน มียอดแล้วห้ามแก้บิล */
   cartPayments: readonly CartPayment[];
+  /** ของบิลใน `cart` ต้องเปลี่ยนพร้อมกัน ไม่มีคือบิลหน้าร้าน */
+  cartTable: CartTable;
   /** ไม่มีคือยังไม่เปิดกะ */
   shift: OpenShift;
   /** ของกะใน `shift` ต้องลบพร้อมกัน */
@@ -223,6 +273,9 @@ export class DeviceDatabase extends Dexie {
   declare modifiers: EntityTable<Row<'modifiers'>, 'id'>;
   declare productModifierGroups: Table<Row<'productModifierGroups'>, [string, string]>;
   declare diningTables: EntityTable<Row<'diningTables'>, 'id'>;
+  declare tickets: EntityTable<Ticket, 'id'>;
+  declare ticketItems: EntityTable<TicketItem, 'id'>;
+  declare ticketCancels: EntityTable<TicketCancel, 'id'>;
   declare operations: Table<Operation, number>;
 
   constructor(deviceId: string) {
@@ -247,6 +300,12 @@ export class DeviceDatabase extends Dexie {
       operations: 'seq, &opId, entityId, pendingSeq, document.docNo, payload.orderId',
     });
     this.version(3).stores({ diningTables: 'id' });
+    // หนึ่งโต๊ะมีหลายบิลได้ใน R4 `tableId` จึงไม่บังคับให้ไม่ซ้ำ
+    this.version(4).stores({
+      tickets: 'id, tableId',
+      ticketItems: 'id, ticketId',
+      ticketCancels: 'id, ticketId',
+    });
   }
 
   /** บิลในฐานนี้เป็นบิลทดสอบ ใช้ตัดสินเฉพาะสิ่งที่แสดง ห้ามใช้แยกทางคิดเงินหรือบันทึก */
