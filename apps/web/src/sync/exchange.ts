@@ -1,16 +1,35 @@
 import { type PushResult, pushReplySchema, pushResultSchema } from '@pos/core';
 import { fetchJson } from '../platform/index.ts';
 import type { DeviceDatabase } from './database.ts';
-import { type Batch, deleteOldSent, readBatch, saveResults, saveStuck } from './queue.ts';
+import {
+  type Batch,
+  deleteOldSent,
+  type QueueOwner,
+  readBatch,
+  saveResults,
+  saveStuck,
+} from './queue.ts';
 import { applyPull, readPullProgress } from './shop-data.ts';
 import { applyStock, readStockTime } from './stock.ts';
 
 const TIMEOUT_MS = 60_000;
 
 /** ยังไม่สำเร็จ ให้รอแล้วลองใหม่ */
-class NotFinished extends Error {
+export class NotFinished extends Error {
   override name = 'NotFinished';
+  /** รหัสที่เซิร์ฟเวอร์ตอบ ถ้ามี */
+  readonly code: unknown;
+
+  constructor(message: string, { code, ...options }: ErrorOptions & { code?: unknown } = {}) {
+    super(message, options);
+    this.code = code;
+  }
 }
+
+/** เซิร์ฟเวอร์ไม่ให้ส่งในนามเครื่องนี้ ส่งซ้ำก็ได้ผลเดิม */
+export const isRefused = (error: unknown) =>
+  error instanceof NotFinished &&
+  (error.code === 'wrong_device' || error.code === 'device_revoked');
 
 type Reply = {
   results: PushResult[];
@@ -58,7 +77,7 @@ async function pushBatch(
   const code = errorCode(reply.result);
   if ((reply.status === 400 || reply.status === 413) && typeof code === 'string') return null;
   if (code === 'device_revoked') await onRevoked();
-  throw new NotFinished(`push ${reply.status}`);
+  throw new NotFinished(`push ${reply.status}`, { code });
 }
 
 /**
@@ -68,6 +87,7 @@ async function pushBatch(
 export async function pushAll(
   database: DeviceDatabase,
   onRevoked: () => Promise<void>,
+  owner: QueueOwner = 'active',
 ): Promise<number> {
   let lastRev: number | undefined;
   /** งานถึงลำดับนี้ลองแล้วในรอบนี้ แม้ยังอยู่ในคิว */
@@ -77,7 +97,7 @@ export async function pushAll(
   let oneByOneUntil = 0;
   let saveError: unknown;
   for (;;) {
-    const batch = await readBatch(database, triedUntil);
+    const batch = await readBatch(database, triedUntil, owner);
     const first = batch.operations[0];
     if (!first && lastRev !== undefined) break;
     if (first && first.seq <= oneByOneUntil) batch.operations = [first];

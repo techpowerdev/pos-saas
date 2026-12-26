@@ -1,6 +1,12 @@
 import type { ReactNode } from 'react';
 import { Button, Notice } from '../platform/index.ts';
-import { syncNow, useHeldBills, useOpenShift, useSyncStatus } from '../sync/index.ts';
+import {
+  sendPreviousNow,
+  syncNow,
+  useHeldBills,
+  useOpenShift,
+  useSyncStatus,
+} from '../sync/index.ts';
 import { ApiError } from './api.ts';
 import { useTask } from './screen.tsx';
 import { useDeviceDatabase } from './use-device-database.ts';
@@ -9,17 +15,20 @@ import { useDeviceDatabase } from './use-device-database.ts';
 export function UnsentNotice({ children }: { children: ReactNode }) {
   const status = useSyncStatus(useDeviceDatabase().database);
   const { busy, error, run } = useTask();
+  const previous = status?.previous.waiting ?? 0;
+  const waiting = (status?.pending ?? 0) + previous;
   const send = () =>
     run(async () => {
-      if (!(await syncNow())) {
+      const sent = await Promise.all([syncNow(), previous === 0 || sendPreviousNow()]);
+      if (!sent.every(Boolean)) {
         throw new ApiError('offline', 'ยังส่งไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่ ถ้ายังไม่ได้ให้ติดต่อผู้ดูแลระบบ');
       }
     });
-  if (!status?.pending) return null;
+  if (waiting === 0) return null;
   return (
     <>
       <Notice tone="error" icon="cloud">
-        มี {status.pending.toLocaleString('en')} รายการที่ยังไม่ได้ส่ง อยู่ในเครื่องนี้ที่เดียว {children}
+        มี {waiting.toLocaleString('en')} รายการที่ยังไม่ได้ส่ง อยู่ในเครื่องนี้ที่เดียว {children}
       </Notice>
       {error && <Notice tone="error">{error}</Notice>}
       <Button disabled={busy} onClick={send}>
@@ -57,7 +66,7 @@ export const UnsentBeforePairing = () => (
     <HeldNotice />
     <OpenShiftNotice />
     <UnsentNotice>
-      ถ้าจับคู่ใหม่ตอนนี้ รายการเหล่านี้จะยังอยู่ในเครื่อง แต่แอปส่งให้เองไม่ได้อีก ควรส่งให้ครบก่อน
+      ถ้าจับคู่กับร้านเดิม แอปจะส่งต่อให้เจ้าของตรวจเอง ถ้าจับคู่กับร้านอื่นจะส่งไม่ได้อีก ควรส่งให้ครบก่อน
     </UnsentNotice>
   </>
 );

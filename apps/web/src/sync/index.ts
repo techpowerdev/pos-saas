@@ -110,7 +110,7 @@ export {
   type UnsentStock,
   useLocalStock,
 } from './stock.ts';
-export { startSync, syncNow } from './sync-loop.ts';
+export { sendPreviousNow, startSync, syncNow } from './sync-loop.ts';
 export { SyncPill, useOffline } from './sync-pill.tsx';
 export { useBill, useBillLookup, useBills } from './use-bills.ts';
 export { useHeldBills } from './use-held-bills.ts';
