@@ -19,10 +19,13 @@ import { MembershipPage } from './membership-page.tsx';
 import { OperatorPage } from './operator-page.tsx';
 import { useOwnerApproval } from './owner-approval.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
+import { NO_ATTEMPTS } from './pin-attempts.ts';
 import { PracticePage } from './practice-page.tsx';
 import { PrivacyLink } from './privacy-link.tsx';
 import { PromptpayPage } from './promptpay-page.tsx';
 import { QuarantineTab, useQuarantineCount } from './quarantine-tab.tsx';
+import { RecoveryNotices, useRecoveryStatus } from './recovery-notices.tsx';
+import { RecoveryPage } from './recovery-page.tsx';
 import { ReportTab } from './report-tab.tsx';
 import { Screen } from './screen.tsx';
 import { SetupPage } from './setup-page.tsx';
@@ -35,10 +38,17 @@ import { useShopSetup } from './use-shop-setup.ts';
 type OwnShop = { id: string; name: string };
 type View =
   | { name: 'loading' | 'sign-in' | 'create-shop' | 'revoked' }
+  | { name: 'recovery'; on: 'phone' | 'revoked' }
   | { name: 'pair'; dataLost: boolean }
   | { name: 'choose-device'; usesFirstPin: boolean }
   | { name: 'failed'; message: string }
-  | { name: 'owner'; shop: OwnShop; isOperator: boolean; firstTab?: 'devices' }
+  | {
+      name: 'owner';
+      shop: OwnShop;
+      isOperator: boolean;
+      firstTab?: 'devices';
+      recoveredAt?: string | undefined;
+    }
   | { name: 'operator'; shop: OwnShop | null }
   | { name: 'device'; profile: DeviceProfile };
 
@@ -63,7 +73,11 @@ async function findView(justSignedIn: boolean): Promise<View> {
     }
     if (owner?.operator) return { name: 'operator', shop: owner.shop };
     if (owner?.shop) return { name: 'owner', shop: owner.shop, isOperator: false };
-    if (owner) return { name: 'create-shop' };
+    if (owner) {
+      // เข้าใช้ด้วยเบอร์ใหม่ระหว่างรอร้านคืน ต้องไม่ถูกพาไปสมัครร้านใหม่
+      const { mine } = await api.recovery();
+      return mine ? { name: 'recovery', on: 'phone' } : { name: 'create-shop' };
+    }
     return { name: device ? 'revoked' : 'sign-in' };
   } catch (error) {
     return (
@@ -87,14 +101,19 @@ const REFRESH_MS = 60_000;
 export function AccountApp() {
   const [view, setView] = useState<View>({ name: 'loading' });
   const goPair = () => setView({ name: 'pair', dataLost: false });
-  /** `restored` คือเพิ่งเอาเบอร์กลับ จึงเปิดหน้าเครื่องขายให้ตรวจก่อน */
-  const load = useCallback(async (justSignedIn: boolean, restored = false) => {
-    // เปิดหน้าล็อกจากข้อมูลในเครื่องทันที แล้วค่อยปรับตามเซิร์ฟเวอร์
-    const stored = await storedView().catch(() => null);
-    if (stored?.name === 'device') setView(stored);
-    const found = await findView(justSignedIn);
-    setView(restored && found.name === 'owner' ? { ...found, firstTab: 'devices' } : found);
-  }, []);
+  /** `restored` คือเพิ่งเอาเบอร์กลับหรือกู้ร้าน จึงเปิดหน้าเครื่องขายให้ตรวจก่อน */
+  const load = useCallback(
+    async (justSignedIn: boolean, restored = false, recoveredAt?: string) => {
+      // เปิดหน้าล็อกจากข้อมูลในเครื่องทันที แล้วค่อยปรับตามเซิร์ฟเวอร์
+      const stored = await storedView().catch(() => null);
+      if (stored?.name === 'device') setView(stored);
+      const found = await findView(justSignedIn);
+      setView(
+        restored && found.name === 'owner' ? { ...found, firstTab: 'devices', recoveredAt } : found,
+      );
+    },
+    [],
+  );
   const start = useCallback(() => load(false), [load]);
   useEffect(() => {
     start();
@@ -143,7 +162,13 @@ export function AccountApp() {
         </Screen>
       );
     case 'sign-in':
-      return <SignInScreen onDone={(restored) => load(true, restored)} onPair={goPair} />;
+      return (
+        <SignInScreen
+          onDone={(restored) => load(true, restored)}
+          onRecover={() => setView({ name: 'recovery', on: 'phone' })}
+          onPair={goPair}
+        />
+      );
     case 'pair':
       return (
         <PairDevice
@@ -156,12 +181,38 @@ export function AccountApp() {
       return (
         <CreateShopSteps
           onDone={(usesFirstPin) => setView({ name: 'choose-device', usesFirstPin })}
+          onRecover={() => setView({ name: 'recovery', on: 'phone' })}
         />
       );
     case 'choose-device':
       return <ChooseDevice usesFirstPin={view.usesFirstPin} onEnrolled={start} onOther={start} />;
     case 'revoked':
-      return <RevokedDevice onPair={goPair} />;
+      return (
+        <RevokedDevice
+          onPair={goPair}
+          onRecover={() => setView({ name: 'recovery', on: 'revoked' })}
+        />
+      );
+    case 'recovery':
+      return view.on === 'phone' ? (
+        <RecoveryPage
+          key="phone"
+          on="phone"
+          backLabel="ออกจากระบบ"
+          onBack={signOut}
+          onCreateShop={() => setView({ name: 'create-shop' })}
+          onCompleted={(openedAt) => load(true, true, openedAt)}
+        />
+      ) : (
+        <RecoveryPage
+          key="revoked"
+          on="revoked"
+          backLabel="ย้อนกลับ"
+          onBack={start}
+          onSignIn={() => setView({ name: 'sign-in' })}
+          onCompleted={start}
+        />
+      );
     case 'owner':
       return (
         <OwnerPages
@@ -178,6 +229,7 @@ export function AccountApp() {
           online
           signIn={{ method: 'otp', shopId: view.shop.id }}
           firstTab={view.firstTab}
+          recoveredAt={view.recoveredAt}
           exitLabel={view.isOperator ? 'กลับหน้าทีมงาน' : 'ออกจากระบบ'}
           onExit={view.isOperator ? start : signOut}
         />
@@ -213,12 +265,32 @@ export function AccountApp() {
   }
 }
 
-type SignInScreenProps = { onDone: (restored: boolean) => void; onPair: () => void };
+type SignInScreenProps = {
+  onDone: (restored: boolean) => void;
+  /** ยืนยันเบอร์ใหม่แล้ว จะขอร้านคืน */
+  onRecover: () => void;
+  onPair: () => void;
+};
 
-function SignInScreen({ onDone, onPair }: SignInScreenProps) {
+function SignInScreen({ onDone, onRecover, onPair }: SignInScreenProps) {
   /** เบอร์ที่ใส่เพิ่งถูกเปลี่ยนออกจากร้าน ไม่ใช่ขั้นของการสมัครแล้ว */
   const [isRestoring, setIsRestoring] = useState(false);
+  const [isRecovering, setIsRecovering] = useState(false);
   const signIn = <PhoneSignIn onDone={onDone} onRestoring={setIsRestoring} />;
+  if (isRecovering) {
+    return (
+      <Screen
+        title="เบอร์เจ้าของใช้ไม่ได้แล้ว"
+        lead="เข้าใช้ด้วยเบอร์ใหม่ก่อน แล้วขอร้านคืนหรือดูคำขอที่เปิดไว้"
+        onBack={() => setIsRecovering(false)}
+      >
+        <PhoneSignIn
+          label="เบอร์ใหม่ของเจ้าของ"
+          onDone={(restored) => (restored ? onDone(true) : onRecover())}
+        />
+      </Screen>
+    );
+  }
   return (
     <Screen
       {...(isRestoring
@@ -234,6 +306,9 @@ function SignInScreen({ onDone, onPair }: SignInScreenProps) {
         <>
           <PrivacyLink />
           <Button onClick={onPair}>จับคู่เครื่องนี้กับร้าน</Button>
+          <Button variant="plain" onClick={() => setIsRecovering(true)}>
+            เบอร์เจ้าของใช้ไม่ได้แล้ว
+          </Button>
         </>
       )}
     </Screen>
@@ -251,6 +326,8 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
   const [seller, setSeller] = useState<Seller | null>(null);
   /** ล็อกเพื่อให้เจ้าของใส่ PIN แล้วไปหน้าค่าสมาชิกเลย */
   const [isRenewing, setIsRenewing] = useState(false);
+  const [isRecovering, setIsRecovering] = useState(false);
+  const [recoveredAt, setRecoveredAt] = useState<string>();
 
   const refresh = async () => {
     try {
@@ -284,6 +361,7 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
 
   const lock = () => {
     setIsRenewing(false);
+    setRecoveredAt(undefined);
     setSeller(null);
     refresh();
   };
@@ -291,10 +369,31 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
     lock();
     setIsRenewing(true);
   };
+  if (isRecovering) {
+    const owner = profile.staff.find(({ role }) => role === 'owner');
+    return (
+      <RecoveryPage
+        on="device"
+        backLabel="กลับไปหน้าใส่ PIN"
+        onBack={() => setIsRecovering(false)}
+        onCompleted={async (openedAt) => {
+          // PIN ใหม่ต้องใช้บนเครื่องนี้ได้ทันที
+          await refresh();
+          if (owner) {
+            await deviceStore.changeAttempts(owner.id, () => NO_ATTEMPTS).catch(() => {});
+            setRecoveredAt(openedAt);
+            setSeller({ id: owner.id, name: owner.name, role: 'owner', online: true });
+          }
+          setIsRecovering(false);
+        }}
+      />
+    );
+  }
   if (!seller) {
     return (
       <LockScreen
         profile={profile}
+        onRecover={() => setIsRecovering(true)}
         onOpen={(opened) => {
           setSeller(opened);
           // PIN คนขายตรวจในเครื่อง จึงถามเซิร์ฟเวอร์ตามหลังโดยไม่ให้คนขายรอ
@@ -327,7 +426,8 @@ function DeviceApp({ profile, onProfile, onRevoked }: DeviceAppProps) {
         }}
         exitLabel="เปลี่ยนคนขาย"
         onExit={lock}
-        firstTab={isRenewing ? 'membership' : undefined}
+        firstTab={recoveredAt ? 'devices' : isRenewing ? 'membership' : undefined}
+        recoveredAt={recoveredAt}
         onSignInToRenew={lockToRenew}
       />
     );
@@ -442,6 +542,8 @@ type OwnerPagesProps = {
   exitLabel: string;
   onExit: () => void;
   firstTab?: Tab | undefined;
+  /** เวลาเปิดคำขอของร้านที่เพิ่งกู้คืน */
+  recoveredAt?: string | undefined;
   /** กลับไปใส่ PIN ใหม่ตอนต่อเน็ตแล้ว มีเฉพาะเครื่องขาย */
   onSignInToRenew?: () => void;
 };
@@ -469,6 +571,7 @@ function OwnerPages(props: OwnerPagesProps) {
   const [catalogStart, setCatalogStart] = useState<CatalogStart | undefined>();
   const { leave, onLeaveStateChange, leaveDialog } = useLeaveGuard();
   const { count, setCount } = useQuarantineCount(online);
+  const { status: recovery, setStatus: setRecovery } = useRecoveryStatus();
   const tabs: [Tab, string][] = [
     ...(isNew ? [['start', 'เริ่มต้น'] satisfies [Tab, string]] : []),
     // เครื่องของเจ้าของที่ไม่ได้จับคู่ไม่มีฐานข้อมูลให้ขาย
@@ -517,6 +620,7 @@ function OwnerPages(props: OwnerPagesProps) {
           {!online && tab === 'sale' && (
             <Notice icon="cloud">ตอนนี้ไม่มีเน็ต จัดการเครื่องและพนักงานได้เมื่อต่อเน็ตแล้วใส่ PIN อีกครั้ง</Notice>
           )}
+          {recovery && <RecoveryNotices notices={recovery.notices} onChange={setRecovery} />}
           <Tabs
             label="เมนูเจ้าของ"
             tabs={tabs}
@@ -573,7 +677,12 @@ function OwnerPages(props: OwnerPagesProps) {
       )}
       {tab === 'report' && <ReportTab onEnded={onEnded} />}
       {tab === 'devices' && (
-        <DevicesPage currentDeviceId={currentDeviceId} onEnded={onEnded} onEnrolled={onEnded} />
+        <DevicesPage
+          currentDeviceId={currentDeviceId}
+          onEnded={onEnded}
+          onEnrolled={onEnded}
+          recoveredAt={props.recoveredAt}
+        />
       )}
       {tab === 'staff' && <StaffPage onEnded={onEnded} onChanged={onStaffChanged} />}
       {tab === 'promptpay' && <PromptpayPage onEnded={onEnded} />}

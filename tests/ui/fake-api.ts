@@ -56,6 +56,7 @@ import {
 import type { BrowserContext, Route } from 'playwright';
 import { FakeLegal } from './fake-legal.ts';
 import { FakeMembership } from './fake-membership.ts';
+import { FakeRecovery } from './fake-recovery.ts';
 import { salesExport } from './sales-export.ts';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -137,6 +138,7 @@ export class FakeApi {
     new Date(Date.parse(this.phoneChangedAt ?? '') + 7 * 86_400_000).toISOString();
   readonly membership = new FakeMembership(id(90), () => this.shopName);
   readonly legal = new FakeLegal();
+  readonly recovery = new FakeRecovery(smsCode);
   auditLogs: AuditLog[] = [];
   /** ตัวกรองของคำขอประวัติล่าสุด */
   auditQuery: Record<string, string> = {};
@@ -166,7 +168,8 @@ export class FakeApi {
     if (url.pathname.startsWith('/v1/sync/')) {
       this.syncCalls.push(path);
       if (!this.overrides.has(path)) return this.answerSync(route, path, url.searchParams);
-    } else this.calls.push(path);
+      // แอปถามเองทุกนาทีเหมือนการซิงก์
+    } else if (path !== 'GET /v1/recoveries/current') this.calls.push(path);
     const { status = 200, json } =
       this.overrides.get(path) ??
       (await this.handle({
@@ -716,6 +719,18 @@ export class FakeApi {
     this.phoneChangedAt = this.now();
   }
 
+  private handleRecovery({ path, body }: Call): Reply | null {
+    const reply = this.recovery.handle(path, body, this.me.owner);
+    const { completed } = this.recovery;
+    if (completed && path === 'POST /v1/recoveries/complete') {
+      this.staff = this.staff.map((person) =>
+        person.role === 'owner' ? { ...person, pin: completed.pin } : person,
+      );
+      this.signInAs('otp');
+    }
+    return reply;
+  }
+
   private async handle({ path, query, body }: Call): Promise<Reply> {
     const ok: Reply = { json: { status: 'ok' } };
     const find = () => this.staff.find((person) => path.endsWith(person.id));
@@ -785,6 +800,8 @@ export class FakeApi {
           ? FakeApi.refuse(400, 'code_wrong', 'รหัสไม่ถูกต้องหรือหมดอายุ')
           : this.enrollDevice();
     }
+    const recoveryReply = this.handleRecovery({ path, query, body });
+    if (recoveryReply) return recoveryReply;
     const stockReply = this.handleStock({ path, query, body });
     if (stockReply) return stockReply;
     if (!this.me.owner) return FakeApi.refuse(401, 'owner_required', 'กรุณาเข้าใช้ใหม่');

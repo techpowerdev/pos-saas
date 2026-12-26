@@ -339,6 +339,10 @@
   gap: 10px;
 }
 
+.check {
+  color: var(--bad);
+}
+
 .code {
   font-size: 3rem;
   font-weight: 700;

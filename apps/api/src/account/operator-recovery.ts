@@ -108,6 +108,7 @@ export function registerOperatorRecoveries(app: FastifyInstance, deps: AccountDe
     const { objectedAt } = recovery;
     return {
       ...summary,
+      isChecked: recovery.checkedAt !== null,
       attemptsLeft: Math.max(0, MAX_CHECKS - recovery.attempts),
       device: await readDevice(recovery),
       currentPhone,

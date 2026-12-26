@@ -3,7 +3,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button, Card, Dialog, Notice, TextField } from '../platform/index.ts';
 import styles from './account.module.css';
 import { api } from './api.ts';
+import { momentText } from './membership-text.ts';
 import { useOwnerTask } from './owner-task.tsx';
+import { needsCheck } from './recovery-text.ts';
 import { Form } from './screen.tsx';
 import { clockText, lastSeenText, pendingText } from './texts.ts';
 import { UnsentBeforePairing } from './unsent-notice.tsx';
@@ -18,9 +20,12 @@ type DevicesPageProps = {
   currentDeviceId: string | null;
   onEnded: () => void;
   onEnrolled: () => void;
+  /** เวลาเปิดคำขอของร้านที่เพิ่งกู้คืน เครื่องที่จับคู่ช่วงนั้นต้องตรวจก่อน */
+  recoveredAt?: string | undefined;
 };
 
-export function DevicesPage({ currentDeviceId, onEnded, onEnrolled }: DevicesPageProps) {
+export function DevicesPage(props: DevicesPageProps) {
+  const { currentDeviceId, onEnded, onEnrolled, recoveredAt } = props;
   const [registers, setRegisters] = useState<Register[] | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
   const [name, setName] = useState('');
@@ -39,19 +44,37 @@ export function DevicesPage({ currentDeviceId, onEnded, onEnrolled }: DevicesPag
       setOpen({ type: 'code', register, code, expiresAt: expiresAt });
     });
 
+  const isSuspect = ({ device }: Register) =>
+    recoveredAt !== undefined && needsCheck(device, recoveredAt);
+  const ordered =
+    registers && [...registers].sort((a, b) => Number(isSuspect(b)) - Number(isSuspect(a)));
+
   return (
     <>
       <h1>เครื่องขาย</h1>
       <p className={styles.lead}>จุดคิดเงินหนึ่งจุดใช้ได้ทีละหนึ่งเครื่อง</p>
       {error && <Notice tone="error">{error}</Notice>}
       {currentDeviceId === null && <UnsentBeforePairing />}
-      {registers?.map((register) => {
+      {recoveredAt && registers && (
+        <Notice icon="ok">
+          <strong>ได้ร้านคืนแล้ว</strong>{' '}
+          {registers.some(isSuspect)
+            ? 'ตรวจเครื่องที่ขึ้นว่า “ตรวจเครื่องนี้” ถ้าไม่ใช่ของร้าน ให้ถอดเครื่อง'
+            : 'ไม่มีเครื่องที่จับคู่ใหม่ในช่วงที่เบอร์หาย'}
+        </Notice>
+      )}
+      {ordered?.map((register) => {
         const { device } = register;
         return (
           <Card key={register.id}>
             <div className={styles.item}>
               <div>
                 <h2>{register.name}</h2>
+                {device && isSuspect(register) && (
+                  <strong className={styles.check}>
+                    ตรวจเครื่องนี้ จับคู่เมื่อ {momentText(device.enrolledAt)}
+                  </strong>
+                )}
                 {device ? (
                   <p className={styles.detail}>
                     {device.label}

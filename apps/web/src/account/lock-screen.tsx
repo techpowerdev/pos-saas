@@ -8,6 +8,7 @@ import { useNewPin } from './new-pin.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
 import { NO_ATTEMPTS } from './pin-attempts.ts';
 import { PinEntry, usePinEntry } from './pin-entry.tsx';
+import { RecoveryNotices, useRecoveryStatus } from './recovery-notices.tsx';
 import { Form, useTask } from './screen.tsx';
 import { ROLE_NAMES, WRONG_PIN_TEXT } from './texts.ts';
 import { unlock } from './unlock.ts';
@@ -20,10 +21,14 @@ type LockScreenProps = {
   onOpen: (seller: Seller) => void;
   onRevoked: () => void;
   onProfileChange: () => void;
+  onRecover: () => void;
 };
 
 /** ใครกำลังขาย และใส่ PIN ใช้ได้ตอนไม่มีเน็ต */
-export function LockScreen({ profile, onOpen, onRevoked, onProfileChange }: LockScreenProps) {
+export function LockScreen(props: LockScreenProps) {
+  const { profile, onOpen, onRevoked, onProfileChange, onRecover } = props;
+  const { status: recovery, setStatus: setRecovery } = useRecoveryStatus();
+  const [isObjecting, setIsObjecting] = useState(false);
   const { staff, shop, register } = profile;
   const [selectedId, setSelectedId] = useState(staff[0]?.id);
   const [forgot, setForgot] = useState(false);
@@ -51,7 +56,7 @@ export function LockScreen({ profile, onOpen, onRevoked, onProfileChange }: Lock
   };
   const entry = usePinEntry({
     person,
-    keyboard: !forgot,
+    keyboard: !forgot && !isObjecting,
     onPin: async (pin) => (person ? check(person, pin) : null),
   });
 
@@ -63,6 +68,17 @@ export function LockScreen({ profile, onOpen, onRevoked, onProfileChange }: Lock
         <p>{register.name}</p>
       </header>
       <section className={styles.lockPad}>
+        {recovery && (
+          <RecoveryNotices
+            notices={recovery.notices}
+            onChange={setRecovery}
+            onOpenChange={setIsObjecting}
+            endsSignIn
+          />
+        )}
+        {recovery?.mine && recovery.mine.status !== 'rejected' && (
+          <Button onClick={onRecover}>ดูคำขอกู้ร้านของเครื่องนี้</Button>
+        )}
         <h2>ใครกำลังขาย</h2>
         <div className={styles.people}>
           {staff.map((item) => (
@@ -90,6 +106,7 @@ export function LockScreen({ profile, onOpen, onRevoked, onProfileChange }: Lock
       {forgot && (
         <ForgotPin
           person={person}
+          onRecover={onRecover}
           onClose={() => {
             setForgot(false);
             api.endOwner();
@@ -105,9 +122,14 @@ export function LockScreen({ profile, onOpen, onRevoked, onProfileChange }: Lock
   );
 }
 
-type ForgotPinProps = { person: StaffWithPin; onClose: () => void; onChanged: () => void };
+type ForgotPinProps = {
+  person: StaffWithPin;
+  onClose: () => void;
+  onChanged: () => void;
+  onRecover: () => void;
+};
 
-function ForgotPin({ person, onClose, onChanged }: ForgotPinProps) {
+function ForgotPin({ person, onClose, onChanged, onRecover }: ForgotPinProps) {
   const [step, setStep] = useState<'phone' | 'pin' | 'done'>('phone');
   const newPin = useNewPin('owner');
   const { busy, error, run } = useTask();
@@ -124,7 +146,10 @@ function ForgotPin({ person, onClose, onChanged }: ForgotPinProps) {
       {step === 'phone' && (
         <>
           <p>ยืนยันด้วยเบอร์โทรที่ใช้สมัครร้าน</p>
-          <PhoneSignIn setsPinNext onDone={() => setStep('pin')} />
+          <PhoneSignIn setsPinNext endsIfClosed onDone={() => setStep('pin')} />
+          <Button variant="plain" onClick={onRecover}>
+            เบอร์เจ้าของใช้ไม่ได้แล้ว
+          </Button>
         </>
       )}
       {step === 'pin' && (

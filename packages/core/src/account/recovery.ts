@@ -21,6 +21,9 @@ export const completeRecoverySchema = z.strictObject({
   proof: openRecoverySchema.optional(),
 });
 
+/** เวลาที่เปิดคำขอ ใช้เลือกเครื่องที่เจ้าของควรตรวจ */
+export const recoveryCompletedSchema = z.object({ openedAt: moment });
+
 /** สิ่งที่คนในร้านเห็น */
 export const recoveryNoticeSchema = z.object({
   id,
@@ -62,6 +65,8 @@ export const operatorRecoverySchema = z.object({
 });
 export const operatorRecoveriesSchema = z.object({ recoveries: z.array(operatorRecoverySchema) });
 export const operatorRecoveryDetailSchema = operatorRecoverySchema.extend({
+  /** ผู้ขอผ่านการตรวจแล้ว แยกจากสถานะ เพราะมีคนคัดค้านก่อนตรวจได้ */
+  isChecked: z.boolean(),
   attemptsLeft: z.number().int(),
   device: z
     .object({ label: z.string(), enrolledAt: moment, revokedAt: moment.nullable() })
@@ -97,6 +102,8 @@ export const checkRecoverySchema = z.strictObject({
     .pipe(z.string().regex(/^[0-9]{8}$/, 'ใส่ตัวเลข 8 หลัก')),
   ...seen,
 });
+/** rejected = ผู้คัดค้านเป็นเจ้าของ คำขอจึงจบ */
+export const settledRecoverySchema = z.object({ status: z.enum(['rejected', 'continued']) });
 export const rejectRecoverySchema = z.strictObject({ reason });
 
 /** passed = ผู้คัดค้านผ่านการเทียบหน้ากับบัตร ระบบเทียบชื่อแล้วตัดสินเอง */
@@ -110,4 +117,7 @@ export type RecoveryStatus = z.infer<typeof recoveryStatusSchema>;
 export type OperatorRecovery = z.infer<typeof operatorRecoverySchema>;
 export type OperatorRecoveryDetail = z.infer<typeof operatorRecoveryDetailSchema>;
 export type LinkRecovery = z.infer<typeof linkRecoverySchema>;
+export type CheckRecovery = z.infer<typeof checkRecoverySchema>;
+export type OpenRecovery = z.infer<typeof openRecoverySchema>;
+export type CompleteRecovery = z.infer<typeof completeRecoverySchema>;
 export type SettleObjection = z.infer<typeof settleObjectionSchema>;

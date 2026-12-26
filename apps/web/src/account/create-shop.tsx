@@ -36,10 +36,12 @@ const LEGAL_CODES = ['legal_changed', 'signup_closed'];
 type CreateShopStepsProps = {
   /** usesFirstPin คือร้านถูกสร้างจากการกดครั้งก่อน และ PIN ที่กรอกล่าสุดไม่ได้ใช้ */
   onDone: (usesFirstPin: boolean) => void;
+  /** เคยมีร้านแล้ว แต่เบอร์เดิมใช้ไม่ได้ */
+  onRecover: () => void;
 };
 
 /** ขั้นที่ 2 ถึง 4 ของการสมัคร ข้อมูลส่งครั้งเดียวตอนจบ */
-export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
+export function CreateShopSteps({ onDone, onRecover }: CreateShopStepsProps) {
   const [step, setStep] = useState(2);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -112,6 +114,9 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
             <p className={styles.soon}>อาหารนั่งโต๊ะ: เร็ว ๆ นี้</p>
           </fieldset>
         </Form>
+        <Button variant="plain" onClick={onRecover}>
+          มีร้านอยู่แล้ว แต่เบอร์เดิมใช้ไม่ได้
+        </Button>
       </Screen>
     );
   }
