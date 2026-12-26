@@ -108,3 +108,10 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | ADR | [กะเป็นของเครื่อง](adr/shift-report/B5-01-shift-per-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [คิดยอดที่ควรมีในเครื่อง](adr/shift-report/D2-01-expected-cash-on-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [เซิร์ฟเวอร์คิด VAT ของใบคืน](adr/shift-report/D3-01-refund-vat-on-server.md) | ใช้อยู่ |
+
+## ร้านอาหาร (restaurant)
+
+| ชนิด | เรื่อง | สถานะ |
+|---|---|---|
+| spec | [R1 โต๊ะและบิลเปิดค้าง](specs/restaurant/R1-tables.md) | รอเจ้าของโปรเจกต์อนุมัติแผน |
+| ADR | [ข้อมูลบิลของโต๊ะ](adr/restaurant/R1-01-ticket-data.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
