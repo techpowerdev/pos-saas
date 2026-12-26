@@ -4,6 +4,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { type AccountOptions, logSms, registerAccount, type SendSms } from './account/index.ts';
 import { registerCatalog } from './catalog/index.ts';
 import {
+  isLocalOrigin,
   loggerOptions,
   registerErrorHandlers,
   registerHealthRoutes,
@@ -13,7 +14,7 @@ import {
 import { registerReports } from './shift-report/index.ts';
 import { registerSync } from './sync/index.ts';
 
-type AppOptions = Omit<AccountOptions, 'sendSms'> & {
+type AppOptions = Omit<AccountOptions, 'sendSms' | 'signupNeedsLegal'> & {
   /** ถ้าไม่ระบุจะใช้ตัวส่งจำลองที่พิมพ์ออก log */
   sendSms?: SendSms | undefined;
   appOrigin: string;
@@ -51,7 +52,11 @@ export function createApp(options: AppOptions): FastifyInstance {
   registerErrorHandlers(app);
   registerSecurity(app, appOrigin);
   registerHealthRoutes(app, [account.database, account.auth, account.billing]);
-  registerAccount(app, { ...account, sendSms: sendSms ?? logSms(app.log) });
+  registerAccount(app, {
+    ...account,
+    sendSms: sendSms ?? logSms(app.log),
+    signupNeedsLegal: !isLocalOrigin(appOrigin),
+  });
   registerSync(app, account.database);
   registerCatalog(app, account.database);
   registerReports(app, account.database);

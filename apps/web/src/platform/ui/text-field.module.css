@@ -38,6 +38,16 @@
   font-size: var(--text-lg);
 }
 
+.area {
+  flex: 1;
+  min-width: 0;
+  padding: 14px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  resize: vertical;
+}
+
 .box:has(:disabled) {
   border-color: var(--line);
   background: var(--ground);

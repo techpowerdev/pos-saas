@@ -1,0 +1,36 @@
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.box {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 56px;
+  padding: 14px;
+  border: 1.5px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  cursor: pointer;
+}
+
+.box > input {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  accent-color: var(--brand);
+  cursor: inherit;
+}
+
+.field[data-invalid] .box {
+  border: 2px solid var(--bad);
+}
+
+.error {
+  color: var(--bad);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}

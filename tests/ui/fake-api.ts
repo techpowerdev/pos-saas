@@ -49,6 +49,7 @@ import {
   vatSchema,
 } from '@pos/core';
 import type { BrowserContext, Route } from 'playwright';
+import { FakeLegal } from './fake-legal.ts';
 import { FakeMembership } from './fake-membership.ts';
 import { salesExport } from './sales-export.ts';
 
@@ -120,6 +121,7 @@ export class FakeApi {
     taxId: null,
   };
   readonly membership = new FakeMembership(id(90), () => this.shopName);
+  readonly legal = new FakeLegal();
   auditLogs: AuditLog[] = [];
   /** ตัวกรองของคำขอประวัติล่าสุด */
   auditQuery: Record<string, string> = {};
@@ -688,7 +690,11 @@ export class FakeApi {
       case 'POST /v1/auth/logout':
         this.me.owner = null;
         return ok;
-      case 'POST /v1/shops':
+      case 'GET /v1/legal':
+        return { json: this.legal.status() };
+      case 'POST /v1/shops': {
+        const refused = this.legal.accept(body.legalEdition);
+        if (refused) return refused;
         this.shopName = String(body.name);
         this.createTaxProfile(body.vat);
         this.staff = [
@@ -696,6 +702,7 @@ export class FakeApi {
         ];
         this.signInAs('otp');
         return { status: 201, json: { id: id(90), name: this.shopName } };
+      }
       case 'POST /v1/devices/enroll':
         if (this.me.device?.status === 'active') {
           return FakeApi.refuse(409, 'device_enrolled', 'เครื่องนี้จับคู่อยู่แล้ว');
@@ -707,6 +714,8 @@ export class FakeApi {
     const stockReply = this.handleStock({ path, query, body });
     if (stockReply) return stockReply;
     if (!this.me.owner) return FakeApi.refuse(401, 'owner_required', 'กรุณาเข้าใช้ใหม่');
+    const legalReply = this.legal.handle(path, body, this.membership.isOperator);
+    if (legalReply) return legalReply;
     const membershipReply = this.membership.handle(path, query, body);
     if (membershipReply) return membershipReply;
     const catalogReply = this.handleCatalog({ path, query, body });

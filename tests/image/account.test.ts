@@ -890,6 +890,20 @@ describe('ใครเรียก API ไหนได้', () => {
     'POST /v1/shop/membership/notices/:id/cancel': (shop) => [
       `/v1/shop/membership/notices/${shop.noticeId}/cancel`,
     ],
+    'GET /v1/legal': () => ['/v1/legal'],
+    'GET /v1/shop/legal': (shop) => [`/v1/shop/legal?shop_id=${shop.shopId}`],
+    'GET /v1/operator/legal-editions': () => ['/v1/operator/legal-editions'],
+    // เลขฉบับที่ไม่มีจริง จึงไม่ประกาศลงฐานข้อมูลที่ไฟล์ทดสอบอื่นใช้ร่วม
+    'POST /v1/operator/legal-editions': () => [
+      '/v1/operator/legal-editions',
+      {
+        lastEdition: 999,
+        effectiveOn: tomorrow(),
+        terms: 'สมมติ',
+        dataProcessing: 'สมมติ',
+        privacy: 'สมมติ',
+      },
+    ],
     'GET /v1/operator/memberships': () => ['/v1/operator/memberships'],
     'GET /v1/operator/shops/:shopId': (shop) => [`/v1/operator/shops/${shop.shopId}`],
     'POST /v1/operator/shops/:shopId/notices/:id/confirm': (shop) => [

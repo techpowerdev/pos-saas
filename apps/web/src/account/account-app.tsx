@@ -20,6 +20,7 @@ import { OperatorPage } from './operator-page.tsx';
 import { useOwnerApproval } from './owner-approval.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
 import { PracticePage } from './practice-page.tsx';
+import { PrivacyLink } from './privacy-link.tsx';
 import { PromptpayPage } from './promptpay-page.tsx';
 import { QuarantineTab, useQuarantineCount } from './quarantine-tab.tsx';
 import { ReportTab } from './report-tab.tsx';
@@ -147,6 +148,7 @@ export function AccountApp() {
           lead="เราจะส่งรหัส 6 ตัวทาง SMS ใช้ได้ทั้งสมัครใหม่และเข้าร้านเดิม ไม่ต้องตั้งรหัสผ่าน"
         >
           <PhoneSignIn onDone={() => load(true)} />
+          <PrivacyLink />
           <Button onClick={goPair}>จับคู่เครื่องนี้กับร้าน</Button>
         </Screen>
       );

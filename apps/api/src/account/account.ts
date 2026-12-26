@@ -3,6 +3,7 @@ import type { AuthDatabase, BillingDatabase, Database } from '../platform/index.
 import { registerAuditLogs } from './audit-logs.ts';
 import { registerDevices } from './devices.ts';
 import { registerAccess } from './identity.ts';
+import { registerLegal } from './legal.ts';
 import { type MembershipOffer, registerMembership } from './membership.ts';
 import { registerOperator } from './operator.ts';
 import { registerPromptpay } from './promptpay.ts';
@@ -28,6 +29,8 @@ export type AccountOptions = {
   trialDays: number;
   /** `null` คือยังไม่เปิดรับจ่ายในแอป */
   membershipOffer: MembershipOffer | null;
+  /** ต้องประกาศข้อตกลงก่อนจึงรับสมัคร */
+  signupNeedsLegal: boolean;
 };
 
 export type AccountDeps = Omit<AccountOptions, 'authSecret'> & {
@@ -51,4 +54,5 @@ export function registerAccount(app: FastifyInstance, options: AccountOptions): 
   registerAuditLogs(app, deps);
   registerMembership(app, deps);
   registerOperator(app, deps);
+  registerLegal(app, deps);
 }
