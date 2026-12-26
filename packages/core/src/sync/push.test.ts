@@ -8,6 +8,7 @@ import {
   pushRequestSchema,
   type RefundCreate,
   refundCreateSchema,
+  ticketCancelSchema,
 } from './push.ts';
 
 const id = (n: number) => `01900000-0000-7000-8000-${n.toString().padStart(12, '0')}`;
@@ -117,6 +118,9 @@ describe('เนื้อหาบิล', () => {
       table: { id: id(8), name: 'โต๊ะ 5' },
     };
     expect(orderCreateSchema.parse(atTable)).toEqual(atTable);
+    const ticketItems = [{ itemId: id(9), qtyMilli: 1000 }];
+    expect(orderCreateSchema.parse({ ...atTable, ticketItems }).ticketItems).toEqual(ticketItems);
+    expect(orderCreateSchema.safeParse({ ...order, ticketItems }).success).toBe(false);
     for (const wrong of [
       { channel: 'counter' },
       { queueNo: '12' },
@@ -124,6 +128,9 @@ describe('เนื้อหาบิล', () => {
       { table: { id: id(8) } },
       { table: { id: id(8), name: '' } },
       { table: { id: id(8), name: 'โต๊ะ 5', zone: 'สวน' } },
+      { ticketItems: [] },
+      { ticketItems: [{ itemId: id(9), qtyMilli: 0 }] },
+      { ticketItems: Array(2).fill({ itemId: id(9), qtyMilli: 1000 }) },
     ]) {
       const result = orderCreateSchema.safeParse({ ...atTable, ...wrong });
       expect(result.success, JSON.stringify(wrong)).toBe(false);
@@ -172,6 +179,30 @@ describe('เงินเข้า-ออก', () => {
   ])('ไม่รับเมื่อ%s', (_name, overrides) => {
     expect(cashMoveSchema.safeParse({ ...move, ...overrides }).success).toBe(false);
   });
+});
+
+it('ยกเลิกทั้งโต๊ะได้หลายรายการ แต่ถ้าไม่ใช่ทั้งโต๊ะได้ทีละรายการ', () => {
+  const [first, second] = [1, 2].map((n) => ({
+    id: id(n),
+    itemId: id(n + 10),
+    name: 'ลาเต้',
+    unitName: 'แก้ว',
+    qtyMilli: 1000,
+  }));
+  const isValid = (isWholeTicket: boolean, items: unknown[]) =>
+    ticketCancelSchema.safeParse({
+      tableName: 'โต๊ะ 5',
+      cancelledBy: id(3),
+      reason: 'out_of_stock',
+      totalSatang: 6000,
+      isWholeTicket,
+      items,
+    }).success;
+  expect(isValid(true, [first, second])).toBe(true);
+  expect(isValid(false, [first])).toBe(true);
+  expect(isValid(false, [first, second])).toBe(false);
+  expect(isValid(true, [first, first])).toBe(false);
+  expect(isValid(true, [])).toBe(false);
 });
 
 describe('ใบคืนเงิน', () => {

@@ -49,6 +49,10 @@ const kinds = [
   'subscriptionPayment',
   'subscriptionNotice',
   'diningTable',
+  'ticket',
+  'ticketRound',
+  'ticketItem',
+  'ticketCancel',
 ] as const;
 
 /** รหัสคงที่ของข้อมูลในร้าน เช่น idOf(cafe, 'product') */
@@ -448,5 +452,57 @@ export async function seedDiningTable(tx: ShopTransaction, shop: FixtureShop): P
     shop_id: idOf(shop, 'shop'),
     branch_id: idOf(shop, 'branch'),
     name: 'โต๊ะ 1',
+  });
+}
+
+/** โต๊ะที่คิดเงินบิลตัวอย่างไปแล้ว แยกจาก seedShop ด้วยเหตุผลเดียวกับโต๊ะ */
+export async function seedTicket(tx: ShopTransaction, shop: FixtureShop): Promise<void> {
+  const shopId = idOf(shop, 'shop');
+  const staff = idOf(shop, 'cashier');
+  const deviceId = idOf(shop, 'device');
+  const ticket = idOf(shop, 'ticket');
+  const item = idOf(shop, 'ticketItem');
+  const at = new Date();
+  await insert(tx, 'pos.ticket_revs', { shop_id: shopId, last_rev: 1 });
+  await insert(tx, 'pos.tickets', {
+    shop_id: shopId,
+    id: ticket,
+    table_id: idOf(shop, 'diningTable'),
+    table_name: 'โต๊ะ 1',
+    opened_by: staff,
+    opened_at: at,
+    is_open: false,
+    rev: 1,
+  });
+  await insert(tx, 'pos.ticket_items', {
+    shop_id: shopId,
+    id: item,
+    ticket_id: ticket,
+    round_id: idOf(shop, 'ticketRound'),
+    position: 0,
+    device_id: deviceId,
+    ordered_by: staff,
+    ordered_at: at,
+    qty_milli: 2000,
+    line: {},
+    rev: 1,
+  });
+  await insert(tx, 'pos.ticket_cancels', {
+    shop_id: shopId,
+    id: idOf(shop, 'ticketCancel'),
+    item_id: item,
+    qty_milli: 1000,
+    reason: 'out_of_stock',
+    device_id: deviceId,
+    cancelled_by: staff,
+    cancelled_at: at,
+    rev: 1,
+  });
+  await insert(tx, 'pos.ticket_settlements', {
+    shop_id: shopId,
+    order_id: idOf(shop, 'order'),
+    item_id: item,
+    qty_milli: 1000,
+    rev: 1,
   });
 }

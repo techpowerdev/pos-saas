@@ -755,6 +755,7 @@ describe('ใครเรียก API ไหนได้', () => {
     categoryId: string;
     modifierGroupId: string;
     tableId: string;
+    ticketId: string;
     quarantineId: string;
     noticeId: string;
     paymentId: string;
@@ -790,6 +791,35 @@ describe('ใครเรียก API ไหนได้', () => {
          VALUES ($1, $2, '{}', 'device_revoked')`,
         [shop.shopId, quarantineId, deviceId],
       );
+      const ticketId = randomUUID();
+      const line = { productId, name: 'สินค้าลับ', sellBy: 'piece', unitName: 'ชิ้น', modifiers: [] };
+      const price = { modifiersSatang: 0, unitPriceSatang: 100, taxCategory: 'vat' };
+      await device.post('/v1/sync/push', {
+        deviceId,
+        pendingCount: 1,
+        operations: [
+          {
+            opId: randomUUID(),
+            seq: 2,
+            type: 'ticket.order',
+            entityId: ticketId,
+            occurredAt: new Date().toISOString(),
+            payload: {
+              table: { id: tableId, name: 'โต๊ะลับ' },
+              openedBy: shop.ownerId,
+              openedAt: new Date().toISOString(),
+              orderedBy: shop.ownerId,
+              items: [
+                {
+                  id: randomUUID(),
+                  qtyMilli: 1000,
+                  line: { ...line, ...price, trackStock: false },
+                },
+              ],
+            },
+          },
+        ],
+      });
       const noticeId = randomUUID();
       const paymentId = randomUUID();
       await shop.owner.post(
@@ -809,7 +839,7 @@ describe('ใครเรียก API ไหนได้', () => {
          VALUES ($1, $2, $3, $4, $5, now(), 0)`,
         [shop.shopId, shiftId, shop.registerId, deviceId, shop.ownerId],
       );
-      const items = { categoryId, productId, modifierGroupId, tableId, quarantineId };
+      const items = { categoryId, productId, modifierGroupId, tableId, ticketId, quarantineId };
       const ids = { deviceId, ...items, noticeId, paymentId, shiftId };
       return { ...shop, ...ids, device, cashierId: body.id as string };
     };
@@ -1069,6 +1099,12 @@ describe('ใครเรียก API ไหนได้', () => {
       { rev: 1, name: 'ถูกแก้', zone: null },
     ],
     'PUT /v1/tables/order': (shop) => ['/v1/tables/order', { ids: [shop.tableId] }],
+    'GET /v1/tickets': (shop) => [`/v1/tickets?since=0&shop_id=${shop.shopId}`],
+    'POST /v1/tickets/:id/claim': (shop) => [
+      `/v1/tickets/${shop.ticketId}/claim`,
+      { since: 0, staffId: shop.ownerId, takeOver: null },
+    ],
+    'DELETE /v1/tickets/:id/claim': (shop) => [`/v1/tickets/${shop.ticketId}/claim`],
   };
   // Fastify เพิ่ม HEAD ให้ทุก GET และใช้ตัวตรวจสิทธิ์เดียวกัน
   const routes = () => app.apiRoutes.filter((route) => route.method !== 'HEAD');
@@ -1095,6 +1131,9 @@ describe('ใครเรียก API ไหนได้', () => {
             'categories',
             'product_barcodes',
             'dining_tables',
+            'tickets',
+            'ticket_items',
+            'ticket_revs',
             'stock_movements',
             'subscription_notices',
             'subscription_payments',
@@ -1116,6 +1155,7 @@ describe('ใครเรียก API ไหนได้', () => {
       other.categoryId,
       other.modifierGroupId,
       other.tableId,
+      other.ticketId,
       other.paymentId,
       other.shiftId,
       other.quarantineId,

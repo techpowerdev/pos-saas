@@ -15,6 +15,7 @@ const ACCEPTABLE_CODES: readonly SyncErrorCode[] = [
   'wrong_time',
   'vat_rate_mismatch',
   'approval_required',
+  'ticket_already_paid',
 ];
 
 /** เรื่องที่ข้ามเมื่อเจ้าของรับงานที่ติดเรื่องนี้ ว่างคือรับเองไม่ได้ */

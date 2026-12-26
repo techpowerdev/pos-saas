@@ -158,11 +158,17 @@ function tableUpdate(before: Details, after: Details): string {
 /** ประวัติอาจมีเหตุผลจากแอปรุ่นที่ใหม่กว่า */
 const TICKET_CANCEL_TEXTS: Record<string, string> = TICKET_CANCEL_NAMES;
 
+/** อีกเครื่องทำไปก่อน การยกเลิกครั้งนี้จึงไม่มีผลหรือมีผลบางส่วน */
+const ALREADY_DONE_TEXTS: Record<string, string | undefined> = {
+  paid: ' (คิดเงินไปก่อนแล้ว ถ้ายกเลิกจริงต้องคืนเงินลูกค้า)',
+  cancelled: ' (มีการยกเลิกไปก่อนแล้ว)',
+};
+
 /** ยกเลิกสิ่งที่สั่งเข้าโต๊ะแล้ว ยอดคือที่ไม่ได้เก็บเงิน */
 const ticketCancel =
   (what: (after: Details) => string) =>
   (_: Details, after: Details): EntryText => ({
-    what: `${text(after, 'tableName')} ${what(after)} เหตุผล: ${TICKET_CANCEL_TEXTS[text(after, 'reason')] ?? 'อื่น ๆ'}`,
+    what: `${text(after, 'tableName')} ${what(after)} เหตุผล: ${TICKET_CANCEL_TEXTS[text(after, 'reason')] ?? 'อื่น ๆ'}${ALREADY_DONE_TEXTS[text(after, 'alreadyDone')] ?? ''}`,
     amountSatang: number(after, 'totalSatang'),
   });
 
@@ -378,6 +384,10 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
       `ยกเลิก ${text(after, 'itemName')} ${formatQuantity(number(after, 'qtyMilli') ?? 0)} ${text(after, 'unitName')}`,
   ),
   'ticket.cancel': ticketCancel((after) => `ยกเลิกทั้งโต๊ะ ${number(after, 'itemCount') ?? 0} รายการ`),
+  'ticket.take_over': (before, after) => ({
+    what: `คิดเงิน ${text(after, 'tableName')} แทน ${text(before, 'staffName')} ที่ ${text(before, 'registerName')}`,
+    amountSatang: undefined,
+  }),
   'quarantine.accept': (_, after) => ({
     what: `รับ${quarantinedItem(after)} ที่ระบบตรวจไม่ผ่าน ${quarantineResult(after)}`,
     amountSatang: number(after, 'totalSatang'),

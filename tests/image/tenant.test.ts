@@ -16,6 +16,7 @@ import {
   seedBilling,
   seedDiningTable,
   seedShop,
+  seedTicket,
 } from '../fixtures/shops.ts';
 import { compose } from './compose.ts';
 import { connect, databaseUrl, queryAs, type Role } from './database.ts';
@@ -65,6 +66,7 @@ beforeAll(async () => {
     await app.withShop(idOf(shop, 'shop'), async (tx) => {
       await seedShop(tx, shop);
       await seedDiningTable(tx, shop);
+      await seedTicket(tx, shop);
     });
     await seedBilling(billing, shop);
   }
@@ -90,7 +92,7 @@ afterAll(() => Promise.all(openDatabases.map((database) => database.close())));
 
 it('กู้จากสำเนาสำรองแล้วข้อมูลตรงกันทุกตาราง', async () => {
   const restored = await fingerprint('tenant_restored');
-  expect(restored).toHaveLength(35 + 13 + 1 + 1);
+  expect(restored).toHaveLength(40 + 13 + 1 + 1);
   expect(restored).toEqual(await fingerprint('pos'));
 });
 
@@ -103,7 +105,7 @@ describe.each(['pos', 'tenant_restored'])('แยกข้อมูลร้า�
   });
 
   it('ทุกตารางมีข้อมูลทดสอบของทั้งสองร้าน', async () => {
-    expect(tables).toHaveLength(35);
+    expect(tables).toHaveLength(40);
     for (const { name: table, key } of tables) {
       const [row] = await queryAs<{ shops: number }>(
         'pos',
