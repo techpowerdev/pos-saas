@@ -1,4 +1,10 @@
-import { MAX_BILL_LINES, type TicketClaim, ticketOrderSchema, usesTables } from '@pos/core';
+import {
+  MAX_BILL_LINES,
+  type TicketClaim,
+  ticketMoveSchema,
+  ticketOrderSchema,
+  usesTables,
+} from '@pos/core';
 import type { Table } from 'dexie';
 import { clearCart, EMPTY_CART, putUnpaidCart, readCartRows, readPaymentRows } from './cart.ts';
 import type {
@@ -23,7 +29,8 @@ import {
   payableItems,
   withRemaining,
 } from './ticket-lines.ts';
-import { type NewTicketCancel, newTicketOrder } from './ticket-operation.ts';
+import { addSentMove, placeMove } from './ticket-move.ts';
+import { type NewTicketCancel, type NewTicketMove, newTicketOrder } from './ticket-operation.ts';
 import {
   byRound,
   joinDrafts,
@@ -43,7 +50,7 @@ export type ShownItem = OrderedItem & {
   isUnsent: boolean;
 };
 
-export type OpenTicket = Omit<Ticket, 'mergedInto' | 'claim'> & {
+export type OpenTicket = Omit<Ticket, 'mergedInto' | 'claim' | 'serverPlace'> & {
   /** บิลที่รวมอยู่ในบิลนี้ รวมตัวเอง */
   ids: string[];
   /** เรียงตามที่สั่ง รวมที่ยกเลิกหมดแล้ว ไม่รวมที่จ่ายครบแล้ว */
@@ -63,6 +70,8 @@ export type OpenTables = {
   payAt: string[];
   /** ตามรหัส ไม่มีเมื่อพนักงานถูกลบออกจากเครื่องแล้ว */
   staffNames: Record<string, string>;
+  /** การย้ายจากเครื่องนี้ที่ไม่มีผล และโต๊ะที่บิลอยู่ตอนนี้ */
+  lostMoves: { id: string; from: string; to: string; now: string }[];
 };
 
 const EMPTY_ROUND: Cart = { ...EMPTY_CART, channel: 'dine_in' };
@@ -207,27 +216,34 @@ export function readTables(database: DeviceDatabase): Promise<OpenTables> {
         ]);
         const rows = shop && usesTables(shop) ? dining : [];
         const unsentRounds = new Set(unsent.map(({ opId }) => opId));
+        const sentMoves = (await database.readState('sentMoves')) ?? [];
         return {
           tables: rows
             .sort((a, b) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : 1))
             .map(({ id, name, zone }) => ({ id, name, zone })),
           tickets: bills
             .sort((a, b) => (a.ticket.openedAt < b.ticket.openedAt ? -1 : 1))
-            .map(({ ticket: { mergedInto: _root, ...ticket }, ids, items }) => ({
-              ...ticket,
-              ids,
-              claim: othersClaim(ticket, deviceId),
-              items: items
-                .filter(({ settledMilli, remainingMilli }) => !settledMilli || remainingMilli > 0)
-                .map((item) => ({
-                  ...item,
-                  registerName: item.registerName ?? stations.ownName,
-                  isUnsent: unsentRounds.has(item.roundId),
-                })),
-            })),
+            .map(
+              ({ ticket: { mergedInto: _root, serverPlace: _place, ...ticket }, ids, items }) => ({
+                ...ticket,
+                ids,
+                claim: othersClaim(ticket, deviceId),
+                items: items
+                  .filter(({ settledMilli, remainingMilli }) => !settledMilli || remainingMilli > 0)
+                  .map((item) => ({
+                    ...item,
+                    registerName: item.registerName ?? stations.ownName,
+                    isUnsent: unsentRounds.has(item.roundId),
+                  })),
+              }),
+            ),
           hasOtherRegisters: stations.hasOthers,
           payAt: stations.payAt,
           staffNames: Object.fromEntries(people.map(({ id, name }) => [id, name])),
+          lostMoves: sentMoves.flatMap(({ id, ticketId, from, to, isLost }) => {
+            const bill = isLost && bills.find(({ ids }) => ids.includes(ticketId));
+            return bill ? { id, from: from.name, to: to.name, now: bill.ticket.tableName } : [];
+          }),
         };
       },
     ),
@@ -297,6 +313,8 @@ export function openTable(
     let placed = ticket
       ? {
           ...table,
+          // อีกเครื่องย้ายโต๊ะระหว่างที่จอยังแสดงโต๊ะเดิมได้
+          tableId: ticket.tableId,
           tableName: ticket.tableName,
           openedBy: ticket.openedBy,
           openedAt: ticket.openedAt,
@@ -346,13 +364,15 @@ export type Round = {
 
 /**
  * สั่งรอบที่ทำอยู่เข้าโต๊ะพร้อมงานที่ส่งให้เครื่องอื่นเห็น สั่งซ้ำด้วยรหัสเดิมได้รอบเดียว
- * ส่วนลดที่ใส่ไว้ถูกล้างเพราะยอดเปลี่ยน
+ * ส่วนลดที่ใส่ไว้ถูกล้างเพราะยอดเปลี่ยน คืนชื่อโต๊ะที่บิลอยู่ เพราะเครื่องอื่นย้ายไปแล้วได้
  */
-export function sendRound(database: DeviceDatabase, { table, items }: Round): Promise<void> {
+export function sendRound(database: DeviceDatabase, { table, items }: Round): Promise<string> {
   return writeWith(database, async () => {
     const [first, ...rest] = items;
     if (!first) throw new LocalError('invalid_data');
-    if (await database.ticketItems.get(first.id)) return;
+    if (await database.ticketItems.get(first.id)) {
+      return (await readBill(database, first.ticketId)).ticket?.tableName ?? table.tableName;
+    }
     const now = await database.readState('cartTable');
     if (now?.ticketId !== table.ticketId || now.mode !== 'order') {
       throw new LocalError('ticket_changed');
@@ -373,10 +393,12 @@ export function sendRound(database: DeviceDatabase, { table, items }: Round): Pr
       if (main) await database.tickets.put({ ...main, bill: null });
       await database.tickets.put({ ...newTicket(now), ...(main && { mergedInto: main.id }) });
     }
-    await database.ticketItems.bulkAdd([...items]);
+    const { tableName } = now;
+    await database.ticketItems.bulkAdd(items.map((item) => ({ ...item, tableName })));
     await addOperations(database, [operation]);
     await clearCart(database);
     await database.state.delete('cartTable');
+    return ticket?.tableName ?? tableName;
   });
 }
 
@@ -425,6 +447,101 @@ export function cancelOrdered(database: DeviceDatabase, operation: NewTicketCanc
     });
   });
 }
+
+export type TableMove = {
+  /** สร้างครั้งเดียวต่อการกดยืนยัน */
+  operation: NewTicketMove;
+  /** มีแต่รอบที่ยังไม่สั่ง เครื่องอื่นไม่รู้จักโต๊ะนี้ จึงย้ายในเครื่องอย่างเดียว */
+  isDraftOnly: boolean;
+};
+
+/**
+ * ย้ายบิลไปอีกโต๊ะ หรือรวมกับบิลที่โต๊ะนั้น พร้อมงานที่ส่งขึ้นเซิร์ฟเวอร์ในครั้งเดียว (ADR R4-01)
+ * สั่งซ้ำได้ผลเดิม คืนรหัสบิลที่ปลายทาง
+ */
+export function moveTable(
+  database: DeviceDatabase,
+  { operation, isDraftOnly }: TableMove,
+): Promise<string | null> {
+  return writeWith(database, async () => {
+    const { opId, entityId, payload } = operation;
+    const { from, to, into } = payload;
+    const bills = await readOpenBills(database);
+    const atDestination = bills.find(({ ticket }) => ticket.tableId === to.id);
+    const moving = bills.find(({ ids }) => ids.includes(entityId));
+    const isMoved = isDraftOnly
+      ? !moving?.ticket.draft.length
+      : (await database.operations.get({ opId })) !== undefined;
+    if (isMoved) return atDestination?.ticket.id ?? null;
+
+    const { deviceId } = await database.requireDevice();
+    const cartTable = await database.readState('cartTable');
+    const isBusy = (bill: OpenBill | undefined) =>
+      bill !== undefined &&
+      (othersClaim(bill.ticket, deviceId) !== null ||
+        (cartTable !== undefined && bill.ids.includes(cartTable.ticketId)));
+    if (!moving || moving.ticket.tableId !== from.id || isBusy(moving) || isBusy(atDestination)) {
+      throw new LocalError('ticket_changed');
+    }
+    // คนขายยืนยันจากยอดที่เห็น รายการที่เพิ่งมาจากเครื่องอื่นต้องไม่ถูกรวมโดยไม่รู้
+    const paidAt = atDestination && !isEmpty(atDestination.items) ? atDestination : null;
+    const isSeen =
+      isEmpty(moving.items) === isDraftOnly &&
+      orderedTotal(mergeOrdered(moving.items)) === payload.totalSatang &&
+      (paidAt?.ticket.id ?? null) === (into?.ticketId ?? null) &&
+      (!paidAt || orderedTotal(mergeOrdered(paidAt.items)) === into?.totalSatang);
+    if (!isSeen) throw new LocalError('ticket_changed');
+
+    if (isDraftOnly) {
+      const { ticket, items } = moving;
+      const draft = joinDrafts(atDestination?.ticket.draft ?? [], ticket.draft);
+      if (items.length > 0) await database.tickets.put({ ...ticket, draft: [], bill: null });
+      else await database.tickets.delete(ticket.id);
+      const { openedBy, openedAt } = ticket;
+      const place = { ticketId: opId, tableId: to.id, tableName: to.name };
+      const main =
+        atDestination?.ticket ?? newTicket({ ...place, openedBy, openedAt, mode: 'order' });
+      await database.tickets.put({ ...main, draft, bill: null });
+      return main.id;
+    }
+
+    const parsed = ticketMoveSchema.safeParse(payload);
+    if (!parsed.success) throw new LocalError('invalid_data', { cause: parsed.error });
+    const before = new Map((await database.tickets.toArray()).map((row) => [row.id, row]));
+    const rows = new Map(before);
+    const unpaid = new Set(bills.flatMap(({ ticket, items }) => (isEmpty(items) ? [] : ticket.id)));
+    if (!placeMove(rows, entityId, payload, { unpaid, deviceId })) {
+      throw new LocalError('ticket_changed');
+    }
+    await database.tickets.bulkPut([...rows.values()].filter((row) => before.get(row.id) !== row));
+    await addOperations(database, [operation]);
+    const sent = (await database.readState('sentMoves')) ?? [];
+    const intoId = into?.ticketId ?? null;
+    const move = { id: opId, ticketId: entityId, intoId, from, to, isLost: false };
+    await database.writeState('sentMoves', addSentMove(rows, sent, move));
+    // เซิร์ฟเวอร์อาจตอบว่าไม่มีผล ต้องถามชุดเต็มหลังส่งเพื่อรู้ที่อยู่จริง
+    await database.writeState('ticketRecheck', true);
+    return rootIn(rows, entityId)?.id ?? null;
+  });
+}
+
+/** `isDraftOnly` ไม่มีงานให้หา ดูจากรอบที่ย้ายออกไปแล้ว */
+export const hasMovedTable = (database: DeviceDatabase, { operation, isDraftOnly }: TableMove) =>
+  readWith(database, async () =>
+    isDraftOnly
+      ? !(await database.tickets.get(operation.entityId))?.draft.length
+      : (await database.operations.get({ opId: operation.opId })) !== undefined,
+  );
+
+/** คนขายรับทราบแล้วว่าการย้ายไม่มีผล */
+export const forgetLostMove = (database: DeviceDatabase, id: string): Promise<void> =>
+  writeWith(database, async () => {
+    const sent = (await database.readState('sentMoves')) ?? [];
+    await database.writeState(
+      'sentMoves',
+      sent.filter((move) => move.id !== id),
+    );
+  });
 
 /** สถานะของโต๊ะตามที่เครื่องนี้รู้ `claim` คือเครื่องอื่นที่กำลังคิดเงิน */
 export const readClaim = (database: DeviceDatabase, ticketId: string) =>

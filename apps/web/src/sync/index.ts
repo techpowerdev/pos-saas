@@ -119,14 +119,23 @@ export { sendPreviousNow, startSync, syncNow } from './sync-loop.ts';
 export { SyncPill, useOffline } from './sync-pill.tsx';
 export { applyTicketChanges, readTicketCursor } from './ticket-changes.ts';
 export { mergeOrdered, type OrderedItem, orderedTotal } from './ticket-lines.ts';
-export { type NewTicketCancel, newTicketCancel, toTicketLine } from './ticket-operation.ts';
+export {
+  type NewTicketCancel,
+  type NewTicketMove,
+  newTicketCancel,
+  newTicketMove,
+  toTicketLine,
+} from './ticket-operation.ts';
 export { type ClaimOutcome, claimTicket, pollTicketsNow, withClaimLock } from './ticket-sync.ts';
 export {
   cancelOrdered,
   countTickets,
+  forgetLostMove,
+  hasMovedTable,
   hasTicketCancel,
   hasTicketItem,
   leaveTable,
+  moveTable,
   type OpenTables,
   type OpenTicket,
   openTable,
@@ -137,6 +146,7 @@ export {
   readTables,
   type ShownItem,
   sendRound,
+  type TableMove,
 } from './tickets.ts';
 export { useBill, useBillLookup, useBills } from './use-bills.ts';
 export { useHeldBills } from './use-held-bills.ts';

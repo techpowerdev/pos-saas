@@ -170,6 +170,20 @@ export type Ticket = {
   mergedInto?: string | null;
   /** เครื่องที่กำลังคิดเงินตามที่รู้ล่าสุด รวมเครื่องนี้ด้วย */
   claim?: TicketClaim | null;
+  /** ที่ซึ่งเซิร์ฟเวอร์รู้ ระหว่างที่การย้ายจากเครื่องนี้ยังไม่ได้คำตอบ (ADR R4-01) */
+  serverPlace?: Pick<Ticket, 'tableId' | 'tableName' | 'mergedInto'>;
+};
+
+/** การย้ายจากเครื่องนี้ ใช้บอกคนขายเมื่อเครื่องอื่นย้ายหรือคิดเงินไปก่อน */
+export type SentMove = {
+  id: string;
+  ticketId: string;
+  /** บิลที่รวมด้วย `null` คือย้ายไปโต๊ะว่าง */
+  intoId: string | null;
+  from: { id: string; name: string };
+  to: { id: string; name: string };
+  /** เซิร์ฟเวอร์ตอบแล้วว่าบิลไม่ได้ไปถึงปลายทาง */
+  isLost: boolean;
 };
 
 /** รายการที่สั่งแล้ว เพิ่มอย่างเดียว ห้ามแก้ (ADR R1-01) */
@@ -185,6 +199,8 @@ export type TicketItem = {
   orderedAt: string;
   /** จุดที่สั่ง ไม่มีคือสั่งจากเครื่องนี้ */
   registerName?: string;
+  /** โต๊ะที่คนสั่งเห็นตอนสั่ง ไม่มีเมื่อสั่งจากแอปรุ่นก่อน R4 */
+  tableName?: string | null | undefined;
   line: CartLine;
 };
 
@@ -282,6 +298,7 @@ type State = {
   ticketRecheck: true;
   /** ครั้งล่าสุดที่เซิร์ฟเวอร์บอกโต๊ะ ตามนาฬิกาของเครื่อง (มิลลิวินาที) */
   ticketsAt: number;
+  sentMoves: readonly SentMove[];
   /** ไม่มีคือยังไม่เปิดกะ */
   shift: OpenShift;
   /** ของกะใน `shift` ต้องลบพร้อมกัน */

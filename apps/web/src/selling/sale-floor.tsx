@@ -1,6 +1,6 @@
 import { type TicketClaim, tableLabel } from '@pos/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type CancelRequest, TablesBoard } from '../restaurant/index.ts';
+import { type CancelRequest, type MoveRequest, TablesBoard } from '../restaurant/index.ts';
 import {
   type Cart,
   type CartPayment,
@@ -8,7 +8,10 @@ import {
   cancelOrdered,
   claimTicket,
   EMPTY_CART,
+  forgetLostMove,
+  hasMovedTable,
   hasTicketCancel,
+  moveTable,
   type OpenTicket,
   openTable,
   readCartTable,
@@ -132,12 +135,15 @@ function Tables(props: TablesProps) {
   }, []);
 
   const tickets = typeof result === 'object' ? result.value.tickets : null;
+  const { isRunning } = billSwitch;
   useEffect(() => {
+    // เครื่องนี้กำลังย้ายโต๊ะนั้นเอง
+    if (isRunning) return;
     if (!selected || !tickets || tickets.some(({ ids }) => ids.includes(selected.ticketId))) return;
     setSelected(null);
     setIsUnchecked(false);
     setMessage((now) => now ?? `${tableLabel(selected.tableName)} คิดเงินหรือยกเลิกที่เครื่องอื่นแล้ว`);
-  }, [selected, tickets]);
+  }, [selected, tickets, isRunning]);
 
   const sellAtCounter = useCallback(async () => {
     try {
@@ -229,6 +235,24 @@ function Tables(props: TablesProps) {
     });
   };
 
+  const move = ({ ticket, target, ...request }: MoveRequest, onMoved: () => void) => {
+    const from = tableLabel(ticket.tableName);
+    const to = tableLabel(target?.tableName ?? request.operation.payload.to.name);
+    void billSwitch.run({
+      name: 'move',
+      work: () => moveTable(database, request),
+      isDone: () => hasMovedTable(database, request),
+      onDone: (ticketId) => {
+        setMessage(target ? `รวม${from} เข้า${to} แล้ว` : `ย้าย${from} ไป${to} แล้ว`);
+        // รอบที่ยังไม่สั่งได้รหัสบิลใหม่ จอยังไม่เห็นบิลนั้นในตอนนี้ จึงกลับไปหน้าโต๊ะ
+        const isKnown = tickets?.some(({ ids }) => ticketId !== null && ids.includes(ticketId));
+        const tableName = target?.tableName ?? request.operation.payload.to.name;
+        setSelected(ticketId && isKnown ? { ticketId, tableName } : null);
+        onMoved();
+      },
+    });
+  };
+
   return (
     <div className={styles.frame}>
       {status && status.offline.level !== 'ok' && <OfflineNotice status={status} />}
@@ -259,6 +283,16 @@ function Tables(props: TablesProps) {
         onPayUnchecked={(table, ticket) => void open(table, ticket, 'pay')}
         onLeaveUnchecked={() => setIsUnchecked(false)}
         onCancel={cancel}
+        onMove={move}
+        onForgetMove={(id) =>
+          void billSwitch.run({
+            name: 'forget-move',
+            work: () => forgetLostMove(database, id),
+            // ลบซ้ำได้ผลเดิม
+            isDone: async () => false,
+            onDone: () => {},
+          })
+        }
         onCounter={() => void sellAtCounter()}
       />
       {billSwitch.failure && (

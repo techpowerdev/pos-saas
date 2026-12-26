@@ -1,6 +1,6 @@
 import { type TicketClaim, tableLabel } from '@pos/core';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import { Button, formatBaht, ignoreRepeatTap, Notice, Snackbar } from '../platform/index.ts';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, formatBaht, Icon, ignoreRepeatTap, Notice, Snackbar } from '../platform/index.ts';
 import {
   type LiveRead,
   mergeOrdered,
@@ -11,6 +11,7 @@ import {
   useTicketFreshness,
 } from '../sync/index.ts';
 import type { CancelRequest } from './cancel-dialog.tsx';
+import { MoveConfirm, type MoveRequest } from './move-confirm.tsx';
 import { STATUS_NAMES, sittingText, statusOf } from './table-text.ts';
 import styles from './tables.module.css';
 import { ClaimedTicket, UncheckedPayment } from './ticket-claimed.tsx';
@@ -81,8 +82,58 @@ type TablesBoardProps = {
   onPayUnchecked: (table: Table, ticket: OpenTicket) => void;
   onLeaveUnchecked: () => void;
   onCancel: (request: CancelRequest, onCancelled: () => void) => void;
+  onMove: (request: MoveRequest, onMoved: () => void) => void;
+  /** รับทราบว่าการย้ายไม่มีผล */
+  onForgetMove: (id: string) => void;
   onCounter: () => void;
 };
+
+/** โต๊ะที่กำลังย้าย `to` คือปลายทางที่แตะแล้ว พร้อมบิลที่คนขายเห็นตอนแตะ */
+type Moving = {
+  ticketId: string;
+  fromId: string;
+  to: { table: Table; targetId: string | null } | null;
+};
+
+type MoveHeadingProps = {
+  ticket: OpenTicket;
+  total: number | null;
+  isBusy: boolean;
+  onBack: () => void;
+};
+
+/** หน้าโต๊ะเปลี่ยนเป็นหน้าเลือกปลายทาง โปรแกรมอ่านจอจึงต้องย้ายมาที่หัวข้อ */
+function MoveHeading({ ticket, total, isBusy, onBack }: MoveHeadingProps) {
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => title.current?.focus(), []);
+  const label = tableLabel(ticket.tableName);
+  return (
+    <>
+      <div>
+        <Button
+          size="small"
+          disabled={isBusy}
+          onClick={({ nativeEvent }) => {
+            // หน้าโต๊ะขึ้นมาแทนที่ปุ่มนี้
+            ignoreRepeatTap(nativeEvent);
+            onBack();
+          }}
+        >
+          <Icon name="back" size={20} />
+          ไม่ย้าย
+        </Button>
+      </div>
+      <header>
+        <h1 ref={title} tabIndex={-1}>
+          ย้าย{label} ไปไหน
+        </h1>
+        <p className={styles.detail}>
+          ยอด {total === null ? '–' : formatBaht(total)} รายการตามไปทั้งหมด
+        </p>
+      </header>
+    </>
+  );
+}
 
 /** ทุกโต๊ะที่ทุกเครื่องในร้านใช้ร่วมกัน แตะโต๊ะว่างเพื่อสั่ง แตะโต๊ะที่มีลูกค้าเพื่อดูรายการ */
 export function TablesBoard(props: TablesBoardProps) {
@@ -97,6 +148,25 @@ export function TablesBoard(props: TablesBoardProps) {
     [value],
   );
   const selected = value?.tickets.find(({ ids }) => ticketId && ids.includes(ticketId)) ?? null;
+  const [wanted, setMoving] = useState<Moving | null>(null);
+  const isMoving =
+    selected !== null &&
+    (!selected.claim || isStale) &&
+    wanted !== null &&
+    // ย้ายเสร็จแล้ว หรือเครื่องอื่นย้ายไปก่อน
+    selected.id === wanted.ticketId &&
+    selected.tableId === wanted.fromId;
+  const to = isMoving ? wanted.to : null;
+  const target =
+    (to &&
+      value?.tickets.find(({ tableId, id }) => tableId === to.table.id && id !== selected?.id)) ??
+    null;
+  // เครื่องอื่นเปิด ปิด หรือเริ่มคิดเงินโต๊ะนั้นหลังแตะ ต้องเลือกใหม่จากสิ่งที่เห็นตอนนี้
+  const isChanged = to !== null && ((target?.id ?? null) !== to.targetId || target?.claim != null);
+  const isPicking = isMoving && (to === null || isChanged);
+  const choose = (to: Moving['to']) => {
+    if (selected) setMoving({ ticketId: selected.id, fromId: selected.tableId, to });
+  };
   const counter = !isOrderOnly && (
     <Button
       disabled={isBusy}
@@ -137,7 +207,20 @@ export function TablesBoard(props: TablesBoardProps) {
       isBusy,
     };
     const onBack = () => onSelect(null);
-    if (props.isUnchecked) {
+    if (isPicking) detail = null;
+    else if (to) {
+      detail = (
+        <MoveConfirm
+          ticket={selected}
+          to={to.table}
+          target={target}
+          sellerId={props.sellerId}
+          isBusy={isBusy}
+          onBack={() => choose(null)}
+          onConfirm={(request) => props.onMove(request, () => setMoving(null))}
+        />
+      );
+    } else if (props.isUnchecked) {
       detail = (
         <UncheckedPayment
           {...step}
@@ -169,7 +252,9 @@ export function TablesBoard(props: TablesBoardProps) {
           sellerId={props.sellerId}
           isBusy={isBusy}
           isClaiming={props.isClaiming}
+          message={message}
           onBack={onBack}
+          onMove={() => choose(null)}
           onOrder={() => onOrder(table, selected)}
           onPay={() => props.onPay(table, selected, claim)}
           onCancel={props.onCancel}
@@ -178,14 +263,42 @@ export function TablesBoard(props: TablesBoardProps) {
     }
   }
   return (
-    <div className={styles.floor} data-view={selected ? 'detail' : 'board'}>
-      <section className={styles.board} aria-label="โต๊ะ">
-        <div className={styles.item}>
-          <h1>โต๊ะ</h1>
-          {counter}
-        </div>
-        <Snackbar message={message} />
-        {!canOpenNew && (
+    <div className={styles.floor} data-view={detail ? 'detail' : 'board'}>
+      <section
+        className={styles.board}
+        aria-label={isMoving && selected ? `ย้าย${tableLabel(selected.tableName)} ไปไหน` : 'โต๊ะ'}
+      >
+        {isMoving && selected ? (
+          <MoveHeading
+            ticket={selected}
+            total={totals.get(selected.id) ?? null}
+            isBusy={isBusy}
+            onBack={() => setMoving(null)}
+          />
+        ) : (
+          <>
+            <div className={styles.item}>
+              <h1>โต๊ะ</h1>
+              {counter}
+            </div>
+            <Snackbar message={message} />
+            {value.lostMoves.map(({ id, from, to, now }) => (
+              <div key={id} className={styles.item}>
+                <Notice tone="error">
+                  {tableLabel(from)} ไม่ได้ไป{tableLabel(to)} เพราะเครื่องอื่นย้ายหรือคิดเงินก่อน ตอนนี้อยู่ที่
+                  {tableLabel(now)}
+                </Notice>
+                <Button size="small" disabled={isBusy} onClick={() => props.onForgetMove(id)}>
+                  รับทราบ
+                </Button>
+              </div>
+            ))}
+          </>
+        )}
+        {isMoving && isChanged && (
+          <Notice tone="error">{tableLabel(to.table.name)} เพิ่งเปลี่ยนที่เครื่องอื่น เลือกโต๊ะอีกครั้ง</Notice>
+        )}
+        {!canOpenNew && !isMoving && (
           <Notice tone="error">
             ยังเปิดโต๊ะใหม่ไม่ได้ โต๊ะที่เปิดอยู่{isOrderOnly ? 'สั่งเพิ่ม' : 'สั่งเพิ่มและคิดเงิน'}ได้ตามปกติ
           </Notice>
@@ -206,6 +319,8 @@ export function TablesBoard(props: TablesBoardProps) {
             {name && <h2 className={styles.zone}>{name}</h2>}
             <ul className={styles.cards}>
               {cards.map(({ key, table, ticket }) => {
+                if (isMoving && ticket === selected) return null;
+                const isClosed = isMoving ? ticket?.claim != null : !ticket && !canOpenNew;
                 const status = statusOf(ticket);
                 const total = ticket && totals.get(ticket.id);
                 return (
@@ -214,12 +329,19 @@ export function TablesBoard(props: TablesBoardProps) {
                       type="button"
                       className={styles.tableCard}
                       data-status={status}
-                      aria-current={ticket && ticket === selected ? 'true' : undefined}
-                      aria-disabled={isBusy || (!ticket && !canOpenNew) ? true : undefined}
+                      aria-current={
+                        (isMoving ? to?.table.id === table.id : ticket && ticket === selected)
+                          ? 'true'
+                          : undefined
+                      }
+                      aria-disabled={isBusy || isClosed ? true : undefined}
                       onClick={({ nativeEvent }) => {
-                        if (isBusy || (!ticket && !canOpenNew)) return;
+                        if (isBusy || isClosed) return;
                         ignoreRepeatTap(nativeEvent);
-                        if (ticket) onSelect(ticket);
+                        if (isMoving) {
+                          const targetId = ticket?.id ?? null;
+                          choose({ table, targetId });
+                        } else if (ticket) onSelect(ticket);
                         else onOrder(table, null);
                       }}
                     >
@@ -247,6 +369,7 @@ export function TablesBoard(props: TablesBoardProps) {
             </ul>
           </section>
         ))}
+        {isMoving && <Notice>เลือกโต๊ะที่มีลูกค้าอยู่ คือรวมเป็นบิลเดียวกัน</Notice>}
       </section>
       {detail}
     </div>

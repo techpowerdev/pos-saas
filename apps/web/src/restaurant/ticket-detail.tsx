@@ -1,6 +1,6 @@
 import { tableLabel } from '@pos/core';
 import { useState } from 'react';
-import { Button, formatBaht, Icon, ignoreRepeatTap, Notice } from '../platform/index.ts';
+import { Button, formatBaht, Icon, ignoreRepeatTap, Notice, Snackbar } from '../platform/index.ts';
 import {
   mergeOrdered,
   type OpenTicket,
@@ -23,7 +23,10 @@ type TicketDetailProps = {
   isBusy: boolean;
   /** กำลังจองคิดเงินกับเซิร์ฟเวอร์ */
   isClaiming: boolean;
+  /** สิ่งที่เพิ่งทำ มือถือไม่เห็นหน้าโต๊ะที่บอกอยู่ */
+  message: string | null;
   onBack: () => void;
+  onMove: () => void;
   onOrder: () => void;
   onPay: () => void;
   onCancel: (request: CancelRequest, onCancelled: () => void) => void;
@@ -45,7 +48,7 @@ const totalText = (satang: number | null) => (satang === null ? '–' : formatBa
 /** รายการของโต๊ะแยกตามรอบ */
 export function TicketDetail(props: TicketDetailProps) {
   const { ticket, staffNames, hasOtherRegisters, payAt, sellerId, isBusy, isClaiming } = props;
-  const { onBack, onOrder, onPay, onCancel } = props;
+  const { message, onBack, onMove, onOrder, onPay, onCancel } = props;
   /** `null` ข้างในคือทั้งโต๊ะ */
   const [cancelling, setCancelling] = useState<{ item: ShownItem | null } | null>(null);
   const now = new Date().toISOString();
@@ -82,6 +85,9 @@ export function TicketDetail(props: TicketDetailProps) {
           {opener && ` โดย ${opener}`}
         </p>
       </header>
+      <div className={styles.phoneOnly}>
+        <Snackbar message={message} />
+      </div>
       <div className={styles.rounds}>
         {roundsOf(ticket.items).map((round, index) => {
           const [first] = round;
@@ -96,7 +102,10 @@ export function TicketDetail(props: TicketDetailProps) {
                   {name && ` ${name}`}
                   {hasOtherRegisters && first.registerName && ` ที่ ${first.registerName}`}
                 </span>
-                {hasOtherRegisters && first.isUnsent && <span className={styles.unsent}>รอส่ง</span>}
+                {first.tableName && first.tableName !== ticket.tableName && (
+                  <span className={styles.tag}>จาก{tableLabel(first.tableName)}</span>
+                )}
+                {hasOtherRegisters && first.isUnsent && <span className={styles.tag}>รอส่ง</span>}
               </h2>
               <ul className={styles.orderedItems}>
                 {round.map((item) => {
@@ -158,7 +167,9 @@ export function TicketDetail(props: TicketDetailProps) {
       </div>
       <footer className={styles.detailFoot}>
         {ticket.claim && (
-          <Notice>ข้อมูลล่าสุดคือ {ticket.claim.registerName} กำลังคิดเงินโต๊ะนี้ ถามก่อนสั่งเพิ่มหรือยกเลิก</Notice>
+          <Notice>
+            ข้อมูลล่าสุดคือ {ticket.claim.registerName} กำลังคิดเงินโต๊ะนี้ ถามก่อนสั่งเพิ่มหรือยกเลิก และยังย้ายโต๊ะไม่ได้
+          </Notice>
         )}
         {hasDraft && <Notice>รอบนี้ยังไม่ได้สั่ง กดสั่งต่อเพื่อสั่งหรือลบออก แล้วจึงคิดเงินได้</Notice>}
         {payAt && (
@@ -173,6 +184,19 @@ export function TicketDetail(props: TicketDetailProps) {
         )}
         <div className={styles.actions}>
           {!payAt && orderButton}
+          {/* เซิร์ฟเวอร์ไม่ย้ายโต๊ะที่กำลังคิดเงิน */}
+          {!ticket.claim && (
+            <Button
+              disabled={isBusy}
+              onClick={({ nativeEvent }) => {
+                // โต๊ะให้เลือกขึ้นมาแทนที่ปุ่มนี้
+                ignoreRepeatTap(nativeEvent);
+                onMove();
+              }}
+            >
+              ย้ายโต๊ะ
+            </Button>
+          )}
           {lines.length > 0 && (
             <Button
               variant="danger"

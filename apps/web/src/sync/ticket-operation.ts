@@ -1,4 +1,4 @@
-import type { TicketCancelOperation, TicketLine, TicketOrder } from '@pos/core';
+import type { TicketCancelOperation, TicketLine, TicketMove, TicketOrder } from '@pos/core';
 import type { CartLine, CartTable, TicketItem } from './database.ts';
 
 /** งานของโต๊ะที่ส่งขึ้นเซิร์ฟเวอร์ ไฟล์นี้ไม่ใช้ของเบราว์เซอร์ ชุดทดสอบ image จึงเรียกได้ */
@@ -56,3 +56,13 @@ export const newTicketCancel = (ticketId: string, { items, ...cancel }: Cancelle
   } satisfies TicketCancelOperation,
 });
 export type NewTicketCancel = ReturnType<typeof newTicketCancel>;
+
+/** สร้างครั้งเดียวต่อการกดยืนยัน ใช้ทั้งย้ายและรวม */
+export const newTicketMove = (ticketId: string, move: TicketMove) => ({
+  opId: crypto.randomUUID(),
+  type: 'ticket.move',
+  entityId: ticketId,
+  occurredAt: new Date().toISOString(),
+  payload: move,
+});
+export type NewTicketMove = ReturnType<typeof newTicketMove>;

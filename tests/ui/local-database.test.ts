@@ -1487,6 +1487,17 @@ describe('ปิดบิล', () => {
         { ...second, items: ['สินค้าทดสอบ 5 5'] },
       ],
     },
+    move: {
+      ...{ ...idle, sent: [...orders, 'ticket.move'] },
+      tickets: [{ ...first, table: '2', draft: second.draft }],
+    },
+    merge: {
+      ...{ ...idle, sent: [...orders, 'ticket.order', 'ticket.move'] },
+      tickets: [
+        second,
+        { table: '3', draft: [], items: ['สินค้าทดสอบ 1 1', 'สินค้าทดสอบ 4 4', 'สินค้าทดสอบ 2 2'] },
+      ],
+    },
   } satisfies Record<TableAction, object>;
   const tableActions: [string, TableAction][] = [
     ['สั่ง', 'send'],
@@ -1495,6 +1506,8 @@ describe('ปิดบิล', () => {
     ['ยกเลิกทั้งโต๊ะ', 'cancelTicket'],
     ['ปิดบิล', 'close'],
     ['รับข้อมูลจากเครื่องอื่น', 'receive'],
+    ['ย้ายโต๊ะ', 'move'],
+    ['รวมโต๊ะ', 'merge'],
   ];
 
   it.each(tableActions)('โต๊ะ: %s ครั้งเดียวแม้สั่งซ้ำ', async (_name, action) => {

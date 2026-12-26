@@ -3,7 +3,7 @@ import { type DeviceDatabase, LocalError, type LocalErrorCode } from '../sync/in
 import { replaceCart, UncertainError } from './use-saved-cart.ts';
 
 /** งานที่ไม่แตะบิลบนจอ การเก็บบิลซ้ำจึงทำต่อได้ */
-const ASIDE = ['discard', 'cancel-item', 'cancel-ticket'] as const;
+const ASIDE = ['discard', 'cancel-item', 'cancel-ticket', 'move', 'forget-move'] as const;
 export type SwitchName = 'hold' | 'recall' | 'open' | 'leave' | 'send' | (typeof ASIDE)[number];
 
 export type SwitchFailure = {
