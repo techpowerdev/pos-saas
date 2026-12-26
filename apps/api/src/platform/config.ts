@@ -13,6 +13,9 @@ const OFFER_NAMES = [
 const price = z.coerce.number().int().positive().optional();
 
 const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
+/** เครื่องพัฒนาหรือชุดทดสอบ ไม่ใช่ที่ร้านจริงใช้ */
+export const isLocalOrigin = (origin: string): boolean =>
+  LOCAL_HOSTS.some((host) => URL.parse(origin)?.hostname === host);
 
 const configSchema = z
   .object({
@@ -52,12 +55,9 @@ const configSchema = z
       .transform((text) => text.split(',').filter((phone) => phone.trim() !== ''))
       .pipe(z.array(thaiMobileSchema)),
   })
-  .refine(
-    (config) =>
-      config.SMS_PROVIDER !== 'log' ||
-      LOCAL_HOSTS.some((host) => URL.parse(config.APP_ORIGIN)?.hostname === host),
-    { path: ['SMS_PROVIDER'] },
-  )
+  .refine((config) => config.SMS_PROVIDER !== 'log' || isLocalOrigin(config.APP_ORIGIN), {
+    path: ['SMS_PROVIDER'],
+  })
   .superRefine((config, context) => {
     const missing = OFFER_NAMES.filter((name) => config[name] === undefined);
     if (missing.length === OFFER_NAMES.length) return;

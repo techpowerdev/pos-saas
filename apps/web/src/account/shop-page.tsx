@@ -1,5 +1,6 @@
 import { Button, Card, ignoreRepeatTap } from '../platform/index.ts';
 import styles from './account.module.css';
+import { LegalCard } from './legal-card.tsx';
 import { ShopNameCard } from './shop-name-card.tsx';
 import { ShopTypeCard } from './shop-type-card.tsx';
 import { TaxProfileCard } from './tax-profile-card.tsx';
@@ -40,6 +41,7 @@ export function ShopPage({ onEnded, onChanged, onRenamed, onPractise }: ShopPage
           </div>
         </Card>
       )}
+      <LegalCard onEnded={onEnded} />
     </>
   );
 }

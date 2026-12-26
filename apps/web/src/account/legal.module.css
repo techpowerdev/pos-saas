@@ -1,0 +1,89 @@
+.links {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.link {
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brand);
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.accept {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.accept > h2 {
+  font-size: var(--text-lg);
+}
+
+.edition {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.text :is(h3, h4) {
+  margin: 8px 0 0;
+  font-size: var(--text-lg);
+}
+
+.text h4 {
+  font-size: var(--text-md);
+}
+
+.text ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 24px;
+}
+
+/* หน้าต่างอ่านกว้างไม่เกิน 480 px ทุกจอ แต่ละแถวจึงเรียงลงเป็นรายการ */
+.text :is(table, tbody, tr, td) {
+  display: block;
+}
+
+.text thead {
+  display: none;
+}
+
+.text tr {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.text td + td {
+  margin-top: 6px;
+}
+
+.text td:not([data-label=""])::before {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  content: attr(data-label);
+}
+
+.text td[data-label]:empty {
+  display: none;
+}

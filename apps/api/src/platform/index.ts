@@ -1,4 +1,4 @@
-export { type Config, loadConfig, loadMigrationConfig } from './config.ts';
+export { type Config, isLocalOrigin, loadConfig, loadMigrationConfig } from './config.ts';
 export {
   type AuthDatabase,
   type BillingDatabase,
