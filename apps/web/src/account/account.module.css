@@ -339,6 +339,11 @@
   gap: 10px;
 }
 
+.previousTitle {
+  margin: 12px 0 4px;
+  font-size: var(--text-sm);
+}
+
 .previous {
   margin: 0;
   padding: 0;

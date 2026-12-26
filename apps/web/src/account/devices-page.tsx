@@ -145,8 +145,8 @@ export function DevicesPage(props: DevicesPageProps) {
             เครื่องเดิม: {lastSeenText(open.device.lastSeenAt)} {pendingText(open.device.pendingOps)}
           </p>
           <Notice>
-            ควรให้เครื่องเดิมส่งบิลให้ครบก่อน เครื่องเดิมหยุดขายเมื่อเครื่องใหม่ใส่รหัส บิลที่ยังไม่ส่งจะไม่ย้ายไปเครื่องใหม่{' '}
-            {LATE_BILLS_TEXT}
+            ควรให้เครื่องเดิมส่งบิลให้ครบก่อน เพราะบิลที่ยังไม่ส่งจะไม่ย้ายไปเครื่องใหม่
+            เครื่องเดิมขายต่อได้จนกว่าเครื่องใหม่จะใส่รหัส หลังจากนั้น{LATE_BILLS_TEXT}
           </Notice>
           <Button variant="next" disabled={busy} onClick={() => createCode(open.register)}>
             สร้างรหัสสำหรับเครื่องใหม่
@@ -224,7 +224,7 @@ function PreviousDevices({ devices }: { devices: Register['previousDevices'] }) 
   if (devices.length === 0) return null;
   return (
     <>
-      <h3>เครื่องเดิมที่ยังไม่ยืนยันว่าส่งบิลครบ</h3>
+      <h3 className={styles.previousTitle}>เครื่องเดิมที่ยังไม่ยืนยันว่าส่งบิลครบ</h3>
       <ul className={styles.previous}>
         {devices.map(({ id, label, lastSeenAt, pendingOps, acceptedUntil }) => (
           <li key={id} className={styles.detail}>

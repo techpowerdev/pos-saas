@@ -66,7 +66,7 @@ async function handOver(previous: DeviceDatabase): Promise<void> {
  */
 export async function sendPrevious(current: DeviceDatabase, refused: Set<string>): Promise<void> {
   const { shopId } = await withLocalErrors(() =>
-    current.transaction('r', current.state, () => current.requireActiveDevice()),
+    current.transaction('r', current.state, async () => current.requireActiveDevice()),
   );
   const deviceIds = await otherDeviceIds(current);
   let failure: unknown;
