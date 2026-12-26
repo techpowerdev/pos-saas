@@ -101,7 +101,7 @@ export function MoveConfirm(props: MoveConfirmProps) {
         <Notice>รอบที่ยังไม่สั่ง{target ? 'ของสองโต๊ะจะอยู่ด้วยกัน' : 'ตามไปด้วย'}</Notice>
       )}
       {target && (ticket.bill || target.bill) && <Notice>ส่วนลดที่ใส่ไว้จะถูกล้าง ให้ใส่ใหม่ตอนคิดเงิน</Notice>}
-      {target && <Notice>รวมแล้วแยกโต๊ะกลับไม่ได้ ดูให้ตรงโต๊ะก่อนยืนยัน</Notice>}
+      {target && <Notice>รวมแล้วแยกโต๊ะกลับไม่ได้ แต่ยังแยกบิลตอนจ่ายได้</Notice>}
       {!isReadable && <Notice tone="error">แอปรุ่นนี้อ่านรายการของโต๊ะไม่ได้ จึงยังย้ายไม่ได้</Notice>}
     </TicketStep>
   );

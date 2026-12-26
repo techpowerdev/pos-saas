@@ -83,7 +83,15 @@ const order = async (database: DeviceDatabase, table: number, round: number, lin
 };
 
 export type TableAction =
-  'send' | 'switch' | 'cancelItem' | 'cancelTicket' | 'close' | 'receive' | 'move' | 'merge';
+  | 'send'
+  | 'switch'
+  | 'cancelItem'
+  | 'cancelTicket'
+  | 'close'
+  | 'receive'
+  | 'move'
+  | 'merge'
+  | 'split';
 
 const serverTicket = (id: number, table: number, isOpen: boolean) => ({
   ...{ id: testId(19, id), tableId: testId(18, table), tableName: String(table), isOpen },
@@ -202,7 +210,10 @@ export async function prepareTableAction(
     });
     return () => moveTable(database, { operation, isDraftOnly: false });
   }
-  const pay = cartTable(1, 'pay');
+  const chosen = [{ itemId: itemId(1, 2), qtyMilli: 1000 }];
+  const isSplit = action === 'split';
+  const pay = { ...cartTable(1, 'pay'), ...(isSplit && { isSplit, items: chosen }) };
+  const amountSatang = isSplit ? 1000 : 3000;
   const { cart } = await openTable(database, { table: pay, current: EMPTY_CART, hold: HOLD });
   const checkout: Checkout = {
     opId: testId(14, round),
@@ -212,8 +223,8 @@ export async function prepareTableAction(
     staffId: STAFF_ID,
     cart,
     table: pay,
-    payments: [{ method: 'cash', amountSatang: 3000, tenderedSatang: 3000, paidAt: SOLD_AT }],
-    totalSatang: 3000,
+    payments: [{ method: 'cash', amountSatang, tenderedSatang: amountSatang, paidAt: SOLD_AT }],
+    totalSatang: amountSatang,
     discountApprovedBy: null,
   };
   return () => closeBill(database, checkout);

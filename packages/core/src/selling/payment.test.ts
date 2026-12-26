@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_PAYMENTS, type PaymentAmount, paymentTotals, receivePayment } from './index.ts';
+import {
+  MAX_PAYMENTS,
+  type PaymentAmount,
+  paymentTotals,
+  receivePayment,
+  shareEqually,
+} from './index.ts';
 
 /** ตัวสุ่มที่ใช้ seed ผลจึงซ้ำได้ทุกครั้ง (Park–Miller) */
 function createRandom(seed: number) {
@@ -140,4 +146,70 @@ it('ยอดสุ่ม รับหลายวิธีรวมกันเ
     expect(totals.changeSatang).toBe(handed - totalSatang);
     expect(payments.length).toBeLessThanOrEqual(MAX_PAYMENTS);
   }
+});
+
+describe('หารเท่ากัน', () => {
+  it.each([
+    [485, 3, [162, 162, 161]],
+    [100.5, 3, [34, 34, 32.5]],
+    [0.5, 1, [0.5]],
+    [10, 10, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]],
+    [9, 10, null],
+    [1.5, 3, null],
+    [0, 2, null],
+  ])('%d บาท %d คน', (baht, people, expected) => {
+    const shares = shareEqually(Math.round(baht * 100), people);
+    expect(shares).toEqual(expected?.map((share) => share * 100) ?? null);
+  });
+
+  it.each([0, 11, 1.5])('ไม่รับจำนวนคน %d', (people) => {
+    expect(() => shareEqually(10_000, people)).toThrow();
+  });
+
+  it('สุ่ม 20,000 บิล เปลี่ยนจำนวนคนระหว่างทางได้ ทุกคนรวมกันเท่ากับยอดบิล และเงินทอนถูกต้อง', () => {
+    const random = createRandom(7);
+    for (let round = 0; round < 20_000; round += 1) {
+      const totalSatang = random.int(0, 3)
+        ? random.int(10, 9_999) * 100
+        : random.int(1000, 999_999);
+      let people = random.int(2, MAX_PAYMENTS);
+      const payments: PaymentAmount[] = [];
+      let changeSatang = 0;
+      const first = shareEqually(totalSatang, people);
+      if (first && totalSatang % 100 === 0) {
+        expect(Math.max(...first) - Math.min(...first)).toBeLessThanOrEqual(100);
+      }
+      while (paymentTotals(totalSatang, payments).remainingSatang > 0) {
+        const { remainingSatang } = paymentTotals(totalSatang, payments);
+        if (random.int(0, 4) === 0) people = random.int(payments.length + 1, MAX_PAYMENTS);
+        let waiting = Math.max(1, people - payments.length);
+        while (!shareEqually(remainingSatang, waiting)) waiting -= 1;
+        people = payments.length + waiting;
+        const [shareSatang = 0] = shareEqually(remainingSatang, waiting) ?? [];
+        const method = random.pick(['cash', 'transfer'] as const);
+        const extra = method === 'cash' ? random.int(0, 5) * 1000 : 0;
+        const offer = { totalSatang, payments, method, shareSatang };
+        expect(receivePayment({ ...offer, offeredSatang: shareSatang - 1 })).toBe(null);
+        const payment = receivePayment({ ...offer, offeredSatang: shareSatang + extra });
+        if (!payment) throw new Error('รับไม่ได้');
+        expect(payment.amountSatang).toBe(shareSatang);
+        payments.push(payment);
+        changeSatang += extra;
+      }
+      expect(payments.length).toBeLessThanOrEqual(MAX_PAYMENTS);
+      expect(paymentTotals(totalSatang, payments)).toEqual({
+        receivedSatang: totalSatang,
+        remainingSatang: 0,
+        changeSatang,
+      });
+    }
+  });
+
+  it('โอนเกินยอดของคนนี้ไม่ได้ แม้ยอดที่เหลือทั้งบิลยังมากกว่า', () => {
+    const offer = { totalSatang: 48_500, payments: [], shareSatang: 16_200 };
+    expect(receivePayment({ ...offer, method: 'transfer', offeredSatang: 20_000 })).toBe(null);
+    expect(receivePayment({ ...offer, method: 'cash', offeredSatang: 20_000 })).toEqual({
+      ...{ method: 'cash', amountSatang: 16_200, tenderedSatang: 20_000 },
+    });
+  });
 });

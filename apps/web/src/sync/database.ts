@@ -230,6 +230,8 @@ export type CartTable = Pick<Ticket, 'tableId' | 'tableName' | 'openedBy' | 'ope
   mode: 'order' | 'pay';
   /** รายการที่บิลนี้คิดเงิน กำหนดตอนเปิดหน้าคิดเงิน ไม่มีเมื่อค้างจากแอปรุ่นก่อน R3 */
   items?: readonly { itemId: string; qtyMilli: number }[];
+  /** บิลนี้คิดเงินเฉพาะ `items` ที่เลือก ที่เหลือยังค้างที่โต๊ะ (ADR R4-02) */
+  isSplit?: true;
   /** การจองของเครื่องอื่นที่คนขายเห็นแล้วยังคิดเงินต่อ ถ้าเปลี่ยนไปจากนี้ต้องหยุดบอก */
   seenClaim?: TicketClaim | null;
 };
