@@ -48,6 +48,7 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | spec | [A3 ฐานข้อมูลในเครื่อง](specs/sync/A3-local-database.md) | รอตรวจ |
 | spec | [A4 ส่งบิลและกันบิลซ้ำ](specs/sync/A4-send-bills.md) | อนุมัติแผนแล้ว PR 1 และ 2 รวมแล้ว PR 3 รอตรวจ |
 | spec | [A5 เลขบิลและสถานะรอส่ง](specs/sync/A5-bill-numbers.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว 24 ธ.ค. 2026 |
+| spec | [E3 เปลี่ยนเครื่องขายและแจ้งบิลที่ต้องตรวจ](specs/sync/E3-change-device.md) | รอเจ้าของโปรเจกต์อนุมัติแผน |
 | ADR | [แยกฐานข้อมูลตามเครื่องและเก็บงานเป็นลำดับ](adr/sync/A3-01-local-data-layout.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [service worker ที่เขียนเอง](adr/sync/A3-02-offline-app-shell.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [รับทีละงาน และกักแทนการปฏิเสธ](adr/sync/A4-01-receive-operations.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
@@ -56,6 +57,7 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | ADR | [ออกเลขเอกสารในเครื่อง](adr/sync/A5-01-local-document-number.md) | ข้อเสนอ (มีผลเมื่อรวม PR เลขบิล #18) |
 | ADR | [ขายได้ทีละแท็บ](adr/sync/A5-02-single-sale-tab.md) | ข้อเสนอ (มีผลเมื่อรวม PR เลขบิล #18) |
 | ADR | [ฐานข้อมูลลองขายแยกจากของจริง](adr/sync/E2-01-practice-database.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
+| ADR | [ส่งบิลค้างแทนเครื่องเดิม](adr/sync/E3-01-send-for-previous-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [บันทึกในเครื่องแบบ strict](adr/sync/T4-04-strict-durability.md) | ยอมรับ |
 
 ## สินค้าและสต๊อก (catalog)
