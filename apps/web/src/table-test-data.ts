@@ -139,7 +139,7 @@ export async function prepareTableAction(
   const { tickets, ticketItems, ticketCancels, ticketSettlements, operations, state } = database;
   for (const table of [tickets, ticketItems, ticketCancels, ticketSettlements, operations])
     await table.clear();
-  await state.bulkDelete(['cartTable', 'heldBills', 'cartPayments', 'ticketRev']);
+  await state.bulkDelete(['cartTable', 'heldBills', 'cartPayments', 'ticketRev', 'ticketRecheck']);
   await saveCart(database, { ...EMPTY_CART, lines: [testCartLine(9)] });
   await (await order(database, 1, 1, testCartLine(1)))();
   await (await order(database, 1, 2, testCartLine(2)))();

@@ -23,7 +23,14 @@ import {
   withRemaining,
 } from './ticket-lines.ts';
 import { type NewTicketCancel, newTicketOrder } from './ticket-operation.ts';
-import { byRound, othersClaim, pendingOf, rootIn, ticketTables } from './ticket-rows.ts';
+import {
+  byRound,
+  joinDrafts,
+  othersClaim,
+  pendingOf,
+  rootIn,
+  ticketTables,
+} from './ticket-rows.ts';
 
 /** บิลที่ทำอยู่และโต๊ะของบิลนั้น เปลี่ยนพร้อมกันเสมอ `table` เป็น `null` คือบิลหน้าร้าน */
 export type PlacedCart = { cart: Cart; table: CartTable | null };
@@ -245,6 +252,12 @@ async function putAwayCart(
   // แตะโต๊ะว่างแล้วออกมาโดยไม่ใส่อะไร โต๊ะยังว่าง
   if (cart.lines.length === 0 && items.length === 0) {
     return database.tickets.delete(table.ticketId);
+  }
+  // อีกเครื่องเปิดโต๊ะเดียวกันระหว่างที่เลือกอยู่ ต้องไม่ขึ้นเป็นสองโต๊ะ
+  const main = ticket ? undefined : await findOpenBill(database, table.tableId);
+  if (main) {
+    const draft = joinDrafts(main.draft, cart.lines);
+    return void (await database.tickets.put({ ...main, draft }));
   }
   await database.tickets.put({ ...(ticket ?? newTicket(table)), draft: cart.lines });
 }

@@ -1,6 +1,6 @@
 import type { TicketClaim } from '@pos/core';
 import { Dexie, type Table } from 'dexie';
-import type { DeviceDatabase, Ticket, TicketItem } from './database.ts';
+import type { CartLine, DeviceDatabase, Ticket, TicketItem } from './database.ts';
 
 /** ตารางทั้งหมดที่ใช้อ่านหรือเขียนโต๊ะ */
 export const ticketTables = (database: DeviceDatabase): Table[] => [
@@ -24,6 +24,10 @@ export function rootIn(rows: ReadonlyMap<string, Ticket>, ticketId: string): Tic
   const ticket = rows.get(ticketId);
   return (ticket?.mergedInto && rows.get(ticket.mergedInto)) || ticket;
 }
+
+/** รวมรอบที่ยังไม่สั่งของสองบิล เลขแถวต้องไม่ซ้ำกัน */
+export const joinDrafts = (first: readonly CartLine[], second: readonly CartLine[]): CartLine[] =>
+  [...first, ...second].map((line, index) => ({ ...line, id: index + 1 }));
 
 /** `null` คือไม่มีใครจอง หรือเครื่องนี้จองเอง */
 export const othersClaim = (

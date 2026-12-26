@@ -194,7 +194,7 @@ function Tables(props: TablesProps) {
     try {
       await withClaimLock(database, async () => {
         const claiming = claimTicket(database, {
-          ...{ ticketId: ticket.id, staffId: seller.id, takeOver },
+          ...{ ticketId: ticket.id, tableId: ticket.tableId, staffId: seller.id, takeOver },
         });
         const outcome = await claiming.catch(() => ({ name: 'unanswered' }) as const);
         // ไปหน้าอื่นแล้ว การจองที่ได้มาถูกเลิกเองในรอบถัดไป

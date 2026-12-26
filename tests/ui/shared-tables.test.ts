@@ -378,6 +378,98 @@ describe('สองเครื่องที่มีเน็ต', () => {
   });
 });
 
+describe('คำขอหรือคำตอบมาช้า', () => {
+  it('คำตอบของการส่งหายแล้วเครื่องอื่นจ่าย รายการที่จ่ายแล้วไม่ค้างและไม่ถูกเก็บเงินซ้ำ', async () => {
+    const [first, second] = await startTwo();
+    let isLost = true;
+    first.api.beforePushReply = async () => !isLost;
+    await first.order(5, 'โซดา');
+    await second.card(5, 'มีลูกค้า\\s*12.00').waitFor();
+    await second.startPaying(5, '12.00');
+    await second.payCash('12.00');
+    await expect.poll(() => tickets.left('5')).toEqual([]);
+    // ถามโต๊ะอย่างน้อยหนึ่งรอบระหว่างที่ยังไม่รู้ว่าเซิร์ฟเวอร์รับแล้ว
+    await first.page.waitForTimeout(4000);
+    expect((await first.pending()).map(({ type }) => type)).toEqual(['ticket.order']);
+    // สั่งเพิ่มในโต๊ะเดิมก่อนรู้ว่ารอบแรกจ่ายแล้ว
+    await first.order(5, 'ปลาเส้น');
+    isLost = false;
+    await expect.poll(async () => (await first.pending()).length, { timeout: 30_000 }).toBe(0);
+    await first.card(5, 'มีลูกค้า\\s*10.00').waitFor();
+    await second.button('กลับไปหน้าโต๊ะ').click();
+    await second.card(5, 'มีลูกค้า\\s*10.00').waitFor();
+    await first.startPaying(5, '10.00');
+    await first.payCash('10.00');
+    await second.card(5, 'ว่าง').waitFor();
+    expect(tickets.left('5')).toEqual([]);
+  }, 60_000);
+
+  it('คำขอถามโต๊ะค้างจนรอบใหม่ถูกจ่ายที่เครื่องอื่น โต๊ะกลับมาว่างเอง', async () => {
+    const [first, second] = await startTwo();
+    let isHolding = false;
+    let release = () => {};
+    await first.context.route('**/v1/tickets?*', async (route) => {
+      if (isHolding) {
+        isHolding = false;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      await route.fallback();
+    });
+    await first.pick(5, 'โซดา');
+    isHolding = true;
+    // หน้าสั่งถามทุก 30 วินาที
+    await expect.poll(() => isHolding, { timeout: 40_000 }).toBe(false);
+    await first.send(5);
+    await second.card(5, 'มีลูกค้า').waitFor();
+    await second.startPaying(5, '12.00');
+    await second.payCash('12.00');
+    await expect.poll(() => tickets.left('5')).toEqual([]);
+    release();
+    await first.card(5, 'ว่าง').waitFor();
+    expect((await first.where()).tickets).toEqual([]);
+  }, 90_000);
+
+  it('บิลก่อนหน้าของโต๊ะยังไม่ถึงเซิร์ฟเวอร์ ต้องถามก่อนคิดเงินรอบใหม่', async () => {
+    const [first, second] = await startTwo();
+    await first.order(5, 'โซดา');
+    await second.card(5, 'มีลูกค้า').waitFor();
+    await second.pick(5, 'ปลาเส้น');
+    await first.startPaying(5, '12.00');
+    let isBlocked = true;
+    await first.context.route('**/v1/sync/push', (route) =>
+      isBlocked ? route.abort('connectionreset') : route.fallback(),
+    );
+    await first.payCash('12.00');
+    await first.button('กลับไปหน้าโต๊ะ').click();
+    await second.send(5);
+    await first.card(5, 'มีลูกค้า\\s*10.00').waitFor();
+    await first.askToPay(5, '10.00');
+    await first.button('ถามแล้ว คิดเงินต่อ').waitFor();
+    isBlocked = false;
+    await expect.poll(async () => (await first.pending()).length, { timeout: 30_000 }).toBe(0);
+    await first.button('กลับไปที่โต๊ะ').click();
+    await first.pauseTaps();
+    await first.button('คิดเงิน 10.00').click();
+    await first.button('รับเงิน 10.00').waitFor();
+    await second.card(5, 'กำลังคิดเงิน').waitFor();
+  }, 60_000);
+
+  it('เลือกค้างไว้แล้วกลับหน้าโต๊ะ ขณะเครื่องอื่นเปิดโต๊ะเดียวกัน เห็นเป็นโต๊ะเดียว', async () => {
+    const [first, second] = await startTwo();
+    await first.pick(3, 'โซดา');
+    await second.order(3, 'ปลาเส้น');
+    await first.run('await sync.pollTicketsNow();');
+    await first.button('หน้าโต๊ะ').click();
+    await first.card(3).waitFor();
+    expect(await first.card(3).count()).toBe(1);
+    expect((await first.where()).tickets).toEqual([
+      { table: '3', draft: ['โซดา 1'], items: ['ปลาเส้น 1'] },
+    ]);
+  });
+});
+
 describe('เน็ตหลุด', () => {
   it('จองแล้วเน็ตหลุด รับเงินและปิดบิลได้เลย แล้วส่งเองเมื่อเน็ตกลับมา', async () => {
     const [first, second] = await startTwo();

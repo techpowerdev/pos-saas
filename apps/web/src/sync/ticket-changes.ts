@@ -1,12 +1,15 @@
 import type { TicketChanges } from '@pos/core';
-import type { CartLine, DeviceDatabase, Ticket, TicketItem } from './database.ts';
+import type { DeviceDatabase, Ticket, TicketItem } from './database.ts';
 import { withLocalErrors } from './local-error.ts';
 import { type OrderedItem, withRemaining } from './ticket-lines.ts';
-import { pendingOf, rootIn, ticketTables } from './ticket-rows.ts';
+import { joinDrafts, pendingOf, rootIn, ticketTables } from './ticket-rows.ts';
 
 /** สิ่งที่เครื่องมีก่อนถาม ใช้บอกว่ารายการไหนที่คำตอบยังไม่รู้จัก */
 export type TicketCursor = {
+  /** เลขที่ส่งไปถาม 0 คือขอชุดเต็ม */
   since: number;
+  /** เลขที่เครื่องมีตอนถาม */
+  rev: number;
   /** งานหลังลำดับนี้เกิดหลังถาม */
   lastSeq: number;
   /** รอบที่ยังไม่ส่งตอนถาม */
@@ -19,8 +22,12 @@ export const readTicketCursor = (database: DeviceDatabase): Promise<TicketCursor
     database.transaction('r', database.state, database.operations, async () => {
       await database.requireActiveDevice();
       const unsent = await pendingOf(database, 'ticket.order').toArray();
+      const rev = (await database.readState('ticketRev')) ?? 0;
+      // ชุดเต็มตอบได้แน่เมื่อทุกรอบถึงเซิร์ฟเวอร์แล้วเท่านั้น
+      const isFull = unsent.length === 0 && (await database.readState('ticketRecheck'));
       return {
-        since: (await database.readState('ticketRev')) ?? 0,
+        since: isFull ? 0 : rev,
+        rev,
         lastSeq: (await database.readState('lastSeq')) ?? 0,
         unsentRounds: new Set(unsent.map(({ opId }) => opId)),
       };
@@ -37,10 +44,7 @@ function moveDrafts(rows: Map<string, Ticket>): void {
   for (const ticket of [...rows.values()]) {
     const root = rootIn(rows, ticket.id);
     if (!root || root.id === ticket.id || ticket.draft.length === 0) continue;
-    const draft = [...root.draft, ...ticket.draft].map(
-      (line, index): CartLine => ({ ...line, id: index + 1 }),
-    );
-    rows.set(root.id, { ...root, draft });
+    rows.set(root.id, { ...root, draft: joinDrafts(root.draft, ticket.draft) });
     rows.set(ticket.id, { ...ticket, draft: [] });
   }
 }
@@ -60,28 +64,38 @@ function mergeUnsent(rows: Map<string, Ticket>, isOpen: ReadonlyMap<string, bool
   }
 }
 
-/** ลบรายการของบิลที่จบแล้ว ยกเว้นที่เซิร์ฟเวอร์อาจยังไม่รู้จัก คืนรหัสบิลที่ยังเหลือรายการ */
+type Left = {
+  /** บิลที่ยังเหลือรายการ */
+  ticketIds: ReadonlySet<string>;
+  /** เก็บไว้เพราะไม่รู้ว่าเซิร์ฟเวอร์รับไปแล้วหรือยัง */
+  isUnsure: boolean;
+};
+
+/** ลบรายการของบิลที่จบแล้ว ยกเว้นที่เซิร์ฟเวอร์อาจยังไม่รู้จัก */
 async function deleteClosed(
   database: DeviceDatabase,
   ticketIds: readonly string[],
   cursor: TicketCursor,
-): Promise<Set<string>> {
+): Promise<Left> {
   const { ticketItems, ticketCancels, ticketSettlements, operations } = database;
   const items = await ticketItems.where('ticketId').anyOf(ticketIds).toArray();
-  if (items.length === 0) return new Set();
+  if (items.length === 0) return { ticketIds: new Set(), isUnsure: false };
   const cancels = await ticketCancels.where('ticketId').anyOf(ticketIds).toArray();
   const settlements = await ticketSettlements.where('ticketId').anyOf(ticketIds).toArray();
   const rounds = [...new Set(items.map(({ roundId }) => roundId))];
   const orders = new Map(
     (await operations.where('opId').anyOf(rounds).toArray()).map((order) => [order.opId, order]),
   );
-  const isKept = ({ roundId, remainingMilli }: OrderedItem) => {
+  const isUnsure = ({ roundId }: OrderedItem) => {
     const order = orders.get(roundId);
-    if (!order) return false;
+    if (!order || order.result?.status === 'quarantined') return false;
     const isNewer = order.seq > cursor.lastSeq || cursor.unsentRounds.has(roundId);
+    return isNewer || order.pendingSeq !== undefined;
+  };
+  const isKept = (item: OrderedItem) => {
     // รอบที่ถูกกักยังไม่เข้าโต๊ะบนเซิร์ฟเวอร์ ถ้าลบ จะไม่มีใครเก็บเงินรายการนั้น
-    const isHeldBack = order.result?.status === 'quarantined' && remainingMilli > 0;
-    return isNewer || order.pendingSeq !== undefined || isHeldBack;
+    const isHeldBack = orders.get(item.roundId)?.result?.status === 'quarantined';
+    return isUnsure(item) || (isHeldBack && item.remainingMilli > 0);
   };
   const kept = withRemaining(items, cancels, settlements).filter(isKept);
   const keptIds = new Set(kept.map(({ id }) => id));
@@ -91,7 +105,10 @@ async function deleteClosed(
   await ticketSettlements.bulkDelete(
     settlements.filter(isGone).map(({ orderId, itemId }): [string, string] => [orderId, itemId]),
   );
-  return new Set(kept.map(({ ticketId }) => ticketId));
+  return {
+    ticketIds: new Set(kept.map(({ ticketId }) => ticketId)),
+    isUnsure: kept.some(isUnsure),
+  };
 }
 
 /**
@@ -108,7 +125,7 @@ export function applyTicketChanges(
     database.transaction('rw', ticketTables(database), async () => {
       await database.requireActiveDevice();
       const now = (await database.readState('ticketRev')) ?? 0;
-      if (now !== cursor.since && changes.rev <= now) return;
+      if (now !== cursor.rev && changes.rev <= now) return;
       // ถามทุก 3 วินาที ส่วนใหญ่ไม่มีอะไรเปลี่ยน
       if (!changes.isFull && changes.rev === now) return;
 
@@ -153,13 +170,17 @@ export function applyTicketChanges(
       for (const id of closed) {
         const ticket = rows.get(id);
         if (!ticket) continue;
-        if (left.has(id) || ticket.draft.length > 0) rows.set(id, { ...ticket, claim: null });
+        if (left.ticketIds.has(id) || ticket.draft.length > 0)
+          rows.set(id, { ...ticket, claim: null });
         else rows.delete(id);
       }
 
       await tickets.bulkDelete([...before.keys()].filter((id) => !rows.has(id)));
       await tickets.bulkPut([...rows.values()].filter((row) => before.get(row.id) !== row));
       if (changes.rev !== now) await database.writeState('ticketRev', changes.rev);
+      // คำตอบถัดไปไม่พูดถึงบิลนี้อีก ถ้าไม่ถามใหม่ รายการที่เครื่องอื่นคิดเงินแล้วจะค้างและถูกเก็บเงินซ้ำ
+      if (left.isUnsure) await database.writeState('ticketRecheck', true);
+      else if (changes.isFull) await database.state.delete('ticketRecheck');
     }),
   );
 }

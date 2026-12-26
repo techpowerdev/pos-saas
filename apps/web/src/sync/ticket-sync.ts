@@ -88,6 +88,12 @@ const claimLock = (database: DeviceDatabase) => `pos-ticket-claim-${database.nam
 export const withClaimLock = <T>(database: DeviceDatabase, work: () => Promise<T>): Promise<T> =>
   navigator.locks.request(claimLock(database), work) as Promise<T>;
 
+/** รหัสโต๊ะของบิลที่ปิดแล้วแต่ยังไม่ส่ง */
+const readClosingTables = async (database: DeviceDatabase): Promise<unknown[]> =>
+  (await pendingOf(database, 'order.create').toArray()).map(
+    ({ payload }) => (payload as { table?: { id?: unknown } } | null)?.table?.id,
+  );
+
 /** บิลที่เครื่องนี้จองไว้แต่ไม่ได้คิดเงินอยู่ เช่น กดออก หรือคำตอบของการจองมาช้า */
 const readLeftClaims = (database: DeviceDatabase): Promise<string[]> =>
   withLocalErrors(() =>
@@ -99,9 +105,7 @@ const readLeftClaims = (database: DeviceDatabase): Promise<string[]> =>
       const cartTable = await database.readState('cartTable');
       const paying = cartTable?.mode === 'pay' && rootIn(rows, cartTable.ticketId)?.id;
       // บิลที่ปิดแล้วแต่ยังไม่ถึงเซิร์ฟเวอร์ ถ้าเลิกจองตอนนี้อีกเครื่องจะเก็บเงินซ้ำได้
-      const closing = (await pendingOf(database, 'order.create').toArray()).map(
-        ({ payload }) => (payload as { table?: { id?: unknown } } | null)?.table?.id,
-      );
+      const closing = await readClosingTables(database);
       return claimed
         .filter(({ id, tableId }) => id !== paying && !closing.includes(tableId))
         .map(({ id }) => id);
@@ -221,30 +225,34 @@ export type ClaimOutcome = {
 
 type ClaimRequest = {
   ticketId: string;
+  tableId: string;
   staffId: string;
   /** การจองของเครื่องอื่นที่คนขายเห็นก่อนกดคิดเงินแทน */
   takeOver: TicketClaim | null;
 };
 
-const hasUnsent = (database: DeviceDatabase): Promise<boolean> =>
+/** บิลก่อนหน้าของโต๊ะนี้ก็ต้องถึงก่อน เพราะเซิร์ฟเวอร์เลิกการจองของเครื่องนี้เมื่อได้บิล */
+const hasUnsent = (database: DeviceDatabase, tableId: string): Promise<boolean> =>
   withLocalErrors(async () => {
     const unsent = await Promise.all(
       ['ticket.order', 'ticket.cancel'].map((type) => pendingOf(database, type).count()),
     );
-    return unsent.some((count) => count > 0);
+    return (
+      unsent.some((count) => count > 0) || (await readClosingTables(database)).includes(tableId)
+    );
   });
 
 /** จองโต๊ะก่อนคิดเงิน เรียกใน `withClaimLock` ตอบภายใน 3 วินาทีเสมอ */
 export async function claimTicket(
   database: DeviceDatabase,
-  { ticketId, staffId, takeOver }: ClaimRequest,
+  { ticketId, tableId, staffId, takeOver }: ClaimRequest,
 ): Promise<ClaimOutcome> {
   const until = performance.now() + CLAIM_WAIT_MS;
   const left = () => Math.max(1, Math.round(until - performance.now()));
   // เครื่องอื่นต้องเห็นรายการครบก่อน และบิลต้องไม่ถูกคิดเงินโดยขาดรายการของเครื่องนี้
-  if (await hasUnsent(database)) {
+  if (await hasUnsent(database, tableId)) {
     await Promise.race([current?.sendNow(), new Promise((resolve) => setTimeout(resolve, left()))]);
-    if (await hasUnsent(database)) return { name: 'unanswered' };
+    if (await hasUnsent(database, tableId)) return { name: 'unanswered' };
   }
   const cursor = await readTicketCursor(database);
   const seen = takeOver && { deviceId: takeOver.deviceId, claimedAt: takeOver.claimedAt };

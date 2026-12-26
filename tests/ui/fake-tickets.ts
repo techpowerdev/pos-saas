@@ -113,7 +113,9 @@ export class FakeTickets {
     }
     for (const root of new Set(changed.map((id) => this.rootOf(id)))) {
       if (!root) continue;
-      this.refresh(type === 'order.create' ? { ...root, claim: null } : root);
+      // เหมือนเซิร์ฟเวอร์จริง บิลเลิกเฉพาะการจองของเครื่องที่ส่ง
+      const isOwnClaim = type === 'order.create' && root.claim?.deviceId === by.deviceId;
+      this.refresh(isOwnClaim ? { ...root, claim: null } : root);
     }
   }
 
