@@ -108,6 +108,8 @@ const readLeftClaims = (database: DeviceDatabase): Promise<LeftClaim[]> =>
       const paying = cartTable?.mode === 'pay' && rootIn(rows, cartTable.ticketId)?.id;
       // บิลที่ปิดแล้วแต่ยังไม่ถึงเซิร์ฟเวอร์ ถ้าเลิกจองตอนนี้อีกเครื่องจะเก็บเงินซ้ำได้
       const closing = await readClosingTables(database);
+      // บิลที่ปิดก่อนย้ายบอกโต๊ะเดิม รอให้ถึงเซิร์ฟเวอร์ตามลำดับก่อน
+      if ((await pendingOf(database, 'ticket.move').count()) > 0) return [];
       return claimed
         .filter(({ id, tableId }) => id !== paying && !closing.includes(tableId))
         .flatMap(({ id, claim }) => (claim ? { ticketId: id, claimedAt: claim.claimedAt } : []));
@@ -238,7 +240,9 @@ type ClaimRequest = {
 const hasUnsent = (database: DeviceDatabase, tableId: string): Promise<boolean> =>
   withLocalErrors(async () => {
     const unsent = await Promise.all(
-      ['ticket.order', 'ticket.cancel'].map((type) => pendingOf(database, type).count()),
+      ['ticket.order', 'ticket.cancel', 'ticket.move'].map((type) =>
+        pendingOf(database, type).count(),
+      ),
     );
     return (
       unsent.some((count) => count > 0) || (await readClosingTables(database)).includes(tableId)

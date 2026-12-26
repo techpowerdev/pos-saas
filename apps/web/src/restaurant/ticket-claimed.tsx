@@ -1,53 +1,9 @@
 import { type TicketClaim, tableLabel } from '@pos/core';
-import { type ReactNode, useEffect, useRef } from 'react';
-import { Button, Card, Icon, ignoreRepeatTap, Notice } from '../platform/index.ts';
+import { Button, Card, ignoreRepeatTap, Notice } from '../platform/index.ts';
 import { timeText } from '../sync/index.ts';
 import { sittingText } from './table-text.ts';
 import styles from './tables.module.css';
-
-type StepProps = {
-  tableName: string;
-  /** ยอดของโต๊ะที่จัดรูปแบบแล้ว */
-  total: string;
-  isBusy: boolean;
-  onBack: () => void;
-};
-
-type FrameProps = StepProps & {
-  heading: string;
-  detail: string;
-  /** หน้านี้ขึ้นมาแทนรายการของโต๊ะ โปรแกรมอ่านจอจึงต้องย้ายมาที่หัวข้อ */
-  isStep?: boolean;
-  children: ReactNode;
-  actions: ReactNode;
-};
-
-/** สิ่งที่ต้องรู้ก่อนคิดเงินโต๊ะนี้ ขึ้นแทนรายการของโต๊ะ */
-function Frame(props: FrameProps) {
-  const { tableName, heading, detail, isStep = false, isBusy, onBack, children, actions } = props;
-  const title = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    if (isStep) title.current?.focus();
-  }, [isStep]);
-  return (
-    <section className={`${styles.detailPane} ${styles.step}`} aria-label={tableLabel(tableName)}>
-      <div className={styles.phoneOnly}>
-        <Button size="small" disabled={isBusy} onClick={onBack}>
-          <Icon name="back" size={20} />
-          ทุกโต๊ะ
-        </Button>
-      </div>
-      <header>
-        <h1 ref={title} tabIndex={-1}>
-          {heading}
-        </h1>
-        <p className={styles.detail}>{detail}</p>
-      </header>
-      <div className={styles.stepBody}>{children}</div>
-      <footer className={styles.detailFoot}>{actions}</footer>
-    </section>
-  );
-}
+import { type StepProps, TicketStep } from './ticket-step.tsx';
 
 type ClaimedTicketProps = StepProps & {
   claim: TicketClaim;
@@ -60,7 +16,7 @@ type ClaimedTicketProps = StepProps & {
 export function ClaimedTicket({ claim, now, onTakeOver, ...step }: ClaimedTicketProps) {
   const { registerName, staffName, claimedAt } = claim;
   return (
-    <Frame
+    <TicketStep
       {...step}
       heading={tableLabel(step.tableName)}
       detail={`ยอด ${step.total}`}
@@ -102,7 +58,7 @@ export function ClaimedTicket({ claim, now, onTakeOver, ...step }: ClaimedTicket
       {onTakeOver && (
         <Notice>คิดเงินแทนเฉพาะเมื่อเครื่องนั้นเสียหรือค้าง ถาม{staffName}ก่อนว่ารับเงินลูกค้าไปแล้วหรือยัง</Notice>
       )}
-    </Frame>
+    </TicketStep>
   );
 }
 
@@ -125,7 +81,7 @@ export function UncheckedPayment(props: UncheckedPaymentProps) {
       ? ''
       : ` หลัง ${timeText(new Date(answeredAt).toISOString(), new Date().toISOString())}`;
   return (
-    <Frame
+    <TicketStep
       {...step}
       isStep
       heading={isOffline ? 'คิดเงินโดยไม่มีเน็ต' : 'ยังเช็กกับเครื่องอื่นไม่ได้'}
@@ -165,6 +121,6 @@ export function UncheckedPayment(props: UncheckedPaymentProps) {
         </Notice>
       )}
       <Notice>ถ้าเก็บเงินซ้ำ บิลใบที่ส่งทีหลังจะไปรอให้เจ้าของตรวจ</Notice>
-    </Frame>
+    </TicketStep>
   );
 }

@@ -137,6 +137,8 @@ const FAILED_TITLES: Record<SwitchName, string> = {
   send: 'ยังไม่ได้สั่ง',
   'cancel-item': 'ยังไม่ได้ยกเลิกรายการ',
   'cancel-ticket': 'ยังไม่ได้ยกเลิกโต๊ะ',
+  move: 'ยังไม่ได้ย้ายโต๊ะ',
+  'forget-move': 'ยังไม่ได้บันทึกว่ารับทราบ',
 };
 
 function adviceOf(code: LocalErrorCode): ReactNode {

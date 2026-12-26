@@ -10,8 +10,12 @@ import {
   type DeviceDatabase,
   EMPTY_CART,
   leaveTable,
+  mergeOrdered,
+  moveTable,
   newTicketCancel,
+  newTicketMove,
   openTable,
+  orderedTotal,
   readCart,
   readCartTable,
   readHeldBills,
@@ -78,7 +82,8 @@ const order = async (database: DeviceDatabase, table: number, round: number, lin
   return () => sendRound(database, { table: cartTable(table), items });
 };
 
-export type TableAction = 'send' | 'switch' | 'cancelItem' | 'cancelTicket' | 'close' | 'receive';
+export type TableAction =
+  'send' | 'switch' | 'cancelItem' | 'cancelTicket' | 'close' | 'receive' | 'move' | 'merge';
 
 const serverTicket = (id: number, table: number, isOpen: boolean) => ({
   ...{ id: testId(19, id), tableId: testId(18, table), tableName: String(table), isOpen },
@@ -139,7 +144,14 @@ export async function prepareTableAction(
   const { tickets, ticketItems, ticketCancels, ticketSettlements, operations, state } = database;
   for (const table of [tickets, ticketItems, ticketCancels, ticketSettlements, operations])
     await table.clear();
-  await state.bulkDelete(['cartTable', 'heldBills', 'cartPayments', 'ticketRev', 'ticketRecheck']);
+  await state.bulkDelete([
+    'cartTable',
+    'heldBills',
+    'cartPayments',
+    'ticketRev',
+    'ticketRecheck',
+    'sentMoves',
+  ]);
   await saveCart(database, { ...EMPTY_CART, lines: [testCartLine(9)] });
   await (await order(database, 1, 1, testCartLine(1)))();
   await (await order(database, 1, 2, testCartLine(2)))();
@@ -169,6 +181,26 @@ export async function prepareTableAction(
       }),
     });
     return () => cancelOrdered(database, operation);
+  }
+  if (action === 'move' || action === 'merge') {
+    // โต๊ะ 2 มีแต่รอบที่ยังไม่สั่ง จึงเป็นการย้าย ส่วนโต๊ะ 3 สั่งแล้ว จึงเป็นการรวม
+    if (action === 'merge') await (await order(database, 3, 1, testCartLine(4)))();
+    const to = action === 'merge' ? 3 : 2;
+    const totalOf = async (n: number) => {
+      const { tickets } = await readTables(database);
+      const ticket = tickets.find(({ tableId }) => tableId === testId(18, n));
+      const total = orderedTotal(mergeOrdered(ticket?.items ?? []));
+      if (total === null) throw new Error('อ่านยอดไม่ได้');
+      return total;
+    };
+    const operation = newTicketMove(ticketId, {
+      from: { id: testId(18, 1), name: '1' },
+      to: { id: testId(18, to), name: String(to) },
+      into: action === 'merge' ? { ticketId: testId(19, 3), totalSatang: await totalOf(3) } : null,
+      ...{ openedBy: STAFF_ID, openedAt: SOLD_AT, movedBy: STAFF_ID },
+      totalSatang: await totalOf(1),
+    });
+    return () => moveTable(database, { operation, isDraftOnly: false });
   }
   const pay = cartTable(1, 'pay');
   const { cart } = await openTable(database, { table: pay, current: EMPTY_CART, hold: HOLD });

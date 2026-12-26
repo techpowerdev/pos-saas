@@ -2,6 +2,7 @@ import type { TicketChanges } from '@pos/core';
 import type { DeviceDatabase, Ticket, TicketItem } from './database.ts';
 import { withLocalErrors } from './local-error.ts';
 import { type OrderedItem, withRemaining } from './ticket-lines.ts';
+import { checkSentMoves, readWaitingMoves, replayMoves, undoMoves } from './ticket-move.ts';
 import { joinDrafts, pendingOf, rootIn, ticketTables } from './ticket-rows.ts';
 
 /** สิ่งที่เครื่องมีก่อนถาม ใช้บอกว่ารายการไหนที่คำตอบยังไม่รู้จัก */
@@ -14,6 +15,8 @@ export type TicketCursor = {
   lastSeq: number;
   /** รอบที่ยังไม่ส่งตอนถาม */
   unsentRounds: ReadonlySet<string>;
+  /** งานย้ายที่ยังไม่ส่งตอนถาม */
+  unsentMoves: ReadonlySet<string>;
 };
 
 /** ต้องอ่านก่อนถามเซิร์ฟเวอร์ทุกครั้ง */
@@ -22,14 +25,17 @@ export const readTicketCursor = (database: DeviceDatabase): Promise<TicketCursor
     database.transaction('r', database.state, database.operations, async () => {
       await database.requireActiveDevice();
       const unsent = await pendingOf(database, 'ticket.order').toArray();
+      const moves = await pendingOf(database, 'ticket.move').toArray();
       const rev = (await database.readState('ticketRev')) ?? 0;
-      // ชุดเต็มตอบได้แน่เมื่อทุกรอบถึงเซิร์ฟเวอร์แล้วเท่านั้น
-      const isFull = unsent.length === 0 && (await database.readState('ticketRecheck'));
+      // ชุดเต็มตอบได้แน่เมื่อทุกรอบและทุกการย้ายถึงเซิร์ฟเวอร์แล้วเท่านั้น
+      const isAllSent = unsent.length === 0 && moves.length === 0;
+      const isFull = isAllSent && (await database.readState('ticketRecheck'));
       return {
         since: isFull ? 0 : rev,
         rev,
         lastSeq: (await database.readState('lastSeq')) ?? 0,
         unsentRounds: new Set(unsent.map(({ opId }) => opId)),
+        unsentMoves: new Set(moves.map(({ opId }) => opId)),
       };
     }),
   );
@@ -50,9 +56,15 @@ function moveDrafts(rows: Map<string, Ticket>): void {
 }
 
 /** โต๊ะที่เปิดจากเครื่องนี้และยังไม่ถึงเซิร์ฟเวอร์ รวมกับบิลที่โต๊ะนั้นมีอยู่แล้วแบบเดียวกับที่เซิร์ฟเวอร์จะทำ */
-function mergeUnsent(rows: Map<string, Ticket>, isOpen: ReadonlyMap<string, boolean>): void {
+function mergeUnsent(
+  rows: Map<string, Ticket>,
+  isOpen: ReadonlyMap<string, boolean>,
+  /** บิลที่กำลังย้ายออก ลูกค้าใหม่ของโต๊ะเดิมต้องไม่รวมด้วย */
+  leaving: ReadonlySet<string>,
+): void {
   const mainOf = new Map<string, string>();
   for (const { id, tableId, mergedInto } of rows.values()) {
+    if (leaving.has(id)) continue;
     if (mergedInto === null && isOpen.get(id) !== false) mainOf.set(tableId, id);
   }
   for (const ticket of [...rows.values()]) {
@@ -111,6 +123,14 @@ async function deleteClosed(
   };
 }
 
+async function noteLostMoves(database: DeviceDatabase, rows: Map<string, Ticket>): Promise<void> {
+  const sent = await database.readState('sentMoves');
+  if (!sent) return;
+  const lost = checkSentMoves(rows, sent);
+  if (lost.length > 0) await database.writeState('sentMoves', lost);
+  else await database.state.delete('sentMoves');
+}
+
 /**
  * รวมสิ่งที่เปลี่ยนจากเซิร์ฟเวอร์เข้ากับแถวในเครื่องด้วยรหัส แถวที่มีแล้วไม่ถูกทับ (ADR R3-01)
  * คำตอบที่มาช้ากว่าคำตอบอื่นถูกทิ้ง ถ้าแอปปิดระหว่างนี้ ถามใหม่ด้วยเลขเดิมได้ผลเดิม
@@ -131,9 +151,16 @@ export function applyTicketChanges(
 
       const before = new Map((await tickets.toArray()).map((ticket) => [ticket.id, ticket]));
       const rows = new Map(before);
+      const moves = await readWaitingMoves(database, cursor);
+      const leaving = new Set(moves.map(({ ticketId }) => ticketId));
+      undoMoves(rows);
       const isOpen = new Map(changes.tickets.map((ticket) => [ticket.id, ticket.isOpen]));
       for (const { isOpen: _isOpen, ...ticket } of changes.tickets) {
         rows.set(ticket.id, { draft: [], bill: null, ...rows.get(ticket.id), ...ticket });
+      }
+      for (const id of [...leaving]) {
+        const root = rootIn(rows, id);
+        if (root) leaving.add(root.id);
       }
 
       const known = await ticketItems.bulkGet(changes.items.map(({ id }) => id));
@@ -163,7 +190,7 @@ export function applyTicketChanges(
         const root = rootIn(rows, id);
         return !(isOpen.get(root?.id ?? id) ?? !changes.isFull);
       };
-      mergeUnsent(rows, isOpen);
+      mergeUnsent(rows, isOpen, leaving);
       const closed = [...rows.keys()].filter(isClosed);
       moveDrafts(rows);
       const left = await deleteClosed(database, closed, cursor);
@@ -176,15 +203,18 @@ export function applyTicketChanges(
         else if (ticket.draft.length > 0) rows.set(id, { ...draftOnly, claim: null });
         else rows.delete(id);
       }
-      mergeUnsent(rows, isOpen);
+      mergeUnsent(rows, isOpen, leaving);
       moveDrafts(rows);
+      await replayMoves(database, rows, moves);
 
       await tickets.bulkDelete([...before.keys()].filter((id) => !rows.has(id)));
       await tickets.bulkPut([...rows.values()].filter((row) => before.get(row.id) !== row));
       if (changes.rev !== now) await database.writeState('ticketRev', changes.rev);
       // คำตอบถัดไปไม่พูดถึงบิลนี้อีก ถ้าไม่ถามใหม่ รายการที่เครื่องอื่นคิดเงินแล้วจะค้างและถูกเก็บเงินซ้ำ
-      if (left.isUnsure) await database.writeState('ticketRecheck', true);
+      const hasWaiting = left.isUnsure || moves.length > 0;
+      if (hasWaiting) await database.writeState('ticketRecheck', true);
       else if (changes.isFull) await database.state.delete('ticketRecheck');
+      if (changes.isFull && !hasWaiting) await noteLostMoves(database, rows);
     }),
   );
 }

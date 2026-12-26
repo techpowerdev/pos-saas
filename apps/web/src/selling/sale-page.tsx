@@ -406,7 +406,7 @@ export function SalePage(props: SalePageProps) {
       name: 'send',
       work: () => sendRound(database, { table, items }),
       isDone: () => hasTicketItem(database, first.id),
-      onDone: () => onTables?.(`สั่งเข้า${tableLabel(table.tableName)} แล้ว`),
+      onDone: (tableName) => onTables?.(`สั่งเข้า${tableLabel(tableName)} แล้ว`),
     });
   };
 

@@ -196,10 +196,12 @@
   background: var(--paper);
 }
 
+.board header p,
 .detailPane header p {
   margin: 0;
 }
 
+.board h1:focus,
 .detailPane h1:focus {
   outline: none;
 }
@@ -222,6 +224,17 @@
   margin: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+.facts > .sum {
+  align-items: baseline;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-weight: 600;
+}
+
+.sum > dd {
+  font-size: 1.25rem;
 }
 
 .questions {
@@ -269,7 +282,7 @@
   font-weight: 500;
 }
 
-.roundHead > .unsent {
+.roundHead > .tag {
   padding: 0 10px;
   border-radius: 999px;
   background: var(--info-soft);
@@ -306,7 +319,7 @@
 
 .actions {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
   gap: 10px;
 }
 

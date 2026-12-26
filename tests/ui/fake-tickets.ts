@@ -5,6 +5,7 @@ import {
   type PushedOperation,
   type TicketChanges,
   ticketCancelSchema,
+  ticketMoveSchema,
   ticketOrderSchema,
   unpaidMilli,
 } from '@pos/core';
@@ -33,6 +34,8 @@ export class FakeTickets {
   polls = 0;
   /** โต๊ะและเครื่องที่ถูกจองหรือเลิกจองสำเร็จ ตามลำดับ */
   readonly claims: string[] = [];
+  /** การย้ายที่ได้รับ ตามลำดับ */
+  readonly moves: string[] = [];
 
   private rootOf(ticketId: string): Row<'tickets'> | undefined {
     const ticket = this.tickets.get(ticketId);
@@ -78,8 +81,37 @@ export class FakeTickets {
     this.tickets.set(other.id, { ...other, rev: this.rev });
   }
 
+  /** งานที่ไม่มีผลก็ให้เลขใหม่ เครื่องที่ย้ายไปก่อนจึงได้ที่อยู่จริง */
+  private move(ticketId: string, payload: unknown, by: FakeStation): void {
+    const { from, to, into } = ticketMoveSchema.parse(payload);
+    const { rev } = this;
+    const root = this.rootOf(ticketId);
+    if (!root) throw new Error('เซิร์ฟเวอร์จำลองต้องได้งานสั่งก่อนงานย้าย');
+    const seen = into && this.rootOf(into.ticketId);
+    const target = seen?.isOpen
+      ? seen
+      : [...this.tickets.values()].find(({ tableId, isOpen }) => isOpen && tableId === to.id);
+    const isPaying = [root, target].some(
+      (ticket) => ticket?.claim && ticket.claim.deviceId !== by.deviceId,
+    );
+    const isSkipped =
+      root.tableId !== from.id || target?.id === root.id || !root.isOpen || isPaying;
+    this.moves.push(`${from.name} ไป ${to.name}${isSkipped ? ' ไม่มีผล' : ''}`);
+    if (isSkipped) this.tickets.set(root.id, { ...root, rev });
+    else if (!target)
+      this.tickets.set(root.id, { ...root, rev, tableId: to.id, tableName: to.name });
+    else {
+      for (const ticket of this.tickets.values()) {
+        if (ticket.id !== root.id && ticket.mergedInto !== root.id) continue;
+        const merged = { rev, mergedInto: target.id, isOpen: false, claim: null };
+        this.tickets.set(ticket.id, { ...ticket, ...merged });
+      }
+      this.tickets.set(target.id, { ...target, rev });
+    }
+  }
+
   receive({ type, opId, entityId, occurredAt, payload }: PushedOperation, by: FakeStation): void {
-    if (!['ticket.order', 'ticket.cancel', 'order.create'].includes(type)) return;
+    if (!['ticket.order', 'ticket.cancel', 'ticket.move', 'order.create'].includes(type)) return;
     this.rev += 1;
     const { rev } = this;
     let changed: string[] = [entityId];
@@ -96,8 +128,11 @@ export class FakeTickets {
           ...item,
           ...{ ticketId: entityId, roundId: opId, position, orderedBy, orderedAt: occurredAt, rev },
           registerName: by.registerName,
+          tableName: table.name,
         });
       });
+    } else if (type === 'ticket.move') {
+      this.move(entityId, payload, by);
     } else if (type === 'ticket.cancel') {
       const { items, reason, cancelledBy } = ticketCancelSchema.parse(payload);
       for (const { id, itemId, qtyMilli } of items) {
