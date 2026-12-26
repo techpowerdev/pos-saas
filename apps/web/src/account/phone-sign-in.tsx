@@ -14,10 +14,12 @@ type PhoneSignInProps = {
   onRestoring?: (active: boolean) => void;
   /** หน้าถัดไปให้ตั้ง PIN ใหม่อยู่แล้ว */
   setsPinNext?: boolean;
+  label?: string;
 };
 
 /** ยืนยันเบอร์โทรด้วยรหัส SMS ใช้ทั้งสมัคร เข้าใช้ และลืม PIN */
-export function PhoneSignIn({ onDone, onRestoring, setsPinNext = false }: PhoneSignInProps) {
+export function PhoneSignIn(props: PhoneSignInProps) {
+  const { onDone, onRestoring, setsPinNext = false, label = 'เบอร์โทร' } = props;
   const [phone, setPhone] = useState('');
   const [phoneError, setPhoneError] = useState<string>();
   const [challenge, setChallenge] = useState<string | null>(null);
@@ -66,7 +68,7 @@ export function PhoneSignIn({ onDone, onRestoring, setsPinNext = false }: PhoneS
     return (
       <Form submit="ส่งรหัสทาง SMS" busy={busy} error={error} onSubmit={sendCode}>
         <TextField
-          label="เบอร์โทร"
+          label={label}
           type="tel"
           inputMode="tel"
           autoComplete="tel-national"

@@ -101,15 +101,16 @@ export function ChooseDevice({ usesFirstPin, onEnrolled, onOther }: ChooseDevice
   );
 }
 
-type RevokedDeviceProps = { onPair: () => void };
+type RevokedDeviceProps = { onPair: () => void; onRecover: () => void };
 
-export function RevokedDevice({ onPair }: RevokedDeviceProps) {
+export function RevokedDevice({ onPair, onRecover }: RevokedDeviceProps) {
   return (
     <Screen title="เครื่องนี้ถูกถอดออกจากร้านแล้ว" lead="กรุณาติดต่อเจ้าของร้านถ้ายังต้องใช้เครื่องนี้ขาย">
       <UnsentNotice>
         ต่อเน็ตไว้ แอปจะส่งให้เจ้าของตรวจเอง อย่าลบแอปหรือล้างข้อมูลเบราว์เซอร์จนกว่าจะส่งครบ
       </UnsentNotice>
       <Button onClick={onPair}>ใส่รหัสจับคู่ใหม่</Button>
+      <Button onClick={onRecover}>เบอร์เจ้าของใช้ไม่ได้แล้ว</Button>
     </Screen>
   );
 }

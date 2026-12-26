@@ -2,27 +2,37 @@ import {
   type AuditQuery,
   auditPageSchema,
   type ChangePhone,
+  type CheckRecovery,
+  type CompleteRecovery,
   type CreateMembershipNotice,
   type CreateShop,
   deviceProfileSchema,
   enrolledSchema,
   enrollmentCodeSchema,
+  type LinkRecovery,
   legalStatusSchema,
   membershipSchema,
   meSchema,
   type NewPhoneCode,
+  type OpenRecovery,
   operatorLegalSchema,
   operatorMembershipsSchema,
+  operatorRecoveriesSchema,
+  operatorRecoveryDetailSchema,
   operatorShopDetailSchema,
   otpChallengeSchema,
   ownerIdCardNameSchema,
   ownerPhoneSchema,
   type PublishLegal,
   type RecordMembershipPayment,
+  recoveryCompletedSchema,
+  recoveryStatusSchema,
   registerListSchema,
   registerSchema,
+  type SettleObjection,
   type ShopPromptpay,
   type ShopTaxProfile,
+  settledRecoverySchema,
   shopLegalSchema,
   shopNameSchema,
   shopPromptpaySchema,
@@ -128,6 +138,33 @@ export const api = {
     call(otpChallengeSchema, 'POST', '/v1/owner-phone/new-code', input),
   changePhone: (input: ChangePhone) =>
     call(ownerPhoneSchema, 'POST', '/v1/owner-phone/change', input),
+  recovery: () => call(recoveryStatusSchema, 'GET', '/v1/recoveries/current'),
+  recoveryCode: (phone: string) =>
+    call(otpChallengeSchema, 'POST', '/v1/recoveries/code', { phone }),
+  openRecovery: (codes: OpenRecovery) =>
+    call(recoveryStatusSchema, 'POST', '/v1/recoveries', codes),
+  openRecoveryWithoutDevice: () =>
+    call(recoveryStatusSchema, 'POST', '/v1/recoveries/without-device'),
+  cancelRecovery: () => call(recoveryStatusSchema, 'POST', '/v1/recoveries/cancel'),
+  objectRecovery: (id: string) => call(recoveryStatusSchema, 'POST', `/v1/recoveries/${id}/object`),
+  completeRecovery: (input: CompleteRecovery) =>
+    call(recoveryCompletedSchema, 'POST', '/v1/recoveries/complete', input),
+  operatorRecoveries: async () =>
+    (await call(operatorRecoveriesSchema, 'GET', '/v1/operator/recoveries')).recoveries,
+  operatorRecovery: (id: string) =>
+    call(operatorRecoveryDetailSchema, 'GET', `/v1/operator/recoveries/${id}`),
+  linkRecovery: (id: string, input: LinkRecovery) =>
+    call(operatorRecoveryDetailSchema, 'POST', `/v1/operator/recoveries/${id}/link`, input),
+  checkRecovery: (id: string, input: CheckRecovery) =>
+    call(operatorRecoveryDetailSchema, 'POST', `/v1/operator/recoveries/${id}/check`, input),
+  recoveryApprovalCode: () =>
+    call(otpChallengeSchema, 'POST', '/v1/operator/recoveries/approval-code'),
+  approveRecovery: (id: string, codes: OpenRecovery) =>
+    call(operatorRecoveryDetailSchema, 'POST', `/v1/operator/recoveries/${id}/approve`, codes),
+  rejectRecovery: (id: string, reason: string) =>
+    call(done, 'POST', `/v1/operator/recoveries/${id}/reject`, { reason }),
+  settleRecovery: (id: string, input: SettleObjection) =>
+    call(settledRecoverySchema, 'POST', `/v1/operator/recoveries/${id}/settle`, input),
   /** รอไม่นาน เพราะตรวจในเครื่องแทนได้ */
   ownerPin: (staffId: string, pin: string) =>
     call(done, 'POST', '/v1/auth/pin', { staffId, pin }, 5000),

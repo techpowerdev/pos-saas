@@ -29,6 +29,7 @@ import {
   toTimeInput,
 } from './membership-text.ts';
 import { OperatorLegalPage } from './operator-legal-page.tsx';
+import { OperatorRecoveryPage } from './operator-recovery-page.tsx';
 import { useOwnerTask } from './owner-task.tsx';
 import { Form, fieldErrors } from './screen.tsx';
 
@@ -40,6 +41,16 @@ export function OperatorPage({ onEnded }: { onEnded: () => void }) {
   const [shopId, setShopId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [isLegalOpen, setIsLegalOpen] = useState(false);
+  const [isRecoveryOpen, setIsRecoveryOpen] = useState(false);
+  if (isRecoveryOpen) {
+    return (
+      <OperatorRecoveryPage
+        prompt={PROMPT}
+        onBack={() => setIsRecoveryOpen(false)}
+        onEnded={onEnded}
+      />
+    );
+  }
   if (isLegalOpen) {
     return (
       <OperatorLegalPage prompt={PROMPT} onBack={() => setIsLegalOpen(false)} onEnded={onEnded} />
@@ -53,6 +64,7 @@ export function OperatorPage({ onEnded }: { onEnded: () => void }) {
       onSearch={setSearch}
       onOpen={setShopId}
       onOpenLegal={() => setIsLegalOpen(true)}
+      onOpenRecoveries={() => setIsRecoveryOpen(true)}
       onEnded={onEnded}
     />
   );
@@ -64,10 +76,13 @@ type ShopListProps = {
   onSearch: (text: string) => void;
   onOpen: (shopId: string) => void;
   onOpenLegal: () => void;
+  onOpenRecoveries: () => void;
   onEnded: () => void;
 };
 
-function ShopList({ search, onSearch, onOpen, onOpenLegal, onEnded }: ShopListProps) {
+function ShopList(props: ShopListProps) {
+  const { search, onSearch, onOpen, onOpenLegal, onOpenRecoveries, onEnded } = props;
+  const [recoveryCount, setRecoveryCount] = useState(0);
   const [list, setList] = useState<(OperatorMemberships & { search: string }) | null>(null);
   const [text, setText] = useState(search);
   const { busy, error, run, confirm } = useOwnerTask(onEnded, PROMPT);
@@ -84,6 +99,11 @@ function ShopList({ search, onSearch, onOpen, onOpenLegal, onEnded }: ShopListPr
   // biome-ignore lint/correctness/useExhaustiveDependencies: โหลดครั้งเดียวเมื่อเปิดหน้า
   useEffect(() => {
     load(search);
+    // นับไม่ได้ก็ยังเปิดหน้าคำขอได้
+    api
+      .operatorRecoveries()
+      .then(({ length }) => setRecoveryCount(length))
+      .catch(() => {});
   }, []);
 
   return (
@@ -112,6 +132,15 @@ function ShopList({ search, onSearch, onOpen, onOpenLegal, onEnded }: ShopListPr
       )}
       <Button disabled={busy} onClick={() => load(search)}>
         โหลดรายการใหม่
+      </Button>
+
+      <Button
+        onClick={({ nativeEvent }) => {
+          ignoreRepeatTap(nativeEvent);
+          onOpenRecoveries();
+        }}
+      >
+        {recoveryCount > 0 ? `คำขอกู้ร้าน (${recoveryCount})` : 'คำขอกู้ร้าน'}
       </Button>
 
       <h2>{list?.search ? `ผลการค้นหา “${list.search}”` : 'ใกล้หมดหรือหมดแล้ว'}</h2>

@@ -271,7 +271,7 @@ describe('กู้ร้านจากเครื่องขาย', () => {
     }
     expect((await check(id, code)).body.code).toBe('check_limit');
     const { body } = await operator.get(`/v1/operator/recoveries/${id}`);
-    expect(body.attemptsLeft).toBe(0);
+    expect(body).toMatchObject({ attemptsLeft: 0, isChecked: false });
     expect(JSON.stringify(body)).not.toContain('สมมติ ตัวอย่าง');
   });
 
@@ -462,6 +462,8 @@ describe('คัดค้าน', () => {
     await check(request.id, request.code, { name: 'คนหลัง ตัวอย่าง' });
     expect((await approve(request.id)).status).toBe(200);
     await objectTo(owner, request.id);
+    const { body } = await operator.get(`/v1/operator/recoveries/${request.id}`);
+    expect(body).toMatchObject({ status: 'objected', isChecked: true });
     const reply = await settle(request.id, { result: 'passed', ...passed });
     expect(reply.body).toEqual({ status: 'rejected' });
     expect(await outcomeOf(request.id)).toBe('rejected');
