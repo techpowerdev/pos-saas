@@ -1,11 +1,11 @@
 import { type PushRequest, type PushResponse, pushResponseSchema } from '@pos/core';
+import { REVOKED_GRACE_DAYS } from '../account/index.ts';
 import { AppError, type Database } from '../platform/index.ts';
 import type { Sender } from './handler.ts';
+import { findQueueOwner } from './previous-device.ts';
 import { countQuarantined } from './quarantine-list.ts';
 import { type OnInternalError, type OperationResult, receiveOperation } from './receive.ts';
 
-/** เครื่องที่หายอาจอยู่ในมือคนอื่น จึงรับงานค้างได้จำกัด (ADR A4-02) */
-const REVOKED_GRACE_DAYS = 30;
 const MAX_REVOKED_OPERATIONS = 10_000;
 
 type Reporter = {
@@ -17,14 +17,11 @@ type Reporter = {
 /** รับทีละงานตามลำดับ ถ้าฐานข้อมูลขัดข้องกลางชุด ตอบเฉพาะงานที่บันทึกแล้ว */
 export async function push(
   database: Database,
-  sender: Sender,
+  signedIn: Sender,
   { deviceId, operations, pendingCount }: PushRequest,
   { onInternalError, onInterrupted }: Reporter,
 ): Promise<PushResponse> {
-  // จับคู่ใหม่แล้วแต่แท็บเก่ายังถือคิวของเครื่องเดิมอยู่ ถ้ารับไว้ บิลเดิมจะไปอยู่ในชื่อเครื่องใหม่
-  if (deviceId !== sender.deviceId) {
-    throw new AppError(409, 'wrong_device', 'เครื่องนี้ถูกเปลี่ยนการจับคู่แล้ว กรุณาเปิดแอปใหม่');
-  }
+  const sender = await findQueueOwner(database, signedIn, deviceId);
   await requireAccepted(database, sender);
   const results: OperationResult[] = [];
   for (const operation of operations) {
@@ -67,7 +64,10 @@ async function finish(
   const { shopId, deviceId } = sender;
   return database.withShop(shopId, async (tx) => {
     const { rows } = await tx.query<{ now: Date; last_rev: string }>(
-      `UPDATE pos.devices SET pending_ops = $3 WHERE shop_id = $1 AND id = $2
+      `UPDATE pos.devices SET pending_ops = $3,
+         -- เครื่องที่ถูกถอดไม่มีใครบันทึกเวลาให้ หน้าเครื่องขายใช้ดูว่าจำนวนนี้แจ้งหลังถูกถอด
+         last_seen_at = CASE WHEN revoked_at IS NULL THEN last_seen_at ELSE now() END
+       WHERE shop_id = $1 AND id = $2
        RETURNING now(), (SELECT last_rev FROM pos.shop_revs WHERE shop_id = $1) AS last_rev`,
       [shopId, deviceId, Math.max(0, pending)],
     );

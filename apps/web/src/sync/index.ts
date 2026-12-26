@@ -114,7 +114,7 @@ export {
   type UnsentStock,
   useLocalStock,
 } from './stock.ts';
-export { startSync, syncNow } from './sync-loop.ts';
+export { sendPreviousNow, startSync, syncNow } from './sync-loop.ts';
 export { SyncPill, useOffline } from './sync-pill.tsx';
 export { mergeOrdered, type OrderedItem, orderedTotal } from './ticket-lines.ts';
 export {

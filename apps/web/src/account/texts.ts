@@ -52,10 +52,13 @@ export const clockText = (iso: string) => clockFormat.format(new Date(iso));
 
 /** ระบบบันทึกเวลาติดต่อทุก 5 นาที จึงไม่บอกละเอียดกว่านั้น */
 export function lastSeenText(iso: string | null, now = Date.now()): string {
-  if (!iso) return 'ยังไม่เคยติดต่อ';
-  const minutes = (now - Date.parse(iso)) / 60_000;
-  return minutes < 6 ? 'ใช้งานอยู่' : `ติดต่อล่าสุด ${timeFormat.format(new Date(iso))}`;
+  const minutes = iso ? (now - Date.parse(iso)) / 60_000 : Number.POSITIVE_INFINITY;
+  return minutes < 6 ? 'ใช้งานอยู่' : lastContactText(iso);
 }
+
+/** ใช้กับเครื่องที่เลิกใช้แล้วด้วย จึงไม่บอกว่าใช้งานอยู่ */
+export const lastContactText = (iso: string | null): string =>
+  iso ? `ติดต่อล่าสุด ${timeFormat.format(new Date(iso))}` : 'ยังไม่เคยติดต่อ';
 
 export const pendingText = (count: number) =>
   count > 0 ? `แจ้งว่ามีบิลรอส่ง ${count} บิล` : 'ไม่มีบิลที่แจ้งว่ารอส่ง';

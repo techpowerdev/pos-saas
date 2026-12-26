@@ -37,7 +37,7 @@ it('image จริงสร้างฐานจากศูนย์ได้ 
   const run = () =>
     compose('run', '--rm', '-T', '-e', `MIGRATION_DATABASE_URL=${inside}`, 'migrate');
   expect(await run()).toBe(
-    'รันแล้ว: 0001-initial.sql, 0002-account-access.sql, 0003-sync-conflicts.sql, 0004-default-modifier.sql, 0005-quarantine-review.sql, 0006-stock-reasons.sql, 0007-membership.sql, 0008-cash-note.sql, 0009-document-shop-name.sql, 0010-legal-acceptance.sql, 0011-phone-change.sql, 0013-owner-recovery.sql, 0015-dining-tables.sql',
+    'รันแล้ว: 0001-initial.sql, 0002-account-access.sql, 0003-sync-conflicts.sql, 0004-default-modifier.sql, 0005-quarantine-review.sql, 0006-stock-reasons.sql, 0007-membership.sql, 0008-cash-note.sql, 0009-document-shop-name.sql, 0010-legal-acceptance.sql, 0011-phone-change.sql, 0013-owner-recovery.sql, 0015-dining-tables.sql, 0016-previous-device.sql',
   );
   expect(await run()).toBe('ไม่มี migration ใหม่');
 });

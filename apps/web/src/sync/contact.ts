@@ -1,4 +1,9 @@
-import type { DeviceDatabase, SyncRecord } from './database.ts';
+import {
+  type DeviceDatabase,
+  NO_PREVIOUS,
+  type PreviousQueues,
+  type SyncRecord,
+} from './database.ts';
 import { withLocalErrors } from './local-error.ts';
 import { type OfflineState, offlineMs, offlineState, serverMs } from './offline-days.ts';
 
@@ -55,6 +60,8 @@ export type SyncStatus = {
   /** นาฬิกาเครื่องเร็วกว่าเซิร์ฟเวอร์เท่าไร `null` คือคลาดไม่เกิน 5 นาที */
   clockSkewMs: number | null;
   offline: OfflineState;
+  /** งานค้างจากการจับคู่ครั้งก่อน ไม่รวมใน `pending` */
+  previous: PreviousQueues;
 };
 
 /** นาฬิกาเครื่องช้ากว่าเซิร์ฟเวอร์เกิน 5 นาที ไม่มี `serverTime` ใช้ที่วัดได้ตอนติดต่อครั้งล่าสุด */
@@ -83,6 +90,7 @@ export function readSyncStatus(database: DeviceDatabase): Promise<SyncStatus> {
         contactAt,
         clockSkewMs: Math.abs(clockSkewMs) > MAX_CLOCK_SKEW_MS ? clockSkewMs : null,
         offline: offlineState(record, now),
+        previous: (await database.readState('previous')) ?? NO_PREVIOUS,
       };
     }),
   );

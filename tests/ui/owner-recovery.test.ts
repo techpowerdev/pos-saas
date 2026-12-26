@@ -175,6 +175,7 @@ describe('รับร้านคืน', () => {
       code: '02',
       name: 'จุดคิดเงิน 2',
       device: { ...suspect, enrolledAt: api.recovery.at(-10) },
+      previousDevices: [],
     });
     api.recovery.request({
       status: 'ready',

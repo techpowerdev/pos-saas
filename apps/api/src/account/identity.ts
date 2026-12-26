@@ -31,7 +31,9 @@ export type DeviceIdentity = {
   registerId: string;
   revokedAt: Date | null;
 };
-const REVOKED_DEVICE_MS = 30 * 24 * 60 * 60 * 1000;
+/** เครื่องที่หายอาจอยู่ในมือคนอื่น จึงรับงานค้างและคำขอกู้ร้านได้จำกัด (ADR A4-02) */
+export const REVOKED_GRACE_DAYS = 30;
+const REVOKED_DEVICE_MS = REVOKED_GRACE_DAYS * 24 * 60 * 60 * 1000;
 /** เครื่องที่จับคู่อยู่ หรือถูกถอดไม่เกิน 30 วัน ถ้านานกว่านั้นอาจอยู่กับคนอื่นแล้ว */
 export const isRecentDevice = ({ revokedAt }: DeviceIdentity) =>
   !revokedAt || Date.now() - revokedAt.getTime() <= REVOKED_DEVICE_MS;

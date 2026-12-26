@@ -23,11 +23,23 @@ function fitRequest(operations: Operation[]): Operation[] {
   return end === -1 ? operations : operations.slice(0, end);
 }
 
-/** งานชุดถัดไปที่อยู่หลังลำดับ `after` หยุดด้วย `device_replaced` เมื่อเบราว์เซอร์เปลี่ยนไปใช้เครื่องอื่นแล้ว */
-export function readBatch(database: DeviceDatabase, after: number): Promise<Batch> {
+/** `replaced` คือตั้งใจส่งคิวของเครื่องที่เบราว์เซอร์นี้เลิกใช้แล้ว */
+export type QueueOwner = 'active' | 'replaced';
+
+/**
+ * งานชุดถัดไปที่อยู่หลังลำดับ `after`
+ * คิวแบบ `active` หยุดด้วย `device_replaced` เมื่อเบราว์เซอร์เปลี่ยนไปใช้เครื่องอื่นแล้ว
+ */
+export function readBatch(
+  database: DeviceDatabase,
+  after: number,
+  owner: QueueOwner,
+): Promise<Batch> {
   return withLocalErrors(() =>
     database.transaction('r', database.state, database.operations, async () => {
-      const { deviceId } = await database.requireActiveDevice();
+      const { deviceId } = await (owner === 'active'
+        ? database.requireActiveDevice()
+        : database.requireDevice());
       const pending = database.operations.where('pendingSeq').above(after);
       return {
         deviceId,

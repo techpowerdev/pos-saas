@@ -79,6 +79,18 @@ export type SyncRecord = {
   stuck: number;
 };
 
+/** จำนวนงานที่ยังไม่ส่งจากการจับคู่ครั้งก่อนในเบราว์เซอร์นี้ */
+export type PreviousQueues = {
+  /** ร้านเดียวกัน แอปกำลังส่งให้ */
+  waiting: number;
+  /** งานใน `waiting` ที่เซิร์ฟเวอร์ไม่รับคำขอ ลองใหม่เองเรื่อย ๆ แต่ควรให้คนดู */
+  stuck: number;
+  /** ร้านเดียวกัน แต่เซิร์ฟเวอร์ไม่ให้ส่งแทน */
+  refused: number;
+  /** ของร้านอื่น ไม่ส่ง */
+  otherShop: number;
+};
+
 /** จำนวนครั้งที่ใส่ PIN ผิดติดกัน และเวลาที่ลองใหม่ได้ (มิลลิวินาที) */
 export type PinAttempts = { wrong: number; pausedUntil: number };
 
@@ -212,6 +224,10 @@ type State = {
   device: EnrolledDevice;
   /** เบราว์เซอร์นี้เปลี่ยนไปใช้เครื่องอื่นแล้ว ฐานนี้จึงรับงานใหม่ไม่ได้ */
   replacedBy: string;
+  /** ฐานที่เลิกใช้แล้วและเซิร์ฟเวอร์รับครบแล้ว */
+  handedOver: true;
+  /** ไม่มีคือยังไม่ได้ดู หรือไม่มีอะไรค้าง */
+  previous: PreviousQueues;
   lastSeq: number;
   /** ข้อมูลร้านที่ได้รับแล้ว `complete` เป็นจริงเมื่อเคยได้ครบทุกชุด `rowsVersion` บอกว่าแอปรุ่นไหนเก็บ */
   pull: { cursor: number; complete: boolean; rowsVersion?: number };
@@ -246,10 +262,15 @@ type State = {
 };
 type StateRow = { [Key in keyof State]: { key: Key; value: State[Key] } }[keyof State];
 
+export const NO_PREVIOUS: PreviousQueues = { waiting: 0, stuck: 0, refused: 0, otherShop: 0 };
+
 /** strict: ถือว่าบันทึกแล้วต่อเมื่อเบราว์เซอร์สั่งเขียนลงดิสก์แล้ว (ADR T4-04) */
 const DATABASE_OPTIONS = { chromeTransactionDurability: 'strict', cache: 'disabled' } as const;
 
 export const databaseName = (deviceId: string) => `pos-${deviceId}`;
+/** `undefined` คือไม่ใช่ฐานของเครื่องที่จับคู่ */
+export const deviceIdOf = (name: string) =>
+  /^pos-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(name)?.[1];
 
 /** ใช้แทนรหัสเครื่องของฐานลองขาย รหัสเครื่องจริงเป็น UUID จึงไม่ซ้ำกัน (ADR E2-01) */
 export const PRACTICE_ID = 'practice';
