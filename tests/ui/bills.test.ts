@@ -885,7 +885,8 @@ describe('บิลของเครื่องนี้ที่อีกเ�
     await choose('ทั้งบิล', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 270.00');
     await page.getByText('บางรายการเพิ่งถูกคืนไปแล้ว').waitFor();
     expect(await pinDialog().count()).toBe(0);
-    expect(await openPane().innerText()).toMatch(/ลาเต้เย็น\s+คืนได้ 1/);
+    // หน้าจออ่านบิลในเครื่องใหม่หลังบอกข้อความ ยอดจึงตามมาทีหลังได้เล็กน้อย
+    await expect.poll(() => openPane().innerText()).toMatch(/ลาเต้เย็น\s+คืนได้ 1/);
     await button('คืนเงินสด 205.00').click();
     await typeOwnerPin();
     await payout().waitFor();
