@@ -471,6 +471,26 @@ describe('แถบแจ้งบิลที่ต้องตรวจ', () =
     expect(await reminder().count()).toBe(0);
   });
 
+  it('ออกจากหน้าตรวจก่อนรายการโหลดใหม่เสร็จ แถบก็ยังหาย', async () => {
+    add(612, 'wrong_time');
+    await openAsOwner();
+    await button(/^R01A-000612/).click();
+    await button('รับบิลนี้').waitFor();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
+    await context.route('**/v1/sync/quarantine', async (route) => {
+      asked.resolve();
+      await promise;
+      await route.fallback();
+    });
+    await button('รับบิลนี้').click();
+    await asked.promise;
+    await button('เครื่องขาย').click();
+    await reminder().waitFor();
+    resolve();
+    await reminder().waitFor({ state: 'detached' });
+  });
+
   it('ขึ้นเองภายใน 5 นาที และทันทีที่กลับมาเปิดแอป', async () => {
     await page.clock.install();
     await open();

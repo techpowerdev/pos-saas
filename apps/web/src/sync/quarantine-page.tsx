@@ -55,10 +55,8 @@ export function QuarantinePage({ connection, onTotals }: QuarantinePageProps) {
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: โหลดเมื่อเปิดหน้าเท่านั้น จากนั้นโหลดเมื่อกด
   useEffect(() => {
+    // ออกจากหน้าก่อนได้คำตอบก็ยังต้องบอกยอดล่าสุด ไม่งั้นเมนูและแถบแจ้งค้างค่าเดิม
     load();
-    return () => {
-      latest.current += 1;
-    };
   }, []);
 
   const run = async (task: () => Promise<void>) => {
