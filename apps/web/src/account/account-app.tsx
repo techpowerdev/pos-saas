@@ -200,6 +200,7 @@ export function AccountApp() {
           on="phone"
           backLabel="ออกจากระบบ"
           onBack={signOut}
+          onCreateShop={() => setView({ name: 'create-shop' })}
           onCompleted={(openedAt) => load(true, true, openedAt)}
         />
       ) : (

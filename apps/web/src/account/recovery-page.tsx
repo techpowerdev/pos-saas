@@ -21,7 +21,9 @@ type RecoveryPageProps = {
   onBack: () => void;
   /** เครื่องที่ถูกถอดต้องเข้าใช้ด้วยเบอร์ใหม่ก่อนรับร้าน */
   onSignIn?: () => void;
-  onCompleted: (openedAt: string) => void;
+  /** เบอร์ที่คำขอไม่ผ่านยังเปิดร้านใหม่ได้ */
+  onCreateShop?: () => void;
+  onCompleted: (openedAt: string) => Promise<void>;
 };
 
 /** ขอร้านคืนเมื่อรับ SMS ที่เบอร์เจ้าของไม่ได้แล้ว จนถึงรับร้าน (spec A7) */
@@ -88,8 +90,7 @@ export function RecoveryPage(props: RecoveryPageProps) {
         needsCode={on === 'device'}
         newPhoneEnd={mine.newPhoneEnd}
         onCompleted={props.onCompleted}
-        onOutdated={async () => {
-          const latest = await api.recovery();
+        onLatest={(latest) => {
           setStatus(latest);
           setIsTaking(false);
           if (!latest.mine) setIsEnded(true);
@@ -123,6 +124,9 @@ export function RecoveryPage(props: RecoveryPageProps) {
       />
       {mine.status !== 'rejected' && (
         <p className={styles.detail}>คำขอนี้หมดอายุ {momentText(mine.expiresAt)}</p>
+      )}
+      {mine.status === 'rejected' && props.onCreateShop && (
+        <Button onClick={props.onCreateShop}>สมัครร้านใหม่ด้วยเบอร์นี้</Button>
       )}
       {back}
       {mine.status !== 'rejected' && (on === 'phone' || !isApproved) && (
@@ -264,14 +268,14 @@ type TakeShopProps = {
   /** เครื่องขายใช้ร่วมกันหลายคน จึงต้องยืนยันเบอร์ใหม่อีกครั้ง */
   needsCode: boolean;
   newPhoneEnd: string;
-  onCompleted: (openedAt: string) => void;
-  onOutdated: () => Promise<void>;
+  onCompleted: (openedAt: string) => Promise<void>;
+  /** สถานะล่าสุดเมื่อคำขอเปลี่ยนไปจากที่จอแสดง */
+  onLatest: (status: RecoveryStatus) => void;
   onBack: () => void;
 };
 
-function TakeShop({ needsCode, newPhoneEnd, onCompleted, onOutdated, onBack }: TakeShopProps) {
+function TakeShop({ needsCode, newPhoneEnd, onCompleted, onLatest, onBack }: TakeShopProps) {
   const code = useNewPhoneCode();
-  const [proof, setProof] = useState<Codes | null>(null);
   const newPin = useNewPin('owner');
   const { busy, error, run } = useTask();
   const asksPin = !needsCode || code.isSent;
@@ -281,17 +285,18 @@ function TakeShop({ needsCode, newPhoneEnd, onCompleted, onOutdated, onBack }: T
     const pin = newPin.check();
     if (!pin) return;
     run(async () => {
-      const codes = needsCode ? (proof ?? (await code.next())) : null;
-      setProof(codes);
+      const codes = needsCode ? await code.next() : null;
       try {
         const { openedAt } = await api.completeRecovery({ pin, ...(codes && { proof: codes }) });
-        onCompleted(openedAt);
+        await onCompleted(openedAt);
       } catch (caught) {
-        setProof(null);
-        // คำขออาจจบไปแล้ว หรือกดซ้ำหลังคำตอบแรกหาย
-        const isOutdated = caught instanceof ApiError && caught.code === 'recovery_not_ready';
-        if (!isOutdated) throw caught;
-        await onOutdated();
+        // กดซ้ำหลังคำตอบแรกหาย รหัสถูกใช้ไปแล้วและคำขอจบแล้ว
+        const failed = caught instanceof ApiError ? caught.code : '';
+        if (!['recovery_not_ready', 'otp_expired'].includes(failed)) throw caught;
+        const latest = await api.recovery();
+        // รหัสหมดอายุเองขณะที่คำขอยังพร้อม ให้ขอรหัสใหม่ตรงนี้
+        if (failed === 'otp_expired' && latest.mine?.status === 'ready') throw caught;
+        onLatest(latest);
       }
     });
   };

@@ -144,6 +144,14 @@ describe('ผู้ขอ', () => {
     expect(await heading('ร้านของคุณ').count()).toBe(0);
   });
 
+  it('เบอร์ที่คำขอไม่ผ่าน สมัครร้านใหม่ได้', async () => {
+    api.recovery.request({ status: 'rejected', code: null });
+    api.signInAs('otp', false);
+    await open();
+    await button('สมัครร้านใหม่ด้วยเบอร์นี้').click();
+    await field('ชื่อร้าน').waitFor();
+  });
+
   it('ทีมงานไม่อนุมัติ เปิดคำขอใหม่ได้', async () => {
     api.recovery.request({ status: 'rejected' });
     await openEnrolled();
@@ -271,6 +279,54 @@ describe('แถบแจ้งและการคัดค้าน', () => {
     expect(api.me.owner).toBeNull();
   });
 
+  it('คำขอจบระหว่างเปิดหน้าต่าง หน้าล็อกกลับมารับ PIN และสิทธิ์ไม่ค้าง', async () => {
+    api.recovery.notify();
+    await openEnrolled();
+    await button('ฉันไม่ได้ขอ').click();
+    await dialog().getByRole('button', { name: 'ฉันยังเป็นเจ้าของ' }).click();
+    api.overrides.set(
+      `POST /v1/recoveries/${api.recovery.id}/object`,
+      FakeApi.refuse(409, 'recovery_closed', 'คำขอนี้จบแล้ว'),
+    );
+    await signInWithNewPhone('เบอร์โทร');
+    await text('คำขอนี้จบแล้ว').waitFor();
+    expect(api.me.owner).not.toBeNull();
+    api.recovery.notices = [];
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await dialog().waitFor({ state: 'detached' });
+    await expect.poll(() => api.me.owner).toBeNull();
+    await page.keyboard.type('482915');
+    await heading('เครื่องขาย').waitFor();
+  });
+
+  it.each(['คัดค้าน', 'ลืม PIN'])('ปิดหน้าต่าง%sระหว่างรอผลตรวจรหัส สิทธิ์ไม่ค้าง', async (name) => {
+    api.recovery.notify();
+    await openEnrolled();
+    if (name === 'คัดค้าน') {
+      await button('ฉันไม่ได้ขอ').click();
+      await dialog().getByRole('button', { name: 'ฉันยังเป็นเจ้าของ' }).click();
+    } else await button('ลืม PIN').click();
+    const slow = Promise.withResolvers<void>();
+    const before = Promise.withResolvers<void>();
+    await page.route('**/v1/auth/otp/verify', async (route) => {
+      before.resolve();
+      await slow.promise;
+      await route.fallback();
+    });
+    await signInWithNewPhone('เบอร์โทร');
+    await before.promise;
+    const logouts = () => api.calls.filter((call) => call === 'POST /v1/auth/logout').length;
+    await page.keyboard.press('Escape');
+    await dialog().waitFor({ state: 'detached' });
+    const ended = logouts();
+    slow.resolve();
+    await expect.poll(logouts).toBeGreaterThan(ended);
+    await expect.poll(() => api.me.owner).toBeNull();
+    // กดคัดค้านก่อนยืนยันเบอร์หนึ่งครั้ง และไม่ส่งอีกหลังปิด
+    const objections = api.calls.filter((call) => call.endsWith('/object'));
+    expect(objections).toHaveLength(name === 'คัดค้าน' ? 1 : 0);
+  });
+
   it('หน้าเจ้าของที่เข้าใช้ด้วย SMS คัดค้านได้เลย', async () => {
     api.recovery.notify();
     api.signInAs('otp');
@@ -369,6 +425,18 @@ describe('ทีมงาน', () => {
     await button('ไม่มาตรวจ').click();
     await field('เหตุผล').fill('โทรสามครั้งไม่รับ');
     await fillApproval();
+    await button('ตัดสิน').click();
+    await heading('อนุมัติคำขอ').waitFor();
+  });
+
+  it('คำตอบของการตัดสินหาย เห็นผลล่าสุดทันที', async () => {
+    api.recovery.submit({ ...objected, absentFrom: api.recovery.at(-1) });
+    await openOperator();
+    await openWithKeyboard(/^ร้านสมมติ/);
+    await button('ไม่มาตรวจ').click();
+    await field('เหตุผล').fill('โทรสามครั้งไม่รับ');
+    await fillApproval();
+    api.loseReplyTo = `POST /v1/operator/recoveries/${api.recovery.id}/settle`;
     await button('ตัดสิน').click();
     await heading('อนุมัติคำขอ').waitFor();
   });

@@ -118,18 +118,22 @@ function RecoveryDetail({ id, prompt, onEnded, onBack }: RecoveryDetailProps) {
     load();
   }, []);
 
-  const act = (work: () => Promise<OperatorRecoveryDetail>, done: string) =>
+  const attempt = (work: () => Promise<void>) =>
     run(async () => {
       setMessage(null);
       try {
-        setDetail(await work());
-        setMessage(done);
+        await work();
       } catch (caught) {
         // จำนวนครั้งที่เหลือเปลี่ยน หรือทีมงานคนอื่นทำไปแล้ว
         const latest = await api.operatorRecovery(id).catch(() => null);
         if (latest) setDetail(latest);
         throw caught;
       }
+    });
+  const act = (work: () => Promise<OperatorRecoveryDetail>, done: string) =>
+    attempt(async () => {
+      setDetail(await work());
+      setMessage(done);
     });
 
   if (!detail) {
@@ -190,7 +194,7 @@ function RecoveryDetail({ id, prompt, onEnded, onBack }: RecoveryDetailProps) {
           detail={detail}
           task={task}
           onSubmit={(input) =>
-            run(async () => {
+            attempt(async () => {
               const { status: result } = await api.settleRecovery(id, input);
               if (result === 'rejected') onBack('ผู้คัดค้านเป็นเจ้าของ ปิดคำขอแล้ว');
               else {

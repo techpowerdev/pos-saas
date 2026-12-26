@@ -3,6 +3,7 @@ import {
   completeRecoverySchema,
   linkRecoverySchema,
   type OperatorRecoveryDetail,
+  openRecoverySchema,
   phoneEnd,
   type RecoveryStatus,
   recoveryPhoneSchema,
@@ -33,6 +34,9 @@ export class FakeRecovery {
   completed: { pin: string; hasProof: boolean } | null = null;
   private newPhone = '+66898765432';
   private readonly smsCode: string;
+  /** รหัสที่ส่งแล้วและยังไม่ถูกใช้ ใช้ได้ครั้งเดียวเหมือนเซิร์ฟเวอร์จริง */
+  private readonly challenges = new Set<string>();
+  private sent = 0;
 
   constructor(smsCode: string) {
     this.smsCode = smsCode;
@@ -94,6 +98,22 @@ export class FakeRecovery {
     return this.detail;
   }
 
+  private sendCode(): Reply {
+    const challengeId = `00000000-0000-4000-8000-${String(800 + ++this.sent).padStart(12, '0')}`;
+    this.challenges.add(challengeId);
+    return { json: { challengeId } };
+  }
+
+  /** `null` คือรหัสถูก รหัสที่ใช้แล้วใช้ซ้ำไม่ได้ */
+  private checkCode({ challengeId, code }: { challengeId: string; code: string }): Reply | null {
+    if (!this.challenges.has(challengeId)) {
+      return refuse(400, 'otp_expired', 'รหัสนี้ใช้ไม่ได้แล้ว กรุณาขอรหัสใหม่');
+    }
+    if (code !== this.smsCode) return refuse(400, 'otp_wrong', 'รหัสไม่ถูกต้อง');
+    this.challenges.delete(challengeId);
+    return null;
+  }
+
   private status(): Reply {
     return { json: { mine: this.mine, notices: this.notices } satisfies RecoveryStatus };
   }
@@ -102,14 +122,15 @@ export class FakeRecovery {
   handle(path: string, body: Body, owner: { method: string } | null): Reply | null {
     if (path.includes(' /v1/operator/recoveries')) return this.handleOperator(path, body);
     if (!path.includes(' /v1/recoveries')) return null;
-    if (body.code !== undefined && body.code !== this.smsCode) {
-      return refuse(400, 'otp_wrong', 'รหัสไม่ถูกต้อง');
-    }
     if (path === 'POST /v1/recoveries/code') {
       this.newPhone = recoveryPhoneSchema.parse(body).phone;
-      return { json: { challengeId: this.id } };
+      return this.sendCode();
     }
-    if (path === 'POST /v1/recoveries') this.request();
+    if (path === 'POST /v1/recoveries') {
+      const refused = this.checkCode(openRecoverySchema.parse(body));
+      if (refused) return refused;
+      this.request();
+    }
     if (path === 'POST /v1/recoveries/without-device') this.request({ code: null });
     if (path === 'POST /v1/recoveries/cancel') this.mine = null;
     if (path.endsWith('/object')) {
@@ -119,7 +140,8 @@ export class FakeRecovery {
     }
     if (path === 'POST /v1/recoveries/complete') {
       const { pin, proof } = completeRecoverySchema.parse(body);
-      if (proof && proof.code !== this.smsCode) return refuse(400, 'otp_wrong', 'รหัสไม่ถูกต้อง');
+      const refused = proof && this.checkCode(proof);
+      if (refused) return refused;
       if (this.mine?.status !== 'ready') {
         return refuse(409, 'recovery_not_ready', 'ยังรับร้านคืนไม่ได้');
       }
@@ -136,7 +158,7 @@ export class FakeRecovery {
     if (path === 'GET /v1/operator/recoveries') {
       return { json: { recoveries: detail ? [detail] : [] } };
     }
-    if (path.endsWith('/approval-code')) return { json: { challengeId: this.id } };
+    if (path.endsWith('/approval-code')) return this.sendCode();
     if (!detail) return refuse(409, 'recovery_closed', 'คำขอนี้จบแล้ว');
     if (path.endsWith('/link')) {
       const { shopId, reason, evidence } = linkRecoverySchema.parse(body);
@@ -156,7 +178,8 @@ export class FakeRecovery {
       if (detail.status === 'review') detail.status = 'checked';
     }
     if (path.endsWith('/approve')) {
-      if (body.code !== this.smsCode) return refuse(400, 'otp_wrong', 'รหัสไม่ถูกต้อง');
+      const refused = this.checkCode(openRecoverySchema.parse(body));
+      if (refused) return refused;
       detail.status = 'waiting';
       detail.effectiveAt = this.at(detail.hasDevice ? 7 : 14);
     }
@@ -166,7 +189,10 @@ export class FakeRecovery {
       return { json: { status: 'ok' } };
     }
     if (path.endsWith('/settle')) {
-      const { result } = settleObjectionSchema.parse(body);
+      const input = settleObjectionSchema.parse(body);
+      const refused = this.checkCode(input);
+      if (refused) return refused;
+      const { result } = input;
       if (result === 'passed') {
         this.detail = null;
         return { json: { status: 'rejected' } };

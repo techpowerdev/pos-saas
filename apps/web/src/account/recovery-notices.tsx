@@ -34,12 +34,15 @@ export function useRecoveryStatus() {
 type RecoveryNoticesProps = {
   notices: RecoveryNotice[];
   onChange: (status: RecoveryStatus) => void;
-  /** หน้าต่างคัดค้านเปิดหรือปิด หน้าล็อกใช้หยุดรับ PIN และจบสิทธิ์เจ้าของ */
+  /** หน้าต่างคัดค้านเปิดหรือปิด หน้าล็อกใช้หยุดรับ PIN */
   onOpenChange?: (isOpen: boolean) => void;
+  /** หน้าล็อก: สิทธิ์ที่ยืนยันเพื่อคัดค้านต้องไม่ค้างให้คนถัดไป */
+  endsSignIn?: boolean;
 };
 
 /** แถบแจ้งว่ามีคนขอย้ายร้านไปเบอร์ใหม่ อยู่จนกว่าคำขอจะจบ */
-export function RecoveryNotices({ notices, onChange, onOpenChange }: RecoveryNoticesProps) {
+export function RecoveryNotices(props: RecoveryNoticesProps) {
+  const { notices, onChange, onOpenChange, endsSignIn = false } = props;
   const [openId, setOpenId] = useState<string | null>(null);
   const open = notices.find(({ id }) => id === openId);
   return (
@@ -50,13 +53,7 @@ export function RecoveryNotices({ notices, onChange, onOpenChange }: RecoveryNot
             <strong>มีคนขอย้ายร้านไปเบอร์ลงท้าย {notice.newPhoneEnd}</strong> {noticeText(notice)}
           </Notice>
           {notice.canObject && (
-            <Button
-              size="small"
-              onClick={() => {
-                setOpenId(notice.id);
-                onOpenChange?.(true);
-              }}
-            >
+            <Button size="small" onClick={() => setOpenId(notice.id)}>
               ฉันไม่ได้ขอ
             </Button>
           )}
@@ -66,10 +63,9 @@ export function RecoveryNotices({ notices, onChange, onOpenChange }: RecoveryNot
         <ObjectDialog
           notice={open}
           onChange={onChange}
-          onClose={() => {
-            setOpenId(null);
-            onOpenChange?.(false);
-          }}
+          onOpenChange={onOpenChange}
+          endsSignIn={endsSignIn}
+          onClose={() => setOpenId(null)}
         />
       )}
     </>
@@ -79,12 +75,23 @@ export function RecoveryNotices({ notices, onChange, onOpenChange }: RecoveryNot
 type ObjectDialogProps = {
   notice: RecoveryNotice;
   onChange: (status: RecoveryStatus) => void;
+  onOpenChange: ((isOpen: boolean) => void) | undefined;
+  endsSignIn: boolean;
   onClose: () => void;
 };
 
-function ObjectDialog({ notice, onChange, onClose }: ObjectDialogProps) {
+function ObjectDialog(props: ObjectDialogProps) {
+  const { notice, onChange, onOpenChange, endsSignIn, onClose } = props;
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const { busy, error, run } = useTask();
+  // คำขอที่จบไปทำให้หน้าต่างนี้หายเองได้ จึงผูกกับการหาย ไม่ใช่การกดปิด
+  useEffect(() => {
+    onOpenChange?.(true);
+    return () => {
+      onOpenChange?.(false);
+      if (endsSignIn) api.endOwner();
+    };
+  }, [onOpenChange, endsSignIn]);
   const object = () =>
     run(async () => {
       try {
@@ -115,7 +122,7 @@ function ObjectDialog({ notice, onChange, onClose }: ObjectDialogProps) {
       {needsSignIn ? (
         <>
           <p>ยืนยันด้วยรหัส SMS ที่เบอร์ปัจจุบันของร้านก่อนคัดค้าน</p>
-          <PhoneSignIn onDone={object} />
+          <PhoneSignIn endsIfClosed={endsSignIn} onDone={object} />
           {error && <Notice tone="error">{error}</Notice>}
         </>
       ) : (

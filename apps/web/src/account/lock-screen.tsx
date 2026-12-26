@@ -72,11 +72,8 @@ export function LockScreen(props: LockScreenProps) {
           <RecoveryNotices
             notices={recovery.notices}
             onChange={setRecovery}
-            onOpenChange={(isOpen) => {
-              setIsObjecting(isOpen);
-              // สิทธิ์ที่เพิ่งยืนยันเพื่อคัดค้านต้องไม่ค้างให้คนถัดไป
-              if (!isOpen) api.endOwner();
-            }}
+            onOpenChange={setIsObjecting}
+            endsSignIn
           />
         )}
         {recovery?.mine && recovery.mine.status !== 'rejected' && (
@@ -149,7 +146,7 @@ function ForgotPin({ person, onClose, onChanged, onRecover }: ForgotPinProps) {
       {step === 'phone' && (
         <>
           <p>ยืนยันด้วยเบอร์โทรที่ใช้สมัครร้าน</p>
-          <PhoneSignIn setsPinNext onDone={() => setStep('pin')} />
+          <PhoneSignIn setsPinNext endsIfClosed onDone={() => setStep('pin')} />
           <Button variant="plain" onClick={onRecover}>
             เบอร์เจ้าของใช้ไม่ได้แล้ว
           </Button>
