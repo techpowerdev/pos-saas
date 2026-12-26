@@ -12,8 +12,8 @@ import {
   readItemAmounts,
   refreshTicket,
 } from '../restaurant/index.ts';
-import { defineHandler, type ReceivedOperation, Rejected } from './handler.ts';
-import { requireRecentTimes } from './time.ts';
+import { defineHandler } from './handler.ts';
+import { auditTime } from './time.ts';
 
 /** ยกเลิกสิ่งที่สั่งเข้าโต๊ะแล้ว พร้อมประวัติที่บอกด้วยว่าอีกเครื่องทำไปก่อนหรือไม่ */
 export const cancelTicketItems = defineHandler(
@@ -83,19 +83,4 @@ async function findAlreadyDone(
   });
   if (late.length === 0) return null;
   return late.some(({ settledMilli }) => settledMilli > 0) ? 'paid' : 'cancelled';
-}
-
-/** นาฬิกาเครื่องผิดก็ต้องรับการยกเลิก ไม่งั้นเครื่องอื่นเก็บเงินเกิน ประวัติจึงใช้เวลาที่ได้รับแทน */
-async function auditTime(
-  tx: ShopTransaction,
-  operation: Pick<ReceivedOperation, 'waived'>,
-  occurredAt: string,
-): Promise<{ occurredAt?: string }> {
-  try {
-    await requireRecentTimes(tx, operation, { occurredAt });
-    return { occurredAt };
-  } catch (error) {
-    if (error instanceof Rejected) return {};
-    throw error;
-  }
 }

@@ -78,6 +78,8 @@ export const ticketChangesSchema = z.object({
       registerName: z.string(),
       qtyMilli,
       line: z.object(ticketLineSchema.shape),
+      /** ชื่อโต๊ะตอนสั่ง ต่างจากโต๊ะของบิลเมื่อย้ายหรือรวม ไม่มีในรายการก่อน R4 */
+      tableName: z.string().nullish(),
     }),
   ),
   cancels: z.array(

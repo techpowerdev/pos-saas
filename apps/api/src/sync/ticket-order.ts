@@ -37,8 +37,8 @@ async function insertItems(
   await tx.query(
     `INSERT INTO pos.ticket_items
        (shop_id, id, ticket_id, round_id, position, device_id, ordered_by, ordered_at,
-        qty_milli, line, rev)
-     SELECT $1, id, $2, $3, position, $4, $5, $6, qty_milli, line, $7
+        qty_milli, line, table_name, rev)
+     SELECT $1, id, $2, $3, position, $4, $5, $6, qty_milli, line, $9, $7
      FROM jsonb_to_recordset($8) AS item (id uuid, position integer, qty_milli bigint, line jsonb)`,
     [
       shopId,
@@ -49,6 +49,7 @@ async function insertItems(
       occurredAt,
       rev,
       JSON.stringify(toJsonNames(items)),
+      payload.table.name,
     ],
   );
 }

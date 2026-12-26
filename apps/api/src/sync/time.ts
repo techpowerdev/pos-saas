@@ -18,3 +18,21 @@ export async function requireRecentTimes(
   );
   if (rows.length > 0) throw new Rejected('wrong_time', rows.map(({ field }) => field).join(', '));
 }
+
+/**
+ * เวลาของประวัติเรื่องโต๊ะ นาฬิกาเครื่องผิดก็ต้องรับงาน ไม่งั้นเครื่องอื่นเห็นโต๊ะไม่ตรงและเก็บเงินผิด
+ * ประวัติจึงใช้เวลาที่ได้รับแทน
+ */
+export async function auditTime(
+  tx: ShopTransaction,
+  operation: Pick<ReceivedOperation, 'waived'>,
+  occurredAt: string,
+): Promise<{ occurredAt?: string }> {
+  try {
+    await requireRecentTimes(tx, operation, { occurredAt });
+    return { occurredAt };
+  } catch (error) {
+    if (error instanceof Rejected) return {};
+    throw error;
+  }
+}

@@ -42,8 +42,10 @@ export {
   shiftOpenSchema,
   syncErrorCodeSchema,
   type TicketCancelOperation,
+  type TicketMove,
   type TicketOrder,
   ticketCancelSchema,
+  ticketMoveSchema,
   ticketOrderSchema,
 } from './push.ts';
 export {

@@ -30,7 +30,7 @@ const CHANGES_SQL = `
       LEFT JOIN pos.staff s ON s.shop_id = $1 AND s.id = t.claimed_staff_id
       WHERE t.shop_id = $1 AND t.rev > $2 AND (NOT $3 OR t.id IN (SELECT id FROM open))`)} AS tickets,
     ${list(`SELECT i.id, i.ticket_id, i.round_id, i.position, i.ordered_by, i.ordered_at,
-        g.name AS register_name, i.qty_milli, i.line
+        g.name AS register_name, i.qty_milli, i.line, i.table_name
       FROM item i
       JOIN pos.devices d ON d.shop_id = $1 AND d.id = i.device_id
       JOIN pos.registers g ON g.shop_id = $1 AND g.id = d.register_id

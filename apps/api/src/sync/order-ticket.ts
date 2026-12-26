@@ -26,11 +26,12 @@ export async function requireUnpaidItems(
   const itemIds = items.map(({ itemId }) => itemId);
   const known = await readItemAmounts(tx, shopId, itemIds);
   const paidBefore = await readPaidBefore(tx, shopId, itemIds);
-  for (const [index, { itemId, qtyMilli }] of items.entries()) {
+  for (const [index, { itemId, qtyMilli, orderedMilli: claimedMilli }] of items.entries()) {
     const id = itemId.toLowerCase();
-    const orderedMilli = known.get(id)?.orderedMilli;
+    // บิลที่แยกมาถึงก่อนงานสั่งได้ เครื่องที่ปิดบิลจึงบอกจำนวนที่สั่งมาด้วย (ADR R4-02)
+    const orderedMilli = known.get(id)?.orderedMilli ?? claimedMilli;
     const earlier = paidBefore.get(id);
-    // รายการที่ยังมาไม่ถึงไม่รู้จำนวนที่สั่ง มีบิลอื่นคิดเงินไปแล้วจึงถือว่าซ้ำ
+    // แอปรุ่นก่อนไม่บอกจำนวนที่สั่ง มีบิลอื่นคิดเงินไปแล้วจึงถือว่าซ้ำ
     if (earlier && (orderedMilli === undefined || earlier.qtyMilli + qtyMilli > orderedMilli)) {
       throw new Rejected('ticket_already_paid', earlier.receiptNo);
     }

@@ -267,7 +267,19 @@ export const orderCreateSchema = z
     table: orderTable.exactOptional(),
     /** รายการของโต๊ะที่บิลนี้คิดเงิน แอปรุ่นก่อน R3 ไม่ส่ง (ADR R3-01) */
     ticketItems: z
-      .array(z.strictObject({ itemId: id, qtyMilli: z.int().positive() }))
+      .array(
+        z
+          .strictObject({
+            itemId: id,
+            qtyMilli: z.int().positive(),
+            /** จำนวนที่สั่งไว้ ใช้เมื่องานสั่งยังมาไม่ถึง แอปรุ่นก่อน R4 ไม่ส่ง (ADR R4-02) */
+            orderedMilli: z.int().positive().exactOptional(),
+          })
+          .refine(
+            ({ qtyMilli, orderedMilli = qtyMilli }) => qtyMilli <= orderedMilli,
+            'คิดเงินเกินจำนวนที่สั่ง',
+          ),
+      )
       .min(1)
       .max(MAX_TICKET_ROWS)
       .refine((items) => isUnique(items.map(({ itemId }) => itemId)), 'มีรายการซ้ำ')
@@ -312,6 +324,27 @@ export const ticketCancelSchema = z
   })
   .refine(({ isWholeTicket, items }) => isWholeTicket || items.length === 1, 'ยกเลิกได้ทีละรายการ');
 export type TicketCancelOperation = z.infer<typeof ticketCancelSchema>;
+
+/**
+ * เนื้อหาของงาน `ticket.move` ใช้ทั้งย้ายไปโต๊ะว่างและรวมกับโต๊ะที่มีลูกค้า (ADR R4-01)
+ * บิลที่ย้ายอยู่ใน `entityId`
+ */
+export const ticketMoveSchema = z
+  .strictObject({
+    /** โต๊ะที่บิลอยู่ตามที่คนย้ายเห็น ถ้าไม่อยู่แล้วงานนี้ไม่มีผล */
+    from: orderTable,
+    to: orderTable,
+    /** บิลที่เห็นที่ปลายทาง `null` คือเห็นว่าโต๊ะว่าง */
+    into: z.strictObject({ ticketId: id, totalSatang: satang }).nullable(),
+    /** ใช้เมื่อเซิร์ฟเวอร์ยังไม่มีบิลเปิดค้างนี้ */
+    openedBy: id,
+    openedAt: time,
+    movedBy: id,
+    /** ยอดที่ยังไม่จ่ายของบิลที่ย้าย ใช้ในประวัติเท่านั้น */
+    totalSatang: satang,
+  })
+  .refine(({ from, to }) => from.id.toLowerCase() !== to.id.toLowerCase(), 'ย้ายไปโต๊ะเดิม');
+export type TicketMove = z.infer<typeof ticketMoveSchema>;
 
 export const REFUND_REASONS = ['wrong_item', 'changed_mind', 'defective', 'wrong_price'] as const;
 export type RefundReason = (typeof REFUND_REASONS)[number];
