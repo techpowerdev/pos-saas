@@ -183,3 +183,18 @@ describe('หยุดก่อนบันทึก', () => {
     expect(() => buildOrder(checkout, context)).toThrow('amount_changed');
   });
 });
+
+it('บิลของโต๊ะเก็บชื่อโต๊ะ และเป็นการกินที่ร้านเสมอ', () => {
+  const table = {
+    ...{ ticketId: testId(19, 1), tableId: testId(18, 1), tableName: '5', mode: 'pay' as const },
+    ...{ openedBy: testId(12, 1), openedAt: soldAt },
+  };
+  const checkout = checkoutOf({ channel: 'takeaway' }, [['cash', 100_000]], { table });
+  const order = valid(checkout, { ...context, queueNo: null });
+  expect(order).toMatchObject({
+    channel: 'dine_in',
+    queueNo: null,
+    table: { id: testId(18, 1), name: '5' },
+  });
+  expect(valid(checkoutOf({}, [['cash', 100_000]]))).not.toHaveProperty('table');
+});

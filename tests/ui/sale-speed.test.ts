@@ -136,3 +136,56 @@ it('หน้าต่างตัวเลือกเปิดภายใน 
   // เกณฑ์เดียวกับการแตะสินค้าด้านบน
   expect(slow[2] ?? 0).toBeLessThanOrEqual(100);
 });
+
+it('มีลูกค้า 100 โต๊ะ โต๊ะละ 30 รายการ แตะสินค้าภายใน 100 และเปิดหน้าโต๊ะภายใน 300 มิลลิวินาที เมื่อหน่วงซีพียู 6 เท่า', async () => {
+  await page.goto(`${web.url}?products=2000&tables=100`);
+  const card = page.getByRole('button', { name: /^โต๊ะ 1\s*มีลูกค้า\s*300.00/ });
+  await card.click();
+  await page.getByRole('button', { name: 'สั่งเพิ่ม' }).click();
+  const soda = page.locator('[class*="gridScroll"]').getByRole('button', { name: 'โซดา' });
+  const tile = await soda.boundingBox();
+  if (!tile) throw new Error('ไม่เห็นสินค้าบนจอ');
+  await page.waitForTimeout(500);
+  await measureClicks();
+  for (let round = 0; round < 40; round += 1) {
+    await page.mouse.click(tile.x + tile.width / 2, tile.y + tile.height / 2);
+    await page.waitForTimeout(100);
+  }
+  await page.waitForTimeout(300);
+  const slow = await slowestClicks();
+  expect(slow.length).toBeGreaterThan(0);
+  expect(slow[2] ?? 0).toBeLessThanOrEqual(100);
+
+  /** ตั้งแต่แตะปุ่มจนเบราว์เซอร์วาดการ์ดครบทุกโต๊ะ */
+  const openBoard = () =>
+    page.evaluate(
+      () =>
+        new Promise<number>((resolve) => {
+          const button = [...document.querySelectorAll('button')].find(
+            ({ textContent }) => textContent === 'หน้าโต๊ะ',
+          );
+          const start = performance.now();
+          button?.click();
+          const check = () => {
+            if (document.querySelectorAll('[data-status]').length < 100) {
+              requestAnimationFrame(check);
+            } else requestAnimationFrame(() => resolve(performance.now() - start));
+          };
+          check();
+        }),
+    );
+  const times: number[] = [];
+  for (let round = 0; round < 5; round += 1) {
+    if (round > 0) {
+      await page.getByRole('button', { name: /^โต๊ะ 1\s*ยังไม่สั่ง/ }).click();
+      await page.getByRole('button', { name: 'สั่งต่อ' }).click();
+      await page.getByText('กำลังสั่ง').waitFor();
+      await page.waitForTimeout(600);
+    }
+    times.push(Math.round(await openBoard()));
+  }
+  times.sort((a, b) => a - b);
+  console.log(`แตะ 40 ครั้ง ช้าสุด ${slow.slice(0, 3)} เปิดหน้าโต๊ะ ${times} มิลลิวินาที`);
+  // ค่ากลาง เพราะเครื่องที่รันชุดทดสอบอาจสะดุดเอง
+  expect(times[2]).toBeLessThanOrEqual(300);
+});

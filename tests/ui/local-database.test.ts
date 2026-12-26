@@ -7,6 +7,7 @@ import { type BrowserContext, chromium, type Page } from 'playwright';
 import { build, type PreviewServer, preview } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StorageTestApi } from '../../apps/web/src/storage-test.tsx';
+import type { TableAction } from '../../apps/web/src/table-test-data.ts';
 
 declare global {
   var storageTest: StorageTestApi;
@@ -1452,6 +1453,164 @@ describe('ปิดบิล', () => {
     expect(state).toMatchObject({ cart: [], cartPayments: [], queue: [{ last: 1 }] });
   });
 
+  const act = async (action: TableAction, round: number) =>
+    page.evaluate(
+      async ([name, n]) => {
+        const database = await storageTest.openCurrentDevice();
+        if (!database) throw new Error('ยังไม่ได้จับคู่');
+        const run = await storageTest.prepareTableAction(database, name, n);
+        const before = await storageTest.describeTables(database);
+        await run();
+        await run();
+        return { before, after: await storageTest.describeTables(database) };
+      },
+      [action, round] as const,
+    );
+  /** ของที่ลูกค้าสั่งทุกชิ้นต้องอยู่ที่เดียว ตัวเลขท้ายชื่อคือจำนวน */
+  const first = { table: '1', draft: [] as string[], items: ['สินค้าทดสอบ 1 1', 'สินค้าทดสอบ 2 2'] };
+  const second = { table: '2', draft: ['สินค้าทดสอบ 3 3'], items: [] as string[] };
+  const idle = { cart: [], at: null, held: [['สินค้าทดสอบ 9 9']], sent: [] };
+  const lessOne = { ...first, items: ['สินค้าทดสอบ 1 1', 'สินค้าทดสอบ 2 1'] };
+  const sentSecond = { ...second, draft: [], items: second.draft };
+  const tableResults = {
+    send: { ...idle, tickets: [first, sentSecond] },
+    switch: { ...idle, at: '1 order', tickets: [first, second] },
+    cancelItem: { ...idle, sent: ['audit.append'], tickets: [lessOne, second] },
+    cancelTicket: { ...idle, sent: ['audit.append'], tickets: [second] },
+    close: { ...idle, sent: ['order.create'], tickets: [second] },
+  } satisfies Record<TableAction, object>;
+  const tableActions: [string, TableAction][] = [
+    ['สั่ง', 'send'],
+    ['เปลี่ยนโต๊ะ', 'switch'],
+    ['ยกเลิกรายการ', 'cancelItem'],
+    ['ยกเลิกทั้งโต๊ะ', 'cancelTicket'],
+    ['ปิดบิล', 'close'],
+  ];
+
+  it.each(tableActions)('โต๊ะ: %s ครั้งเดียวแม้สั่งซ้ำ', async (_name, action) => {
+    const { after } = await act(action, 1);
+    expect(after).toEqual(tableResults[action]);
+  });
+
+  it.each(tableActions)(
+    'โต๊ะ: บังคับปิดเบราว์เซอร์ระหว่าง%s 20 ครั้ง ทุกรายการอยู่ที่เดียว',
+    async (_name, action) => {
+      const { before, after } = await act(action, 1);
+      const seen = new Set<string>();
+      for (let round = 2; round <= 21; round += 1) {
+        const pid = await browserProcess();
+        await page.exposeFunction('killBrowser', () => process.kill(pid, 'SIGKILL'));
+        const closed = context.waitForEvent('close');
+        await page
+          .evaluate(
+            async ([name, n, delay]) => {
+              const database = await storageTest.openCurrentDevice();
+              if (!database) return;
+              const run = await storageTest.prepareTableAction(database, name, n);
+              const { killBrowser } = globalThis as unknown as { killBrowser(): void };
+              setTimeout(killBrowser, delay);
+              await run();
+              await new Promise(() => {});
+            },
+            [action, round, (round - 2) * 2] as const,
+          )
+          .catch(() => {});
+        await closed;
+        await openBrowser();
+        const now = await page.evaluate(async () => {
+          const database = await storageTest.openCurrentDevice();
+          return database && storageTest.describeTables(database);
+        });
+        expect([before, after]).toContainEqual(now);
+        seen.add(JSON.stringify(now));
+      }
+      // ปิดคนละจังหวะจนเห็นทั้งก่อนและหลังบันทึก
+      expect(seen.size).toBe(2);
+    },
+    120_000,
+  );
+
+  it.each(tableActions)(
+    'โต๊ะ: %s แล้วบันทึกล้มที่ขั้นใดก็ตาม ไม่มีส่วนใดเปลี่ยน แล้วสั่งซ้ำได้',
+    async (_name, action) => {
+      const { before, codes, after } = await page.evaluate(async (name) => {
+        const database = await storageTest.openCurrentDevice();
+        if (!database) throw new Error('ยังไม่ได้จับคู่');
+        const { describeTables, prepareTableAction } = storageTest;
+        const run = await prepareTableAction(database, name, 1);
+        const before = JSON.stringify(await describeTables(database));
+        const store = IDBObjectStore.prototype;
+        const { put, add, delete: remove } = store;
+        const codes: string[] = [];
+        for (let failAt = 1; ; failAt += 1) {
+          let writes = 0;
+          const wrap = <A extends unknown[]>(original: (...args: A) => IDBRequest) =>
+            function (this: IDBObjectStore, ...args: A) {
+              writes += 1;
+              if (writes === failAt) throw new DOMException('', 'QuotaExceededError');
+              return original.apply(this, args);
+            };
+          Object.assign(store, { put: wrap(put), add: wrap(add), delete: wrap(remove) });
+          const code = await run().then(
+            () => 'done',
+            (error) => error.code as string,
+          );
+          Object.assign(store, { put, add, delete: remove });
+          codes.push(code);
+          if (code === 'done') break;
+          const now = JSON.stringify(await describeTables(database));
+          if (now !== before) throw new Error(`ขั้นที่ ${failAt} เหลือข้อมูลครึ่งเดียว ${now}`);
+        }
+        return { before, codes, after: await describeTables(database) };
+      }, action);
+      expect(before).toContain('สินค้าทดสอบ 3 3');
+      expect(codes.length).toBeGreaterThan(3);
+      expect(new Set(codes)).toEqual(new Set(['storage_full', 'done']));
+      expect(after).toEqual(tableResults[action]);
+    },
+  );
+
+  it('โต๊ะที่ปิดบิลแล้วคิดเงินหรือสั่งเพิ่มด้วยบิลเดิมไม่ได้', async () => {
+    const codes = await page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) return null;
+      const { openTable, prepareTableAction, readCartTable, sendRound, EMPTY_CART } = storageTest;
+      const close = await prepareTableAction(database, 'close', 1);
+      const table = await readCartTable(database);
+      const items = await database.ticketItems.toArray();
+      if (!table) return null;
+      await close();
+      const hold = { id: 'hold', heldAt: table.openedAt };
+      const attempts = [
+        openTable(database, { table, current: EMPTY_CART, hold }),
+        sendRound(database, { table: { ...table, mode: 'order' }, items }),
+      ];
+      return Promise.all(
+        attempts.map((attempt) =>
+          attempt.then(
+            () => 'done',
+            (error) => error.code,
+          ),
+        ),
+      );
+    });
+    expect(codes).toEqual(['ticket_changed', 'ticket_changed']);
+  });
+
+  it('ปิดกะไม่ได้ขณะมีโต๊ะเปิดอยู่ แม้ไม่มีบิลอื่นค้าง', async () => {
+    const code = await page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) return null;
+      await storageTest.fillTables(database, 1, 1);
+      const shiftId = storageTest.testId(13, 1);
+      return storageTest.confirmCount(database, { id: 'count', shiftId, countedSatang: 0 }).then(
+        () => 'done',
+        (error) => error.code,
+      );
+    });
+    expect(code).toBe('bills_left');
+  });
+
   it('สองแท็บสั่งปิดบิลเดียวกันพร้อมกัน ได้บิลเดียว', async () => {
     const request = await prepare(1);
     const other = await openPage();
@@ -1602,8 +1761,8 @@ describe('ปิดกะ', () => {
         [closing, failAt, isAbort] as const,
       );
 
-    // ลำดับงาน งาน และลบ 2 แถว
-    const steps = 4;
+    // ลำดับงาน งาน และลบ 3 แถว
+    const steps = 5;
     for (const step of upTo(steps)) {
       for (const isAbort of [false, true]) {
         const { code } = await closeWithFault(step, isAbort);
@@ -2194,7 +2353,7 @@ describe('จับคู่และรุ่นของแอป', () => {
 
     const kept = await next.evaluate(async () => {
       const names = (await indexedDB.databases()).map(({ name }) => name ?? '');
-      const request = indexedDB.open(names.find((name) => name !== 'pos-app') ?? '', 40);
+      const request = indexedDB.open(names.find((name) => name !== 'pos-app') ?? '', 50);
       request.onupgradeneeded = () => request.result.createObjectStore('heldBills');
       const database = await new Promise<IDBDatabase>((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
@@ -2268,7 +2427,7 @@ describe('จับคู่และรุ่นของแอป', () => {
       const database = await storageTest.openCurrentDevice();
       return { version: database?.verno, rows: await database?.operations.toArray() };
     });
-    expect(after).toEqual({ version: 3, rows: before });
+    expect(after).toEqual({ version: 4, rows: before });
     await page.getByRole('button', { name: 'บันทึก 1 งาน' }).click();
     await summary().getByText('งานรอส่ง 2 งาน').waitFor();
   });
@@ -2300,6 +2459,9 @@ describe('จับคู่และรุ่นของแอป', () => {
       productModifierGroups: 'productId groupId',
       operations: 'seq document.docNo entityId opId payload.orderId pendingSeq',
       diningTables: 'id',
+      tickets: 'id tableId',
+      ticketItems: 'id ticketId',
+      ticketCancels: 'id ticketId',
     });
   });
 });

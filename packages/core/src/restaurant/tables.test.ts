@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import {
   createTablesSchema,
   MAX_TABLES,
+  tableLabel,
   tableOrderSchema,
   updateTableSchema,
   usesTables,
@@ -57,4 +58,8 @@ it('แก้ต้องบอกค่าที่เห็น และเล
     expect(updateTableSchema.safeParse(wrong).success, JSON.stringify(wrong)).toBe(false);
   }
   expect(tableOrderSchema.safeParse({ ids: ['1'] }).success).toBe(false);
+});
+
+it('เรียกชื่อโต๊ะโดยไม่ซ้ำคำว่าโต๊ะ', () => {
+  expect(['5', 'A1', 'โต๊ะ 5'].map(tableLabel)).toEqual(['โต๊ะ 5', 'โต๊ะ A1', 'โต๊ะ 5']);
 });

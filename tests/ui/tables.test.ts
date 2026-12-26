@@ -1,10 +1,7 @@
-import { fileURLToPath } from 'node:url';
 import type { BrowserContext, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { FakeApi } from './fake-api.ts';
 import { expectAccessible, startWeb } from './web.ts';
-
-const harness = fileURLToPath(new URL('tables-harness.tsx', import.meta.url));
 
 let web: Awaited<ReturnType<typeof startWeb>>;
 let context: BrowserContext;
@@ -43,11 +40,12 @@ const rows = async () =>
 const names = () => api.tables.map(({ name }) => name);
 const posts = () => api.calls.filter((call) => call === 'POST /v1/tables').length;
 
+const openShopTab = () =>
+  page.getByRole('navigation').getByRole('button', { name: 'ร้าน', exact: true }).click();
 async function openCard() {
   api.signInAs('otp');
   await page.goto(web.origin);
-  await page.getByRole('navigation').waitFor();
-  await page.addScriptTag({ type: 'module', url: `/@fs${harness}` });
+  await openShopTab();
   await useSwitch().waitFor();
 }
 async function openPage() {
@@ -71,14 +69,6 @@ async function everySize(name: string) {
     await page.screenshot({ path: `test-results/ui/tables-${name}-${width}.png` });
   }
 }
-
-it('แท็บ "ร้าน" ยังไม่มีสวิตช์โต๊ะ จนกว่าหน้าขายจะรองรับ', async () => {
-  api.signInAs('otp');
-  await page.goto(web.origin);
-  await page.getByRole('navigation').getByRole('button', { name: 'ร้าน', exact: true }).click();
-  await page.getByRole('switch', { name: 'ใช้เลขคิว' }).waitFor();
-  expect(await useSwitch().count()).toBe(0);
-});
 
 it('เปิดสวิตช์ เพิ่มเป็นช่วง แล้วเห็นตามลำดับ', async () => {
   await openCard();
@@ -107,7 +97,7 @@ it('เปิดสวิตช์ เพิ่มเป็นช่วง แ�
   await field('เลขแรก').fill('');
   await button('เพิ่ม 1 โต๊ะ').click();
   await button('แก้ บาร์').waitFor();
-  await button('ร้าน').click();
+  await page.getByRole('main').getByRole('button', { name: 'ร้าน', exact: true }).click();
   await page.getByText('13 โต๊ะ').waitFor();
 });
 
@@ -187,10 +177,10 @@ it('โหลดไม่สำเร็จบอกสาเหตุและ�
   api.signInAs('otp');
   await page.goto(web.origin);
   await page.getByRole('navigation').waitFor();
-  api.online = false;
-  await page.addScriptTag({ type: 'module', url: `/@fs${harness}` });
+  api.overrides.set('GET /v1/tables', FakeApi.refuse(500, 'internal', 'ระบบขัดข้อง'));
+  await openShopTab();
   await alert().getByText('ต่อเซิร์ฟเวอร์ไม่ได้').waitFor();
-  api.online = true;
+  api.overrides.delete('GET /v1/tables');
   await button('ลองใหม่').click();
   await useSwitch().waitFor();
 });

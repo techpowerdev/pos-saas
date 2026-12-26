@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type DiningTable, type DiningTableList, MAX_TABLES } from '@pos/core';
+import { type DiningTable, type DiningTableList, MAX_TABLES, serverBillSchema } from '@pos/core';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { type Client, createHelpers, ownerPin, startApp } from './account-client.ts';
 import {
@@ -219,6 +219,16 @@ describe('บิลและประวัติของโต๊ะ', () => {
       queue_no: null,
     };
     expect([await orderOf(first.entityId), await orderOf(late.entityId)]).toEqual([saved, saved]);
+    // หน้าบิลของเครื่องอื่นเห็นชื่อเดิม และบิลที่ไม่มีโต๊ะยังเปิดได้
+    const counter = sale(till);
+    await sendOne(till, counter);
+    const lookUp = async ({ payload }: ReturnType<typeof sale>) => {
+      const documentNo = `R01A-${String(payload.document.docNo).padStart(6, '0')}`;
+      const { body } = await till.client.get(`/v1/orders?document_no=${documentNo}`);
+      return serverBillSchema.parse(body).order.table;
+    };
+    expect(await lookUp(first)).toEqual({ id: table.id, name: 'โต๊ะ 5' });
+    expect(await lookUp(counter)).toBeNull();
   });
 
   it('บิลที่ไม่มีโต๊ะจากแอปรุ่นก่อนยังรับได้ และบิลที่อ้างโต๊ะของร้านอื่นถูกกัก', async () => {

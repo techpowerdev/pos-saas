@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { type ApplyUpdate, Button, Card, Notice, startOfflineApp } from './platform/index.ts';
 import * as data from './storage-test-data.ts';
 import * as sync from './sync/index.ts';
+import * as tables from './table-test-data.ts';
 import styles from './ui-gallery.module.css';
 
 /** หน้าทดสอบข้อมูลในเครื่อง ใช้กับชุดทดสอบและเครื่องจริง ไม่อยู่ในแอปที่ปล่อย ข้อมูลทั้งหมดสมมติ */
@@ -184,8 +185,8 @@ function StorageTest() {
   );
 }
 
-export type StorageTestApi = typeof sync & typeof data;
-Object.assign(window, { storageTest: { ...sync, ...data } satisfies StorageTestApi });
+export type StorageTestApi = typeof sync & typeof data & typeof tables;
+Object.assign(window, { storageTest: { ...sync, ...data, ...tables } satisfies StorageTestApi });
 
 const root = document.getElementById('root');
 if (!root) throw new Error('ไม่พบ #root');

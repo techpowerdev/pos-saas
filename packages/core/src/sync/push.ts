@@ -3,7 +3,7 @@ import { z } from 'zod';
 /** จำนวนงานสูงสุดในคำขอเดียว */
 export const MAX_PUSH_OPERATIONS = 50;
 
-const MAX_BILL_LINES = 500;
+export const MAX_BILL_LINES = 500;
 const MAX_BILL_PAYMENTS = 50;
 
 const id = z.uuid();

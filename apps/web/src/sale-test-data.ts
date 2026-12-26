@@ -7,6 +7,7 @@ import {
   enrollDevice,
   readPullProgress,
 } from './sync/index.ts';
+import { withTables } from './table-test-data.ts';
 
 /** ร้านของชำและร้านกาแฟสมมติสำหรับลองหน้าขาย ห้ามใส่ข้อมูลของร้านจริง */
 
@@ -236,13 +237,14 @@ export async function openTestShop(
   scenario: Scenario,
   total: number,
   /** `hasLowStock` คือทุกสินค้าเหลือ 3 และใกล้หมด */
-  { hasLowStock = false, hasShift = true } = {},
+  { hasLowStock = false, hasShift = true, tableTotal = 0 } = {},
 ): Promise<DeviceDatabase> {
   const device = testDevice(100 + scenarios.indexOf(scenario) * 10_000 + total);
   const database = await enrollDevice(device);
   const { cursor } = await readPullProgress(database);
   if (cursor > 0) return database;
-  const data = shopData(scenario, device.deviceId, total);
+  const shop = shopData(scenario, device.deviceId, total);
+  const data = tableTotal > 0 ? withTables(shop, tableTotal) : shop;
   if (hasLowStock) {
     for (const product of data.products) product.lowStockMilli = 5000;
   }

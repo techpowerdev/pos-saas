@@ -9,6 +9,7 @@ import {
   type ClosedShift,
   closeShift,
   confirmCount,
+  countTickets,
   type DeviceDatabase,
   hasCashMovement,
   LocalError,
@@ -29,11 +30,12 @@ import { type CashCounts, CountPage } from './count-page.tsx';
 import { ResultPage } from './result-page.tsx';
 import styles from './shift.module.css';
 
+type Unfinished = { heldBills: number; tables: number; cartLines: number; hasPayments: boolean };
 type View =
   | { name: 'loading' | 'no-shift' }
   | { name: 'failed'; code: LocalErrorCode }
   /** บิลที่ยังไม่จบจะข้ามไปอยู่กะของคนถัดไปไม่ได้ */
-  | { name: 'blocked'; shiftId: string; heldBills: number; cartLines: number; hasPayments: boolean }
+  | ({ name: 'blocked'; shiftId: string } & Unfinished)
   | { name: 'count' | 'cash-move'; shiftId: string }
   | { name: 'result'; shiftId: string; closeId: string; countedSatang: number; report: ShiftReport }
   | { name: 'closed'; closed: ClosedShift };
@@ -60,9 +62,10 @@ function errorText(code: LocalErrorCode, failed: string): string {
 
 async function load(database: DeviceDatabase, isResumed: boolean): Promise<View> {
   const cart = await settleCart(database, isResumed);
-  const [shift, heldBills, payments] = await Promise.all([
+  const [shift, heldBills, tables, payments] = await Promise.all([
     readShift(database),
     readHeldBills(database),
+    countTickets(database),
     readPayments(database),
   ]);
   if (!shift) {
@@ -71,10 +74,11 @@ async function load(database: DeviceDatabase, isResumed: boolean): Promise<View>
   }
   const blocked = {
     heldBills: heldBills.length,
+    tables,
     cartLines: cart.lines.length,
     hasPayments: payments.length > 0,
   };
-  if (blocked.heldBills || blocked.cartLines || blocked.hasPayments) {
+  if (blocked.heldBills || tables || blocked.cartLines || blocked.hasPayments) {
     return { name: 'blocked', shiftId: shift.id, ...blocked };
   }
   return { name: 'count', shiftId: shift.id };
@@ -326,15 +330,19 @@ function LoadedShift(props: LoadedShiftProps) {
   );
 }
 
-type BlockedProps = {
-  heldBills: number;
-  cartLines: number;
-  hasPayments: boolean;
+type BlockedProps = Unfinished & {
   movements: ReactNode;
   onSell: () => void;
 };
 
-const Blocked = ({ heldBills, cartLines, hasPayments, movements, onSell }: BlockedProps) => (
+const Blocked = ({
+  heldBills,
+  tables,
+  cartLines,
+  hasPayments,
+  movements,
+  onSell,
+}: BlockedProps) => (
   <div className={styles.page}>
     {movements}
     <h1>ยังปิดกะไม่ได้</h1>
@@ -342,6 +350,12 @@ const Blocked = ({ heldBills, cartLines, hasPayments, movements, onSell }: Block
       <Notice tone="error">
         <strong>มีบิลที่พักไว้ {heldBills} บิล</strong>
         <p>ขายต่อหรือลบให้หมดก่อน</p>
+      </Notice>
+    )}
+    {tables > 0 && (
+      <Notice tone="error">
+        <strong>มีโต๊ะที่ยังไม่คิดเงิน {tables} โต๊ะ</strong>
+        <p>คิดเงินหรือยกเลิกให้หมดก่อน</p>
       </Notice>
     )}
     {(cartLines > 0 || hasPayments) && (

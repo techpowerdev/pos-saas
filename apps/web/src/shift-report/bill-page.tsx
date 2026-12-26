@@ -1,4 +1,4 @@
-import { discountTotals, METHOD_NAMES, quantityText } from '@pos/core';
+import { discountTotals, METHOD_NAMES, quantityText, tableLabel } from '@pos/core';
 import { type ReactNode, useState } from 'react';
 import { Button, Card, formatBaht, IconButton, Notice } from '../platform/index.ts';
 import { ReceiptDialog } from '../receipt-tax/index.ts';
@@ -72,6 +72,7 @@ export function BillPage(props: BillPageProps) {
           {timeText(order.soldAt, now)}
           {sellerName && ` ขายโดย ${sellerName}`}
           {order.queueNo && ` คิว ${order.queueNo}`}
+          {order.table && ` ${tableLabel(order.table.name)}`}
           {otherRegister && ` ที่${otherRegister.name}`}
         </p>
         <dl className={styles.amounts}>

@@ -14,6 +14,7 @@ export {
   type CashReason,
   cashMoveSchema,
   cashNoteSchema,
+  MAX_BILL_LINES,
   MAX_CASH_MOVE_SATANG,
   MAX_PUSH_OPERATIONS,
   type OrderCreate,

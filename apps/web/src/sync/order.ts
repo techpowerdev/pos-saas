@@ -9,7 +9,7 @@ import {
   paymentTotals,
   usesQueue,
 } from '@pos/core';
-import type { Cart, CartPayment, IssuedDocument } from './database.ts';
+import type { Cart, CartPayment, CartTable, IssuedDocument } from './database.ts';
 import type { NamedDocument } from './document-number.ts';
 import { LocalError } from './local-error.ts';
 
@@ -22,6 +22,8 @@ export type Checkout = {
   soldAt: string;
   staffId: string;
   cart: Cart;
+  /** โต๊ะของบิลนี้ ไม่มีคือบิลหน้าร้าน */
+  table?: CartTable;
   payments: readonly CartPayment[];
   /** ยอดที่จอแสดง */
   totalSatang: number;
@@ -52,7 +54,7 @@ function taxOf({ soldAt }: Checkout, { shop, taxProfiles, vatRates }: OrderConte
 
 /** เนื้อหาของงาน `order.create` คิดยอดใหม่จากบิล แล้วต้องเท่ากับยอดที่จอแสดงและยอดที่รับ */
 export function buildOrder(checkout: Checkout, context: OrderContext): OrderCreate & NamedDocument {
-  const { cart, payments, soldAt } = checkout;
+  const { cart, table, payments, soldAt } = checkout;
   const { shop, shiftId, queueNo, document } = context;
   const { taxProfileId, vatRateBp } = taxOf(checkout, context);
   const { lines: amounts, ...totals } = calculateBill({
@@ -64,11 +66,12 @@ export function buildOrder(checkout: Checkout, context: OrderContext): OrderCrea
   if (totals.totalSatang !== checkout.totalSatang || remainingSatang !== 0) {
     throw new LocalError('amount_changed');
   }
+  const counterChannel = usesQueue(shop) ? cart.channel : 'counter';
   return {
     ...totals,
     shiftId,
     staffId: checkout.staffId,
-    channel: usesQueue(shop) ? cart.channel : 'counter',
+    channel: table ? 'dine_in' : counterChannel,
     queueNo,
     soldAt,
     businessDate: businessDate({
@@ -109,5 +112,6 @@ export function buildOrder(checkout: Checkout, context: OrderContext): OrderCrea
       rdMachineCode: null,
       issuedAt: soldAt,
     },
+    ...(table && { table: { id: table.tableId, name: table.tableName } }),
   };
 }

@@ -159,6 +159,66 @@ describe('ส่งบิลค้างจากการจับคู่ค�
     expect(sent()).toEqual(held);
   });
 
+  it('ฐานเดิมที่แอปรุ่นก่อนมีโต๊ะสร้างไว้ ปรับโครงแล้วส่งครบ', async () => {
+    api.refusePush = broken;
+    await pair();
+    const oldId = deviceId();
+    const held = await sell(2);
+    await pairAgain();
+    await previousBecomes({ waiting: 2 });
+    // หน้าที่ไม่มีแอป ฐานจึงไม่ถูกเปิดค้างไว้
+    await page.goto(`${web.origin}/@vite/client`);
+    const stores = await page.evaluate(async (name) => {
+      const open = (version?: number, onUpgrade?: (request: IDBOpenDBRequest) => void) =>
+        new Promise<IDBDatabase>((resolve, reject) => {
+          const request = indexedDB.open(name, version);
+          request.onupgradeneeded = () => onUpgrade?.(request);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+      const read = (database: IDBDatabase, store: string) =>
+        new Promise<unknown[]>((resolve) => {
+          const request = database.transaction(store).objectStore(store).getAll();
+          request.onsuccess = () => resolve(request.result);
+        });
+      const current = await open();
+      const kept = [...current.objectStoreNames].filter((store) => !store.startsWith('ticket'));
+      const rows = await Promise.all(
+        kept.map(async (store) => {
+          const { keyPath, indexNames } = current.transaction(store).objectStore(store);
+          const indexes = [...indexNames].map((index) => {
+            const found = current.transaction(store).objectStore(store).index(index);
+            return { index, path: found.keyPath, unique: found.unique };
+          });
+          return { store, keyPath, indexes, values: await read(current, store) };
+        }),
+      );
+      current.close();
+      await new Promise<void>((resolve) => {
+        indexedDB.deleteDatabase(name).onsuccess = () => resolve();
+      });
+      const old = await open(30, ({ result }) => {
+        for (const { store, keyPath, indexes, values } of rows) {
+          const created = result.createObjectStore(store, { keyPath });
+          for (const { index, path, unique } of indexes)
+            created.createIndex(index, path, { unique });
+          for (const value of values) created.put(value);
+        }
+      });
+      const names = [...old.objectStoreNames];
+      old.close();
+      return names;
+    }, `pos-${oldId}`);
+    expect(stores).toContain('operations');
+    expect(stores).not.toContain('tickets');
+
+    api.refusePush = () => null;
+    await reopen();
+    await heading('ใครกำลังขาย').waitFor();
+    await previousBecomes({ waiting: 0 });
+    expect(sent()).toEqual(held);
+  });
+
   it('ไม่มีเน็ตยังเห็นจำนวนที่ค้าง และส่งเองเมื่อต่อเน็ต', async () => {
     const held = await leaveBills(2);
     api.online = false;

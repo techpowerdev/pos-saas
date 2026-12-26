@@ -1,4 +1,5 @@
 import { formatBaht, formatQuantity } from '../platform/index.ts';
+import { tableLabel } from '../restaurant/index.ts';
 import { CHANNEL_NAMES, METHOD_NAMES, paymentTotals } from '../selling/index.ts';
 import type { OrderCreate } from '../sync/index.ts';
 import { calendarDate } from './calendar-date.ts';
@@ -89,7 +90,8 @@ function practiceHeaderLines(source: ReceiptSource): ReceiptLine[] {
   ];
 }
 
-function queueLines({ queueNo, channel }: OrderCreate): ReceiptLine[] {
+function queueLines({ queueNo, channel, table }: OrderCreate): ReceiptLine[] {
+  if (table) return [{ style: 'queue', text: tableLabel(table.name) }, { style: 'rule' }];
   if (!queueNo) return [];
   const channelName = CHANNEL_NAMES[channel];
   return [

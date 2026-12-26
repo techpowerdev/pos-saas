@@ -1,3 +1,4 @@
+import { MAX_BILL_LINES } from '@pos/core';
 import type { ReactNode } from 'react';
 import {
   Button,
@@ -8,7 +9,7 @@ import {
   ignoreRepeatTap,
   Notice,
 } from '../platform/index.ts';
-import type { HeldBill, LocalErrorCode } from '../sync/index.ts';
+import { type HeldBill, type LocalErrorCode, MAX_HELD_BILLS } from '../sync/index.ts';
 import { piecesInCart } from './cart.ts';
 import { heldAtText, heldItemsText, heldTotal } from './held-bill.ts';
 import styles from './sale.module.css';
@@ -131,6 +132,11 @@ const FAILED_TITLES: Record<SwitchName, string> = {
   hold: 'ยังไม่ได้พักบิล',
   recall: 'ยังไม่ได้เรียกบิล',
   discard: 'ยังไม่ได้ลบบิล',
+  open: 'ยังไม่ได้เปิดโต๊ะ',
+  leave: 'ยังไม่ได้เก็บรายการของโต๊ะ',
+  send: 'ยังไม่ได้สั่ง',
+  'cancel-item': 'ยังไม่ได้ยกเลิกรายการ',
+  'cancel-ticket': 'ยังไม่ได้ยกเลิกโต๊ะ',
 };
 
 function adviceOf(code: LocalErrorCode): ReactNode {
@@ -139,6 +145,12 @@ function adviceOf(code: LocalErrorCode): ReactNode {
       return 'พื้นที่ในเครื่องเต็ม ลบไฟล์ที่ไม่ใช้เพื่อเพิ่มที่ว่าง แล้วลองใหม่';
     case 'cart_has_payments':
       return 'บิลที่ทำอยู่รับเงินบางส่วนแล้ว ปิดบิลหรือลบยอดที่รับก่อน';
+    case 'too_many_held_bills':
+      return `บิลหน้าร้านที่ทำอยู่พักไม่ได้ เพราะพักครบ ${MAX_HELD_BILLS} บิลแล้ว ขายต่อหรือลบบิลเก่าก่อน`;
+    case 'ticket_changed':
+      return 'รายการของโต๊ะเปลี่ยนไปแล้ว ปิดหน้าต่างนี้แล้วดูรายการล่าสุดที่หน้าโต๊ะ';
+    case 'ticket_full':
+      return `โต๊ะนี้มีรายการครบ ${MAX_BILL_LINES} แบบแล้ว คิดเงินโต๊ะนี้ก่อน`;
     case 'device_replaced':
     case 'not_enrolled':
       return 'เครื่องนี้ถูกเปลี่ยนการจับคู่แล้ว โหลดหน้านี้ใหม่';
@@ -151,6 +163,7 @@ type SwitchFailedDialogProps = { failure: SwitchFailure; isBusy: boolean; onClos
 
 export function SwitchFailedDialog({ failure, isBusy, onClose }: SwitchFailedDialogProps) {
   const { name, code, isUnknown, retry } = failure;
+  const isTable = !['hold', 'recall', 'discard'].includes(name);
   return (
     <Dialog
       title={isUnknown ? 'ยังไม่แน่ใจว่าบันทึกแล้ว' : FAILED_TITLES[name]}
@@ -160,7 +173,7 @@ export function SwitchFailedDialog({ failure, isBusy, onClose }: SwitchFailedDia
     >
       <Notice tone="error">
         {isUnknown ? 'อ่านข้อมูลในเครื่องไม่ได้ ลองใหม่ก่อนขายต่อ' : adviceOf(code)}
-        {!isUnknown && ' บิลที่ทำอยู่และบิลที่พักยังอยู่ครบ'}
+        {!isUnknown && (isTable ? ' รายการของโต๊ะยังอยู่ครบ' : ' บิลที่ทำอยู่และบิลที่พักยังอยู่ครบ')}
       </Notice>
       <Button variant="next" disabled={isBusy} onClick={retry}>
         {isBusy ? 'กำลังบันทึก' : 'ลองใหม่'}

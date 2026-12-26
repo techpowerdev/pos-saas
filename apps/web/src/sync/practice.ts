@@ -62,6 +62,8 @@ async function create(real: DeviceDatabase, sellerId: string): Promise<DeviceDat
       // QR เป็นของจริง สแกนแล้วเงินออกจริง
       await practice.shops.toCollection().modify((shop) => {
         delete shop.settings.promptpay;
+        // บิลทดสอบไม่ใช้โต๊ะ
+        delete shop.modules.tables;
       });
       await practice.staff.toCollection().modify({ pinHash: '' });
       await practice.writeState('device', device);
