@@ -62,6 +62,8 @@ type TablesBoardProps = {
   onRetry: () => void;
   /** ครบกำหนดต่อเน็ตหรือค่าสมาชิกหมด โต๊ะที่เปิดอยู่ยังสั่งเพิ่มและคิดเงินได้ */
   canOpenNew: boolean;
+  /** ไม่มีปุ่มคิดเงินและขายหน้าร้าน */
+  isOrderOnly: boolean;
   isBusy: boolean;
   /** กำลังจองคิดเงินกับเซิร์ฟเวอร์ */
   isClaiming: boolean;
@@ -84,7 +86,8 @@ type TablesBoardProps = {
 
 /** ทุกโต๊ะที่ทุกเครื่องในร้านใช้ร่วมกัน แตะโต๊ะว่างเพื่อสั่ง แตะโต๊ะที่มีลูกค้าเพื่อดูรายการ */
 export function TablesBoard(props: TablesBoardProps) {
-  const { read, canOpenNew, isBusy, message, ticketId, onSelect, onOrder, onCounter } = props;
+  const { read, canOpenNew, isOrderOnly, isBusy, message, ticketId } = props;
+  const { onSelect, onOrder, onCounter } = props;
   const now = useMinutes();
   const { isStale, answeredAt } = useTicketFreshness();
   const value = typeof read === 'object' ? read.value : null;
@@ -94,7 +97,7 @@ export function TablesBoard(props: TablesBoardProps) {
     [value],
   );
   const selected = value?.tickets.find(({ ids }) => ticketId && ids.includes(ticketId)) ?? null;
-  const counter = (
+  const counter = !isOrderOnly && (
     <Button
       disabled={isBusy}
       onClick={({ nativeEvent }) => {
@@ -152,7 +155,7 @@ export function TablesBoard(props: TablesBoardProps) {
           claim={claim}
           now={now}
           onBack={onBack}
-          onTakeOver={() => props.onPay(table, selected, claim)}
+          onTakeOver={isOrderOnly ? null : () => props.onPay(table, selected, claim)}
         />
       );
     } else {
@@ -162,6 +165,7 @@ export function TablesBoard(props: TablesBoardProps) {
           ticket={selected}
           staffNames={value.staffNames}
           hasOtherRegisters={value.hasOtherRegisters}
+          payAt={isOrderOnly ? value.payAt : null}
           sellerId={props.sellerId}
           isBusy={isBusy}
           isClaiming={props.isClaiming}
@@ -182,7 +186,9 @@ export function TablesBoard(props: TablesBoardProps) {
         </div>
         <Snackbar message={message} />
         {!canOpenNew && (
-          <Notice tone="error">ยังเปิดโต๊ะใหม่ไม่ได้ โต๊ะที่เปิดอยู่สั่งเพิ่มและคิดเงินได้ตามปกติ</Notice>
+          <Notice tone="error">
+            ยังเปิดโต๊ะใหม่ไม่ได้ โต๊ะที่เปิดอยู่{isOrderOnly ? 'สั่งเพิ่ม' : 'สั่งเพิ่มและคิดเงิน'}ได้ตามปกติ
+          </Notice>
         )}
         {value.hasOtherRegisters && isStale && (
           <Notice icon="cloud">

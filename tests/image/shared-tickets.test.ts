@@ -218,8 +218,13 @@ const claim = async (
   expect(status, JSON.stringify(body)).toBe(200);
   return body;
 };
-const release = (till: Till, ticketId: string) =>
-  till.client.copy().delete(`/v1/tickets/${ticketId}/claim`);
+/** แอปรุ่นก่อนไม่บอกว่าเลิกการจองครั้งไหน */
+const release = (till: Till, ticketId: string, claimedAt?: string) =>
+  till.client
+    .copy()
+    .delete(
+      `/v1/tickets/${ticketId}/claim${claimedAt ? `?claimed_at=${encodeURIComponent(claimedAt)}` : ''}`,
+    );
 
 const auditOf = (shopId: string, action: string) =>
   admin<{ after: Record<string, unknown>; before: object | null; actor_staff_id: string }>(
@@ -449,6 +454,22 @@ describe('จองคิดเงิน', () => {
     expect((await release(first, ticketId)).body).toEqual({ isReleased: true });
     expect((await release(first, ticketId)).body).toEqual({ isReleased: false });
     expect((await claim(second, ticketId)).isClaimed).toBe(true);
+  });
+
+  it('คำขอเลิกจองที่มาช้าไม่เลิกการจองครั้งใหม่ของเครื่องเดิม', async () => {
+    const { first, second, ticketId } = await openTicket();
+    const claimedAt = async () => {
+      const { changes } = await claim(first, ticketId);
+      return changes.tickets[0]?.claim?.claimedAt;
+    };
+    const old = await claimedAt();
+    const latest = await claimedAt();
+    expect(latest).not.toBe(old);
+    expect((await release(first, ticketId, old)).body).toEqual({ isReleased: false });
+    expect((await claim(second, ticketId)).isClaimed).toBe(false);
+    expect((await release(first, ticketId, latest)).body).toEqual({ isReleased: true });
+    expect((await claim(second, ticketId)).isClaimed).toBe(true);
+    expect((await release(second, ticketId, 'เมื่อกี้')).status).toBe(400);
   });
 
   it('คิดเงินแทนได้เฉพาะเมื่อการจองยังเป็นอันที่เห็น และลงประวัติ', async () => {

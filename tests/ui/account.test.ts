@@ -1314,6 +1314,37 @@ describe('สิทธิ์เจ้าของบนเครื่องข�
     await heading('เครื่องนี้ถูกถอดออกจากร้านแล้ว').waitFor();
   });
 
+  it('ตั้งจุดเป็นรับออเดอร์อย่างเดียวได้เมื่อร้านใช้โต๊ะ และต้องเหลือจุดรับเงิน', async () => {
+    await openEnrolled();
+    const [first] = api.registers;
+    if (!first) throw new Error('ไม่มีจุดคิดเงิน');
+    const second = { ...first, id: '00000000-0000-4000-8000-000000000704', name: 'จุดคิดเงิน 2' };
+    api.registers.push({ ...second, code: '02', device: null });
+    await typePin('482915');
+    await heading('จุดคิดเงิน 2').waitFor();
+    const switches = page.getByRole('switch', { name: 'รับออเดอร์อย่างเดียว' });
+    expect(await switches.count()).toBe(0);
+    api.usesTables = true;
+    await button('พนักงาน').click();
+    await heading('พนักงาน').waitFor();
+    await button('เครื่องขาย').click();
+    await switches.nth(1).click();
+    await page.getByText('ไม่มีลิ้นชัก ไม่ต้องเปิดกะ').waitFor();
+    expect(api.registers.map(({ takesPayment }) => takesPayment)).toEqual([true, false]);
+    expect(await switches.nth(0).isDisabled()).toBe(true);
+    for (const width of [360, 600, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expectAccessible(page);
+      await page.screenshot({ path: `test-results/ui/order-only-switch-${width}.png` });
+    }
+    // เจ้าของอีกคนเปลี่ยนไปก่อน เซิร์ฟเวอร์ปฏิเสธแล้วบอกเหตุผล
+    await switches.nth(1).click();
+    await page.getByText('ไม่มีลิ้นชัก ไม่ต้องเปิดกะ').waitFor({ state: 'detached' });
+    api.registers = api.registers.map((row, index) => ({ ...row, takesPayment: index === 1 }));
+    await switches.nth(1).click();
+    await alert().getByText('ร้านต้องมีจุดที่รับเงินได้อย่างน้อยหนึ่งจุด').waitFor();
+  });
+
   it('สิทธิ์หมดอายุแล้วกลับไปหน้าใส่ PIN', async () => {
     await openEnrolled();
     await typePin('482915');

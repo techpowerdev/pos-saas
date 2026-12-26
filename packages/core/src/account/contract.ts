@@ -140,10 +140,13 @@ export const enrollSchema = z.union([
 export const enrolledSchema = z.object({ shopId: id, branchId: id, registerId: id, deviceId: id });
 
 export const createRegisterSchema = z.object({ name });
+export const updateRegisterSchema = z.strictObject({ takesPayment: z.boolean() });
 export const registerSchema = z.object({
   id,
   code: z.string(),
   name: z.string(),
+  /** เท็จคือรับออเดอร์อย่างเดียว */
+  takesPayment: z.boolean().default(true),
   device: z
     .object({
       id,

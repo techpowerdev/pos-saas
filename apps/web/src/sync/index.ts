@@ -107,6 +107,7 @@ export {
   readStaff,
   watchShopData,
 } from './shop-data.ts';
+export { readIsOrderOnly } from './stations.ts';
 export {
   applyStock,
   type LocalStock,
@@ -141,7 +142,7 @@ export { useBill, useBillLookup, useBills } from './use-bills.ts';
 export { useHeldBills } from './use-held-bills.ts';
 export { type LiveRead, useLiveRead } from './use-live-read.ts';
 export { useSaleTab } from './use-sale-tab.ts';
-export { useOpenShift, useShiftProblem } from './use-shift.ts';
+export { useIsOrderOnly, useOpenShift, useShiftProblem } from './use-shift.ts';
 export { useMembership, useSyncStatus } from './use-sync-status.ts';
 export {
   usePayProblem,

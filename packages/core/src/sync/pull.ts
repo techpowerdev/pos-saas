@@ -45,6 +45,8 @@ const register = z.object({
   taxMode: z.enum(['receipt_only', 'abbreviated', 'abbreviated_and_full']),
   rdMachineCode: nullableText,
   rdApprovedFrom: date.nullable(),
+  /** เท็จคือรับออเดอร์อย่างเดียว */
+  takesPayment: z.boolean().default(true),
 });
 const staff = z.object({
   ...row,

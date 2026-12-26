@@ -174,7 +174,10 @@ export class FakeTickets {
     if (method === 'POST') return this.claim(ticketId, body, by);
     if (method !== 'DELETE') return null;
     const root = this.rootOf(ticketId);
-    const isReleased = root?.claim?.deviceId === by.deviceId;
+    const claimedAt = query.get('claimed_at');
+    const isReleased =
+      root?.claim?.deviceId === by.deviceId &&
+      (claimedAt === null || root.claim.claimedAt === claimedAt);
     if (root && isReleased) {
       this.rev += 1;
       this.claims.push(`${root.tableName} เลิก`);

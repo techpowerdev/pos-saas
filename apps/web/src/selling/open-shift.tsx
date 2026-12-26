@@ -37,7 +37,7 @@ type OpenShiftPageProps = {
   onRenew: () => void;
   /** บิลที่ทำค้างไว้ยังปิดได้แม้ไม่ได้ต่อเน็ตนานหรือค่าสมาชิกหมด จึงต้องเปิดกะได้ด้วย */
   hasCart: boolean;
-  onOpened: (shift: OpenShift) => void;
+  onOpened: (shift: OpenShift) => Promise<void>;
   onTabReplaced: () => void;
 };
 
@@ -69,7 +69,7 @@ export function OpenShiftPage(props: OpenShiftPageProps) {
       });
       // หน้าขายมาแทนที่ปุ่มนี้ทันที การแตะซ้ำจึงอาจไปโดนสินค้า
       if (lastTap.current) ignoreRepeatTap(lastTap.current);
-      onOpened(shift);
+      await onOpened(shift);
     } catch (cause) {
       const code = cause instanceof LocalError ? cause.code : null;
       if (code === 'tab_replaced') return onTabReplaced();

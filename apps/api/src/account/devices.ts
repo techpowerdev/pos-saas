@@ -8,6 +8,7 @@ import {
   enrollmentCodeRequestSchema,
   enrollSchema,
   type Register,
+  updateRegisterSchema,
 } from '@pos/core';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -37,6 +38,7 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
         id: string;
         code: string;
         name: string;
+        takes_payment: boolean;
         device_id: string | null;
         label: string;
         enrolled_at: Date;
@@ -44,7 +46,7 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
         pending_ops: number;
         previous_devices: Register['previousDevices'];
       }>(
-        `SELECT r.id, r.code, r.name, d.id AS device_id, d.label, d.enrolled_at, d.last_seen_at,
+        `SELECT r.id, r.code, r.name, r.takes_payment, d.id AS device_id, d.label, d.enrolled_at, d.last_seen_at,
                 d.pending_ops,
                 (SELECT coalesce(jsonb_agg(jsonb_build_object(
                    'id', p.id, 'label', p.label, 'lastSeenAt', p.last_seen_at,
@@ -68,6 +70,7 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
           id: row.id,
           code: row.code,
           name: row.name,
+          takesPayment: row.takes_payment,
           device: row.device_id
             ? {
                 id: row.device_id,
@@ -115,9 +118,49 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
         entityId: added.id,
         after: { code: added.code, name },
       });
-      return { ...added, name, device: null, previousDevices: [] } satisfies Register;
+      return {
+        ...added,
+        name,
+        takesPayment: true,
+        device: null,
+        previousDevices: [],
+      } satisfies Register;
     });
     return reply.status(201).send(register);
+  });
+
+  app.patch('/v1/registers/:id', { config: { access: 'owner' } }, async (request) => {
+    const { id } = parse(idParams, request.params);
+    const { takesPayment } = parse(updateRegisterSchema, request.body);
+    const { shopId, staffId } = ownerOf(request);
+    await database.withShop(shopId, async (tx) => {
+      // ล็อกร้านไว้ ปิดสองจุดพร้อมกันจึงไม่เหลือร้านที่รับเงินไม่ได้
+      await tx.query('SELECT 1 FROM pos.shops WHERE id = $1 FOR NO KEY UPDATE', [shopId]);
+      const { rows } = await tx.query<{ id: string; name: string; takes_payment: boolean }>(
+        'SELECT id, name, takes_payment FROM pos.registers WHERE archived_at IS NULL',
+      );
+      const register = rows.find((row) => row.id === id.toLowerCase());
+      if (!register) throw noRegister();
+      if (register.takes_payment === takesPayment) return;
+      if (!takesPayment && !rows.some((row) => row.takes_payment && row !== register)) {
+        throw new AppError(409, 'last_paying_register', 'ร้านต้องมีจุดที่รับเงินได้อย่างน้อยหนึ่งจุด');
+      }
+      await tx.query('UPDATE pos.registers SET takes_payment = $2 WHERE id = $1', [
+        register.id,
+        takesPayment,
+      ]);
+      await audit(tx, {
+        shopId,
+        staffId,
+        deviceId: request.identity.device?.deviceId,
+        action: 'register.update',
+        entity: 'register',
+        entityId: register.id,
+        before: { name: register.name, takes_payment: register.takes_payment },
+        after: { name: register.name, takes_payment: takesPayment },
+      });
+    });
+    return { status: 'ok' };
   });
 
   app.post('/v1/devices/enrollment-codes', { config: { access: 'owner-otp' } }, async (request) => {

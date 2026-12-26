@@ -1,6 +1,7 @@
 import type { Register } from '@pos/core';
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Card, Dialog, Notice, TextField } from '../platform/index.ts';
+import { Button, Card, Dialog, Notice, Switch, TextField } from '../platform/index.ts';
+import { syncNow } from '../sync/index.ts';
 import styles from './account.module.css';
 import { api } from './api.ts';
 import { momentText } from './membership-text.ts';
@@ -33,7 +34,13 @@ export function DevicesPage(props: DevicesPageProps) {
   const [name, setName] = useState('');
   const { busy, error, run, confirm } = useOwnerTask(onEnded);
 
-  const load = useCallback(async () => setRegisters(await api.registers()), []);
+  const [usesTables, setUsesTables] = useState(false);
+
+  const load = useCallback(async () => {
+    const [latest, settings] = await Promise.all([api.registers(), api.shopSettings()]);
+    setRegisters(latest);
+    setUsesTables(settings.usesTables);
+  }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: โหลดครั้งเดียวเมื่อเปิดหน้า
   useEffect(() => {
     run(load);
@@ -45,6 +52,19 @@ export function DevicesPage(props: DevicesPageProps) {
       const { code, expiresAt } = await api.enrollmentCode(register.id);
       setOpen({ type: 'code', register, code, expiresAt: expiresAt });
     });
+
+  const setOrderOnly = ({ id }: Register, isOrderOnly: boolean) =>
+    run(async () => {
+      await api.setTakesPayment(id, !isOrderOnly);
+      // เครื่องนี้ใช้ค่าใหม่เลย เครื่องอื่นได้ตอนรับข้อมูลร้านรอบถัดไป
+      void syncNow();
+      await load();
+    });
+  const paying = registers?.filter(({ takesPayment }) => takesPayment) ?? [];
+  // จุดที่ตั้งไว้แล้วต้องเปลี่ยนกลับได้แม้ร้านเลิกใช้โต๊ะ
+  const canOrderOnly =
+    registers !== null &&
+    ((usesTables && registers.length > 1) || paying.length < registers.length);
 
   const isSuspect = ({ device }: Register) =>
     recoveredAt !== undefined && needsCheck(device, recoveredAt);
@@ -130,9 +150,19 @@ export function DevicesPage(props: DevicesPageProps) {
                 )}
               </div>
             </div>
+            {canOrderOnly && (
+              <Switch
+                label="รับออเดอร์อย่างเดียว"
+                hint={register.takesPayment ? 'รับเงินและมีกะของตัวเอง' : 'ไม่มีลิ้นชัก ไม่ต้องเปิดกะ'}
+                checked={!register.takesPayment}
+                disabled={busy || (register.takesPayment && paying.length === 1)}
+                onChange={(isOrderOnly) => setOrderOnly(register, isOrderOnly)}
+              />
+            )}
           </Card>
         );
       })}
+      {canOrderOnly && <Notice>ร้านต้องมีจุดที่รับเงินได้อย่างน้อยหนึ่งจุด เครื่องที่เปิดกะอยู่ยังรับเงินได้จนปิดกะ</Notice>}
       {registers && (
         <Button disabled={busy} onClick={() => setOpen({ type: 'add' })}>
           เพิ่มจุดคิดเงิน

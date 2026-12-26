@@ -4,7 +4,7 @@ import type { CatalogStart } from '../catalog/index.ts';
 import { Button, Notice, useLeaveGuard } from '../platform/index.ts';
 import { SaleScreen, type Seller as SaleSeller } from '../selling/index.ts';
 import { BillsScreen, ShiftScreen } from '../shift-report/index.ts';
-import { removeLeftPractice, SyncPill, startSync } from '../sync/index.ts';
+import { removeLeftPractice, SyncPill, startSync, useIsOrderOnly } from '../sync/index.ts';
 import styles from './account.module.css';
 import { ApiError, api, canWorkLocally, messageOf } from './api.ts';
 import { CatalogTab, type OwnerSignIn, StockTab } from './catalog-tab.tsx';
@@ -455,9 +455,30 @@ type CashierPagesProps = {
   onRevoked: () => void;
 };
 
+type CashierTab = 'sale' | 'bills' | 'catalog' | 'shift';
+const CASHIER_TABS: readonly [CashierTab, string][] = [
+  ['sale', 'ขาย'],
+  ['bills', 'บิล'],
+  ['catalog', 'สินค้า'],
+  ['shift', 'กะ'],
+];
+
+/** เครื่องที่รับออเดอร์อย่างเดียวไม่มีลิ้นชัก จึงไม่มีหน้าบิลซึ่งคืนเงินได้ และหน้ากะ */
+function useStationTabs<Id extends string>(
+  tabs: readonly [Id, string][],
+  current: Id,
+): readonly [Id, string][] {
+  const isOrderOnly = useIsOrderOnly(useDeviceDatabase().database);
+  if (!isOrderOnly) return tabs;
+  return tabs
+    .filter(([id]) => id === current || (id !== 'bills' && id !== 'shift')) // เพิ่งปิดกะยังดูสรุปได้
+    .map(([id, name]) => [id, id === 'sale' ? 'โต๊ะ' : name]);
+}
+
 function CashierPages(props: CashierPagesProps) {
   const { title, detail, sellerId, discountCapBp, onExit, onRenew, onRevoked } = props;
-  const [tab, setTab] = useState<'sale' | 'bills' | 'catalog' | 'shift'>('sale');
+  const [tab, setTab] = useState<CashierTab>('sale');
+  const tabs = useStationTabs(CASHIER_TABS, tab);
   return (
     <Page
       title={title}
@@ -465,19 +486,7 @@ function CashierPages(props: CashierPagesProps) {
       status={<DeviceSyncPill />}
       exit={<Button onClick={onExit}>เปลี่ยนคนขาย</Button>}
       fullScreen={tab === 'sale'}
-      nav={
-        <Tabs
-          label="เมนูคนขาย"
-          tabs={[
-            ['sale', 'ขาย'],
-            ['bills', 'บิล'],
-            ['catalog', 'สินค้า'],
-            ['shift', 'กะ'],
-          ]}
-          current={tab}
-          onSelect={setTab}
-        />
-      }
+      nav={<Tabs label="เมนูคนขาย" tabs={tabs} current={tab} onSelect={setTab} />}
     >
       {tab === 'sale' && (
         <DeviceSale seller={{ id: sellerId, role: 'cashier', discountCapBp }} onRenew={onRenew} />
@@ -598,6 +607,7 @@ function OwnerPages(props: OwnerPagesProps) {
   ];
   const renew = () => leave(() => setTab('membership'));
   const [isPractising, setIsPractising] = useState(false);
+  const shownTabs = useStationTabs(tabs, tab);
   if (isPractising && props.sellerId) {
     return (
       <PracticePage
@@ -624,7 +634,7 @@ function OwnerPages(props: OwnerPagesProps) {
           {recovery && <RecoveryNotices notices={recovery.notices} onChange={setRecovery} />}
           <Tabs
             label="เมนูเจ้าของ"
-            tabs={tabs}
+            tabs={shownTabs}
             current={tab}
             onSelect={(id) =>
               leave(() => {

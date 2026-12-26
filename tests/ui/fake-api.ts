@@ -116,7 +116,10 @@ export class FakeApi {
   shopName = 'ร้านสมมติ';
   idCardName: string | null = 'สมมติ ตัวอย่าง';
   registers: Register[] = [
-    { id: id(1), code: '01', name: 'จุดคิดเงิน 1', device: null, previousDevices: [] },
+    {
+      ...{ id: id(1), code: '01', name: 'จุดคิดเงิน 1', takesPayment: true },
+      ...{ device: null, previousDevices: [] },
+    },
   ];
   /** เครื่องที่เบราว์เซอร์นี้เคยเป็น เซิร์ฟเวอร์จำตอนจับคู่ */
   readonly previousDeviceIds: string[] = [];
@@ -954,6 +957,18 @@ export class FakeApi {
       this.staff.push({ ...added, pin: String(body.pin) });
       return { status: 201, json: added };
     }
+    const [, registerId] = /^PATCH \/v1\/registers\/([^/]+)$/.exec(path) ?? [];
+    if (registerId) {
+      const takesPayment = body.takesPayment === true;
+      const others = this.registers.filter((register) => register.id !== registerId);
+      if (!takesPayment && !others.some((register) => register.takesPayment)) {
+        return FakeApi.refuse(409, 'last_paying_register', 'ร้านต้องมีจุดที่รับเงินได้อย่างน้อยหนึ่งจุด');
+      }
+      this.registers = this.registers.map((register) =>
+        register.id === registerId ? { ...register, takesPayment } : register,
+      );
+      return { json: { status: 'ok' } };
+    }
     const needsOtp =
       !path.startsWith('PATCH /v1/staff/') || (find()?.role === 'owner' && 'pin' in body);
     if (needsOtp && this.me.owner.method !== 'otp') {
@@ -992,6 +1007,7 @@ export class FakeApi {
         id: id(++this.last),
         code,
         name: String(body.name),
+        takesPayment: true,
         device: null,
         previousDevices: [],
       };
