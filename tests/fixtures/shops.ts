@@ -48,6 +48,7 @@ const kinds = [
   'auditLog',
   'subscriptionPayment',
   'subscriptionNotice',
+  'diningTable',
 ] as const;
 
 /** รหัสคงที่ของข้อมูลในร้าน เช่น idOf(cafe, 'product') */
@@ -300,6 +301,12 @@ export async function seedShop(tx: ShopTransaction, shop: FixtureShop): Promise<
   await add('product_modifier_groups', {
     product_id: idOf(shop, 'product'),
     group_id: idOf(shop, 'modifierGroup'),
+  });
+
+  await add('dining_tables', {
+    id: idOf(shop, 'diningTable'),
+    branch_id: idOf(shop, 'branch'),
+    name: 'โต๊ะ 1',
   });
 
   await add('shifts', {

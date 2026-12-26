@@ -20,6 +20,8 @@ export const shopSettingsSchema = shopDiscountSchema.extend({
   businessType: z.string(),
   /** `null` คือยังไม่เคยตั้ง ใช้ตามประเภทร้าน ดู `usesQueue` */
   usesQueue: z.boolean().nullable(),
+  /** ร้านเปิดโต๊ะและคิดเงินทีหลังได้ */
+  usesTables: z.boolean(),
 });
 /** ส่งเฉพาะช่องที่เปลี่ยน ช่องที่ไม่ส่งคงเดิม */
 export const updateShopSettingsSchema = z
@@ -27,6 +29,7 @@ export const updateShopSettingsSchema = z
     discountCapBp: z.literal(DISCOUNT_CAP_CHOICES_BP, 'เลือกเพดานจากตัวเลือกที่มี'),
     businessType: z.enum(BUSINESS_TYPES, 'เลือกประเภทร้านจากตัวเลือกที่มี'),
     usesQueue: z.boolean(),
+    usesTables: z.boolean(),
   })
   .partial()
   .refine((change) => Object.keys(change).length > 0, 'ไม่มีอะไรให้แก้');

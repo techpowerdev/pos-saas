@@ -2194,7 +2194,7 @@ describe('จับคู่และรุ่นของแอป', () => {
 
     const kept = await next.evaluate(async () => {
       const names = (await indexedDB.databases()).map(({ name }) => name ?? '');
-      const request = indexedDB.open(names.find((name) => name !== 'pos-app') ?? '', 30);
+      const request = indexedDB.open(names.find((name) => name !== 'pos-app') ?? '', 40);
       request.onupgradeneeded = () => request.result.createObjectStore('heldBills');
       const database = await new Promise<IDBDatabase>((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
@@ -2268,7 +2268,7 @@ describe('จับคู่และรุ่นของแอป', () => {
       const database = await storageTest.openCurrentDevice();
       return { version: database?.verno, rows: await database?.operations.toArray() };
     });
-    expect(after).toEqual({ version: 2, rows: before });
+    expect(after).toEqual({ version: 3, rows: before });
     await page.getByRole('button', { name: 'บันทึก 1 งาน' }).click();
     await summary().getByText('งานรอส่ง 2 งาน').waitFor();
   });
@@ -2299,6 +2299,7 @@ describe('จับคู่และรุ่นของแอป', () => {
       modifiers: 'id',
       productModifierGroups: 'productId groupId',
       operations: 'seq document.docNo entityId opId payload.orderId pendingSeq',
+      diningTables: 'id',
     });
   });
 });

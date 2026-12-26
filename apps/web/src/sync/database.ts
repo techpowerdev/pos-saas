@@ -222,6 +222,7 @@ export class DeviceDatabase extends Dexie {
   declare modifierGroups: EntityTable<Row<'modifierGroups'>, 'id'>;
   declare modifiers: EntityTable<Row<'modifiers'>, 'id'>;
   declare productModifierGroups: Table<Row<'productModifierGroups'>, [string, string]>;
+  declare diningTables: EntityTable<Row<'diningTables'>, 'id'>;
   declare operations: Table<Operation, number>;
 
   constructor(deviceId: string) {
@@ -245,6 +246,7 @@ export class DeviceDatabase extends Dexie {
     this.version(2).stores({
       operations: 'seq, &opId, entityId, pendingSeq, document.docNo, payload.orderId',
     });
+    this.version(3).stores({ diningTables: 'id' });
   }
 
   /** บิลในฐานนี้เป็นบิลทดสอบ ใช้ตัดสินเฉพาะสิ่งที่แสดง ห้ามใช้แยกทางคิดเงินหรือบันทึก */

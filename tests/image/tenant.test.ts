@@ -86,7 +86,7 @@ afterAll(() => Promise.all(openDatabases.map((database) => database.close())));
 
 it('กู้จากสำเนาสำรองแล้วข้อมูลตรงกันทุกตาราง', async () => {
   const restored = await fingerprint('tenant_restored');
-  expect(restored).toHaveLength(34 + 13 + 1 + 1);
+  expect(restored).toHaveLength(35 + 13 + 1 + 1);
   expect(restored).toEqual(await fingerprint('pos'));
 });
 
@@ -99,7 +99,7 @@ describe.each(['pos', 'tenant_restored'])('แยกข้อมูลร้า�
   });
 
   it('ทุกตารางมีข้อมูลทดสอบของทั้งสองร้าน', async () => {
-    expect(tables).toHaveLength(34);
+    expect(tables).toHaveLength(35);
     for (const { name: table, key } of tables) {
       const [row] = await queryAs<{ shops: number }>(
         'pos',

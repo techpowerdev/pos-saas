@@ -109,6 +109,27 @@ describe('เนื้อหาบิล', () => {
     expect(orderCreateSchema.parse(order).document.shopName).toBeUndefined();
   });
 
+  it('รับบิลของโต๊ะที่กินที่ร้านและไม่มีเลขคิว', () => {
+    const atTable = {
+      ...order,
+      channel: 'dine_in',
+      queueNo: null,
+      table: { id: id(8), name: 'โต๊ะ 5' },
+    };
+    expect(orderCreateSchema.parse(atTable)).toEqual(atTable);
+    for (const wrong of [
+      { channel: 'counter' },
+      { queueNo: '12' },
+      { table: null },
+      { table: { id: id(8) } },
+      { table: { id: id(8), name: '' } },
+      { table: { id: id(8), name: 'โต๊ะ 5', zone: 'สวน' } },
+    ]) {
+      const result = orderCreateSchema.safeParse({ ...atTable, ...wrong });
+      expect(result.success, JSON.stringify(wrong)).toBe(false);
+    }
+  });
+
   it.each<[string, object]>([
     ['ชื่อร้านบนเอกสารว่าง', { document: { ...order.document, shopName: '' } }],
     ['มีช่องที่ไม่รู้จัก', { shopId: id(9) }],

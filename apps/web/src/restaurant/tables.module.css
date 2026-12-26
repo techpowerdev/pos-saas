@@ -1,0 +1,82 @@
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.heading > button {
+  flex: none;
+  padding: 6px 12px 6px 0;
+}
+
+.heading > h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-2xl);
+}
+
+.item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  margin: -12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-height: 72px;
+  padding: 6px 0;
+}
+
+.row + .row {
+  border-top: 1px solid var(--line);
+}
+
+.row > button {
+  flex: none;
+}
+
+.name {
+  display: flex;
+  flex: 1 1 7.5rem;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.name > span,
+.detail {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.range {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 12px;
+}
+
+.empty {
+  padding: 32px 0;
+  color: var(--ink-2);
+  text-align: center;
+}

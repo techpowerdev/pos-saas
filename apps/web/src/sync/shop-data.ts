@@ -19,6 +19,7 @@ const KEYED_TABLES = [
   'productBarcodes',
   'modifierGroups',
   'modifiers',
+  'diningTables',
 ] as const satisfies readonly ArchivableTable[];
 
 export type PullProgress = {
@@ -28,8 +29,8 @@ export type PullProgress = {
   complete: boolean;
 };
 
-/** เพิ่มเมื่อแอปเก็บช่องใหม่ในแถวเดิม เช่น `isDefault` เครื่องที่อัปเดตแอปจะดึงข้อมูลร้านใหม่ทั้งหมดหนึ่งครั้ง */
-const ROWS_VERSION = 2;
+/** เพิ่มเมื่อแอปเก็บช่องหรือตารางใหม่ เช่น `isDefault` และ `diningTables` เครื่องที่อัปเดตแอปจะดึงข้อมูลร้านใหม่ทั้งหมดหนึ่งครั้ง */
+const ROWS_VERSION = 3;
 
 /** แถวที่แอปรุ่นก่อนเก็บไว้ยังขายต่อได้ระหว่างดึงใหม่ `complete` จึงคงเดิม */
 async function readProgress(database: DeviceDatabase): Promise<PullProgress> {
