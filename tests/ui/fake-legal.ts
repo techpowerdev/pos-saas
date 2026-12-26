@@ -48,7 +48,10 @@ export class FakeLegal {
       status:
         edition === current
           ? ('current' as const)
-          : edition > current
+          : effectiveOn > this.today &&
+              !this.editions.some(
+                (later) => later.edition > edition && later.effectiveOn <= effectiveOn,
+              )
             ? ('scheduled' as const)
             : ('replaced' as const),
     }));

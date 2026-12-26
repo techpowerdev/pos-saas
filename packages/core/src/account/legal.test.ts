@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { publishLegalSchema } from './legal.ts';
+import { effectiveOnProblem, publishLegalSchema } from './legal.ts';
 
 const values = {
   lastEdition: 0,
@@ -26,4 +26,19 @@ it.each(['terms', 'dataProcessing', 'privacy'])('ไม่รับ %s ที่
 
 it('ไม่รับวันที่ที่ไม่มีจริง', () => {
   expect(messageOf({ effectiveOn: '2027-02-30' })).toBe('เลือกวันที่');
+});
+
+it('ไม่รับอักขระไม่สมบูรณ์ ที่ทำให้ตรวจลายนิ้วมือซ้ำไม่ได้ แต่รับอักขระคู่ที่ครบ', () => {
+  expect(messageOf({ terms: 'ก\ud800ข' })).toBe('มีอักขระที่ใช้ไม่ได้');
+  expect(messageOf({ terms: 'ก😀ข' })).toBeUndefined();
+});
+
+it.each([
+  ['2026-12-25', false],
+  ['2026-12-26', true],
+  ['2027-12-26', true],
+  ['2027-12-27', false],
+  ['2569-12-26', false],
+])('วันเริ่มใช้ %s เมื่อวันนี้คือ 2026-12-26', (effectiveOn, isValid) => {
+  expect(effectiveOnProblem(effectiveOn, '2026-12-26') === null).toBe(isValid);
 });

@@ -38,6 +38,12 @@ describe('ข้อความของข้อตกลง', () => {
       },
       { type: 'paragraph', content: plain('จบ') },
     ]);
+    expect(parseLegalText('| ก | ข |\n|---|---|')).toEqual([
+      { type: 'table', header: [[], []], rows: [[plain('ก'), plain('ข')]] },
+    ]);
+    expect(parseLegalText('| ก |\n|---|\n| ท้าย\\')).toEqual([
+      { type: 'table', header: [plain('ก')], rows: [[plain('ท้าย\\')]] },
+    ]);
     expect(parseLegalText('| ไม่ใช่ตาราง |')).toEqual([
       { type: 'paragraph', content: plain('| ไม่ใช่ตาราง |') },
     ]);

@@ -1,4 +1,6 @@
 import {
+  addDays,
+  effectiveOnProblem,
   type LegalEdition,
   type OperatorLegal,
   type PublishLegal,
@@ -29,17 +31,13 @@ type PageProps = {
   onBack: () => void;
   onEnded: () => void;
 };
-const STATUS_NAMES = { scheduled: 'รอเริ่มใช้', current: 'ใช้อยู่', replaced: 'เลิกใช้แล้ว' };
+const STATUS_NAMES = { scheduled: 'รอเริ่มใช้', current: 'ใช้อยู่', replaced: 'ถูกแทนแล้ว' };
 
 function checkDraft(draft: Draft, { latest, today }: OperatorLegal): Record<string, string> {
   const result = publishLegalSchema.safeParse({ ...draft, lastEdition: latest?.edition ?? 0 });
   const errors = fieldErrors(result);
-  if (!errors.effectiveOn && draft.effectiveOn < today) {
-    errors.effectiveOn = 'เลือกวันนี้หรือหลังจากนี้';
-  }
-  if (!errors.effectiveOn && latest && draft.effectiveOn < latest.effectiveOn) {
-    errors.effectiveOn = `ต้องไม่ก่อนฉบับก่อนหน้า (${dateText(latest.effectiveOn)})`;
-  }
+  const problem = effectiveOnProblem(draft.effectiveOn, today);
+  if (!errors.effectiveOn && problem) errors.effectiveOn = problem;
   return errors;
 }
 
@@ -112,6 +110,7 @@ export function OperatorLegalPage({ prompt, onBack, onEnded }: PageProps) {
             type="date"
             hint="เริ่มใช้ตั้งแต่ต้นวันตามเวลาไทย"
             min={legal.today}
+            max={addDays(legal.today, 365)}
             value={draft.effectiveOn}
             error={errors.effectiveOn}
             onChange={(event) => change({ effectiveOn: event.target.value })}
@@ -126,6 +125,9 @@ export function OperatorLegalPage({ prompt, onBack, onEnded }: PageProps) {
     // แสดงข้อความหลังตัดช่องว่างหัวท้ายแบบเดียวกับที่จะบันทึก
     const { lastEdition: _, ...values } = publishLegalSchema.parse({ ...draft, lastEdition: 0 });
     const preview: LegalEdition = { ...values, edition };
+    const skipped = legal.editions.filter(
+      ({ status, effectiveOn }) => status === 'scheduled' && effectiveOn >= values.effectiveOn,
+    );
     return (
       <>
         <PageHeading onBack={() => go('form')}>ตรวจก่อนประกาศ</PageHeading>
@@ -142,7 +144,12 @@ export function OperatorLegalPage({ prompt, onBack, onEnded }: PageProps) {
           ประกาศแล้วแก้หรือลบไม่ได้ ถ้าผิดต้องประกาศฉบับใหม่แทน
           {values.effectiveOn === legal.today && ' ฉบับนี้เริ่มใช้ทันทีที่ประกาศ'}
         </Notice>
-        {latest && (
+        {skipped.length > 0 && (
+          <Notice>
+            ใช้แทนฉบับที่ {skipped.map((item) => item.edition).join(', ')} ที่รอเริ่มใช้ ฉบับนั้นจะไม่ถูกใช้
+          </Notice>
+        )}
+        {legal.editions.some(({ status }) => status === 'current') && (
           <Notice tone="error">
             แอปยังไม่แจ้งร้านเดิมเมื่อมีฉบับใหม่ ฉบับนี้จะมีผลเฉพาะร้านที่สมัครใหม่ ต้องแจ้งร้านเดิมด้วยวิธีอื่น
           </Notice>

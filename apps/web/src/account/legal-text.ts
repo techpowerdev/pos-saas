@@ -32,7 +32,7 @@ export function parseSpans(line: string): Span[] {
 
 function splitCells(line: string): string[] {
   const inner = line.replace(/^\|/, '');
-  const closed = /(?:^|[^\\])\|$/.test(inner) ? inner : `${inner}|`;
+  const closed = /(?:^|[^\\])\|$/.test(inner) ? inner : `${inner} |`;
   return [...closed.matchAll(/((?:\\.|[^\\|])*)\|/g)].map(([, cell = '']) => cell.trim());
 }
 
@@ -70,6 +70,8 @@ export function parseLegalText(text: string): Block[] {
     }
     index -= 1;
     const header = splitCells(line);
+    // หัวตารางแสดงคู่กับแถวเท่านั้น ตารางที่มีแต่หัวจึงต้องเป็นแถว
+    if (rows.length === 0) rows.push(header.splice(0));
     // แถวที่มีช่องเกินหัวตารางต้องไม่หายไปเงียบ ๆ
     while (rows.some((row) => row.length > header.length)) header.push('');
     blocks.push({

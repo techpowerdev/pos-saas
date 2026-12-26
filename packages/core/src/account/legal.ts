@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { addDays } from './membership.ts';
 
 const MAX_TEXT_LENGTH = 60_000;
 /** ช่องที่ยังไม่ได้เติม หรือคำที่ติดมาจากร่าง */
@@ -13,8 +14,8 @@ const text = z
       .min(1, 'กรุณาใส่ข้อความ')
       .max(MAX_TEXT_LENGTH, 'ข้อความยาวเกินไป')
       .refine((value) => !UNFINISHED.test(value), 'ยังมีช่อง 【 】 หรือคำว่า “ฉบับร่าง” ค้างอยู่')
-      // ฐานข้อมูลเก็บอักขระนี้ไม่ได้
-      .refine((value) => !value.includes('\0'), 'มีอักขระที่ใช้ไม่ได้'),
+      // ฐานข้อมูลเก็บไม่ได้ หรือเก็บแล้วไม่เหมือนเดิม ลายนิ้วมือจึงตรวจซ้ำไม่ได้
+      .refine((value) => !/\0|\p{Surrogate}/u.test(value), 'มีอักขระที่ใช้ไม่ได้'),
   );
 const texts = { terms: text, dataProcessing: text, privacy: text };
 const edition = z.number().int().positive();
@@ -62,6 +63,17 @@ export const publishLegalSchema = z.strictObject({
   effectiveOn: z.iso.date('เลือกวันที่'),
   ...texts,
 });
+
+/**
+ * ข้อความบอกว่าวันเริ่มใช้ผิดอย่างไร `null` คือใช้ได้
+ * ไม่ห้ามวันที่ก่อนฉบับที่รอเริ่มใช้ เพราะต้องประกาศแทนฉบับที่ตั้งวันผิดได้
+ */
+export function effectiveOnProblem(effectiveOn: string, today: string): string | null {
+  if (effectiveOn < today) return 'เลือกวันนี้หรือหลังจากนี้';
+  // ปี พ.ศ. ที่พิมพ์ในช่องปี ค.ศ. ต้องไม่ผ่าน
+  if (effectiveOn > addDays(today, 365)) return 'ตั้งล่วงหน้าได้ไม่เกิน 1 ปี และช่องนี้ใช้ปี ค.ศ.';
+  return null;
+}
 
 export type LegalEdition = z.infer<typeof legalEditionSchema>;
 export type LegalStatus = z.infer<typeof legalStatusSchema>;

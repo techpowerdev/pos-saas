@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  effectiveOnProblem,
   type LegalEdition,
   type LegalStatus,
   type OperatorLegal,
@@ -70,8 +71,11 @@ async function readEditions(tx: ShopTransaction): Promise<OperatorLegal> {
     `SELECT edition, effective_on::text AS "effectiveOn", published_at AS "publishedAt",
        published_by AS "publishedBy",
        CASE WHEN edition = ${CURRENT} THEN 'current'
-            WHEN edition > coalesce(${CURRENT}, 0) THEN 'scheduled' ELSE 'replaced' END AS status
-     FROM auth.legal_editions ORDER BY edition DESC`,
+            WHEN effective_on > ${TODAY} AND NOT EXISTS (
+              SELECT FROM auth.legal_editions later
+              WHERE later.edition > e.edition AND later.effective_on <= e.effective_on
+            ) THEN 'scheduled' ELSE 'replaced' END AS status
+     FROM auth.legal_editions e ORDER BY edition DESC`,
   );
   const { rows: latest } = await tx.query<LegalEdition>(
     `SELECT ${EDITION_COLUMNS} FROM auth.legal_editions e ORDER BY edition DESC LIMIT 1`,
@@ -99,10 +103,8 @@ async function publish(tx: ShopTransaction, input: PublishLegal, phone: string):
     if (isResent) return;
     throw new AppError(409, 'legal_outdated', 'มีฉบับใหม่กว่าที่เห็นอยู่ กรุณาตรวจอีกครั้งก่อนประกาศ');
   }
-  if (effectiveOn < today) throw new AppError(400, 'bad_request', 'วันเริ่มใช้เป็นวันที่ผ่านไปแล้วไม่ได้');
-  if (latest && effectiveOn < latest.effectiveOn) {
-    throw new AppError(400, 'bad_request', 'วันเริ่มใช้ต้องไม่ก่อนฉบับก่อนหน้า');
-  }
+  const problem = effectiveOnProblem(effectiveOn, today);
+  if (problem) throw new AppError(400, 'bad_request', problem);
   await tx.query(
     `INSERT INTO auth.legal_editions
        (edition, terms, data_processing, privacy, texts_hash, effective_on, published_by)

@@ -256,6 +256,24 @@ it('มีคนประกาศไปก่อน ข้อความที
   expect(api.legal.editions).toHaveLength(1);
 });
 
+it('ตั้งวันเริ่มใช้ผิดแล้วประกาศฉบับใหม่แทนได้ และปี พ.ศ. ในช่องวันที่ไม่ผ่าน', async () => {
+  const { legal } = api;
+  legal.publish(TEXTS, addDays(legal.today, 300));
+  await openOperator();
+  await page.getByText('ฉบับที่ 1 (รอเริ่มใช้)').waitFor();
+  await button('ประกาศฉบับใหม่').click();
+  await field('วันเริ่มใช้').fill(legal.today.replace(/^\d+/, (year) => String(Number(year) + 543)));
+  await button('ไปต่อ').click();
+  await page.getByText('ตั้งล่วงหน้าได้ไม่เกิน 1 ปี และช่องนี้ใช้ปี ค.ศ.').waitFor();
+  await field('วันเริ่มใช้').fill(legal.today);
+  await button('ไปต่อ').click();
+  await page.getByText('ใช้แทนฉบับที่ 1 ที่รอเริ่มใช้').waitFor();
+  expect(await page.getByText(/^แอปยังไม่แจ้งร้านเดิม/).count()).toBe(0);
+  await announce(2);
+  await page.getByText('ฉบับที่ 2 (ใช้อยู่)').waitFor();
+  await page.getByText('ฉบับที่ 1 (ถูกแทนแล้ว)').waitFor();
+});
+
 it('สิทธิ์ทีมงานหมดเวลา ยืนยัน SMS แล้วประกาศต่อให้', async () => {
   await openOperator();
   await button('ประกาศฉบับใหม่').click();

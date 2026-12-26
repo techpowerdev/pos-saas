@@ -216,14 +216,32 @@ it('ประกาศข้อความหรือวันที่ผิ�
     { privacy: 'ติดต่อ 【อีเมล】' },
     { dataProcessing: 'ฉบับร่าง' },
     { effectiveOn: day(-1) },
+    { effectiveOn: day(366) },
+    { effectiveOn: '2570-01-01' },
+    { terms: 'ก\ud800' },
   ]) {
     const { status, body } = await publish(0, change);
     expect(status).toBe(400);
     expect(body.message).toMatch(/[ก-๙]/);
   }
-  await publish(0, { effectiveOn: day(5) });
-  expect((await publish(1, { effectiveOn: day(4) })).status).toBe(400);
-  expect(await admin('SELECT edition FROM auth.legal_editions')).toHaveLength(1);
+  expect(await admin('SELECT edition FROM auth.legal_editions')).toHaveLength(0);
+});
+
+it('ฉบับที่ตั้งวันผิดถูกแทนด้วยฉบับใหม่ที่เริ่มก่อนได้', async () => {
+  await publish(0, { effectiveOn: day(300) });
+  const { client } = await signUp(live, realOrigin);
+  expect((await client.get('/v1/legal')).body.signupOpen).toBe(false);
+  await publish(1, { effectiveOn: day(5) });
+  const { body } = await publish(2, { terms: 'ฉบับที่ถูก' });
+  const statuses = operatorLegalSchema.parse(body).editions.map(({ status }) => status);
+  // ฉบับที่ 1 และ 2 ไม่มีวันได้ใช้ แม้ถึงวันของมัน
+  expect(statuses).toEqual(['current', 'replaced', 'replaced']);
+  expect((await client.get('/v1/legal')).body).toMatchObject({
+    current: { edition: 3, terms: 'ฉบับที่ถูก' },
+    signupOpen: true,
+  });
+  await admin('UPDATE auth.legal_editions SET effective_on = effective_on - 300');
+  expect((await client.get('/v1/legal')).body.current.edition).toBe(3);
 });
 
 it('ส่งซ้ำหรือประกาศพร้อมกันได้ฉบับเดียว', async () => {
