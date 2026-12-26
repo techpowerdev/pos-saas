@@ -100,6 +100,11 @@ async function openShop(daysLeft: number | null, { hasShift = true } = {}) {
   setPaid(daysLeft);
   expect(await syncNow()).toBe(true);
 }
+/** หน้าหยุดขายถามเซิร์ฟเวอร์เองหนึ่งครั้งตอนเปิด ถ้ารอบนั้นเห็นการต่ออายุก่อน ปุ่มจะหายไปก่อนกด */
+async function renewAfterAutoCheck(daysLeft: number) {
+  expect(await syncNow()).toBe(true);
+  setPaid(daysLeft);
+}
 const setOnline = async (online: boolean) => {
   api.online = online;
   await context.setOffline(!online);
@@ -243,9 +248,7 @@ describe('หยุดเปิดบิลใหม่', () => {
     await enter();
     await heading(LOCKED).waitFor();
     expect(await button('เปิดกะและเริ่มขาย').count()).toBe(0);
-    // หน้านี้ถามเซิร์ฟเวอร์เองหนึ่งครั้งตอนเปิด ถ้ารอบนั้นเห็นการต่ออายุก่อน ปุ่มจะหายไปก่อนกด
-    expect(await syncNow()).toBe(true);
-    setPaid(20);
+    await renewAfterAutoCheck(20);
     await button('ต่ออายุแล้ว ตรวจอีกครั้ง').click();
     await button('เปิดกะและเริ่มขาย').waitFor();
   });
@@ -261,7 +264,7 @@ describe('หยุดเปิดบิลใหม่', () => {
     await button('จ่ายด้วยพร้อมเพย์').waitFor();
     await button('ขาย').click();
     await heading(LOCKED).waitFor();
-    setPaid(30);
+    await renewAfterAutoCheck(30);
     await button('ต่ออายุแล้ว ตรวจอีกครั้ง').click();
     await soda().waitFor();
     expect(await bar().count()).toBe(0);
