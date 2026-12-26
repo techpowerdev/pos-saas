@@ -18,7 +18,16 @@ export type ShopShare = <T>(work: ShopWork, run: () => Promise<T>) => Promise<T>
 
 type Waiting = ShopWork & { start: () => void };
 
-const busy = () => new AppError(503, 'shop_busy', 'ร้านนี้มีงานที่กำลังทำอยู่หลายงาน กรุณารอสักครู่แล้วลองใหม่');
+const BUSY_CODE = 'shop_busy';
+// เต็มเพราะงานของร้านอื่นก็ได้ (`heavyTotal`) จึงไม่บอกว่าเป็นงานของร้านนี้
+const busy = () => new AppError(503, BUSY_CODE, 'ตอนนี้มีงานที่กำลังทำอยู่มาก กรุณารอสักครู่แล้วลองใหม่');
+
+/**
+ * งานนี้ยังไม่ได้เริ่ม เพราะรอส่วนแบ่งนานเกินไป
+ * คำขอที่เปิดงานของร้านหลายครั้งต้องเผื่อกรณีนี้หลังงานแรกบันทึกแล้ว
+ */
+export const isShopBusy = (error: unknown): boolean =>
+  error instanceof AppError && error.code === BUSY_CODE;
 
 /** แบ่งการเชื่อมต่อให้ทุกร้าน งานที่เกินส่วนแบ่งรอตามลำดับที่มา โดยไม่ขวางงานของร้านอื่น */
 export function createShopShare(limits: ShareLimits): ShopShare {

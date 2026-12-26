@@ -9,7 +9,7 @@ import {
 } from '@pos/core';
 import type { z } from 'zod';
 import { audit } from '../account/index.ts';
-import { AppError, type Database, type ShopTransaction } from '../platform/index.ts';
+import { AppError, type Database, isShopBusy, type ShopTransaction } from '../platform/index.ts';
 import { type ReceivedOperation, Rejected, type Sender } from './handler.ts';
 import { readItem } from './quarantine-list.ts';
 import { applyOperation, type OnInternalError } from './receive.ts';
@@ -57,29 +57,55 @@ export async function acceptRevoked(
   let done = 0;
   const accepted: string[] = [];
   let failed = 0;
+  let isBusy = false;
   for (const { op_id: id } of rows) {
     if (Date.now() > deadline) break;
-    const result = await settleIfOpen(context, id, {
-      action: 'accept',
-      errorCode: 'device_revoked',
-    });
-    done += 1;
-    if (result?.appliedId) accepted.push(result.appliedId);
-    if (result?.status === 'quarantined') failed += 1;
+    try {
+      const result = await settleIfOpen(context, id, {
+        action: 'accept',
+        errorCode: 'device_revoked',
+      });
+      done += 1;
+      if (result?.appliedId) accepted.push(result.appliedId);
+      if (result?.status === 'quarantined') failed += 1;
+    } catch (error) {
+      // หน้าจอทำต่อเองเฉพาะเมื่อคำขอนี้มีความคืบหน้า ถ้าไม่มีต้องบอกให้ลองใหม่
+      if (!isShopBusy(error) || accepted.length + failed === 0) throw error;
+      isBusy = true;
+      break;
+    }
   }
-  const released = accepted.length > 0 ? await releaseWaiting(context, accepted, deadline) : 0;
+  // ร้านยังเต็มอยู่ จึงไม่รอซ้ำ คำขอถัดไปตรวจงานที่รอให้เอง
+  const released =
+    accepted.length > 0 && !isBusy ? await releaseWaiting(context, accepted, deadline) : 0;
   return { accepted: accepted.length, failed, remaining: rows.length - done, released };
 }
 
 /**
  * ตรวจงานที่อ้างถึงสิ่งที่ยังไม่มีอีกครั้ง คืนจำนวนที่ผ่าน
  * เริ่มจากงานที่อ้างถึงสิ่งที่เพิ่งผ่าน เช่น บิลในกะที่เพิ่งรับ แล้วจึงงานอื่นที่ไม่ได้ตรวจนานที่สุด
+ * ถ้าร้านเต็มส่วนแบ่งจะหยุดแค่นั้น เพราะสิ่งที่เจ้าของกดบันทึกแล้ว ที่เหลือยังอยู่ในรายการให้กดตรวจ
  */
 async function releaseWaiting(
   context: Context,
   appliedIds: readonly string[],
   deadline: number,
 ): Promise<number> {
+  const progress = { released: 0 };
+  try {
+    await recheckWaiting(context, appliedIds, deadline, progress);
+  } catch (error) {
+    if (!isShopBusy(error)) throw error;
+  }
+  return progress.released;
+}
+
+async function recheckWaiting(
+  context: Context,
+  appliedIds: readonly string[],
+  deadline: number,
+  progress: { released: number },
+): Promise<void> {
   const { database, owner } = context;
   const { rows } = await database.withShop(owner.shopId, (tx) =>
     tx.query<{ op_id: string; is_related: boolean }>(
@@ -94,15 +120,13 @@ async function releaseWaiting(
       [owner.shopId, appliedIds],
     ),
   );
-  let released = 0;
   let othersDeadline: number | undefined;
   for (const { op_id: id, is_related: isRelated } of rows) {
     if (!isRelated) othersDeadline ??= Math.min(deadline, Date.now() + OTHERS_TIME_LIMIT_MS);
     if (Date.now() > (othersDeadline ?? deadline)) break;
     const result = await settleIfOpen(context, id, { action: 'retry', isAutomatic: true });
-    if (result?.status === 'applied') released += 1;
+    if (result?.status === 'applied') progress.released += 1;
   }
-  return released;
 }
 
 /** `null` คือมีคนจัดการหรือสาเหตุเปลี่ยนไประหว่างนี้ */
@@ -110,7 +134,7 @@ async function settleIfOpen(...args: Parameters<typeof settle>) {
   try {
     return await settle(...args);
   } catch (error) {
-    if (error instanceof AppError) return null;
+    if (error instanceof AppError && error.statusCode < 500) return null;
     throw error;
   }
 }
