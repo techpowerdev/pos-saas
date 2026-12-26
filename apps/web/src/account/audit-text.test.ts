@@ -367,6 +367,12 @@ it('บอกว่าแก้โต๊ะอะไร และใครยก
   expect(what('ticket.take_over', { tableName: 'โต๊ะ 5' }, claim)).toBe(
     'คิดเงิน โต๊ะ 5 แทน สมชาย ที่ แคชเชียร์ 1',
   );
+  const moved = { tableName: '8', totalSatang: 48_500 };
+  const move = entry({ action: 'ticket.move', before: { tableName: 'โต๊ะ 5' }, after: moved });
+  expect(describeEntry(move)).toMatchObject({ what: 'ย้าย โต๊ะ 5 ไป โต๊ะ 8', amountSatang: 48_500 });
+  expect(what('ticket.merge', { ...moved, skipped: 'paying' }, { tableName: '5' })).toBe(
+    'รวม โต๊ะ 5 เข้า โต๊ะ 8 (ไม่มีผล เครื่องอื่นกำลังคิดเงิน)',
+  );
 });
 
 it('เงินออกแสดงเป็นยอดติดลบ และเหตุผลใหม่ที่ไม่รู้จักยังแสดงได้', () => {

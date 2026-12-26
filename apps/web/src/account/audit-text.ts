@@ -1,4 +1,10 @@
-import { type AuditLog, type CashMoveKind, cashDifference, TICKET_CANCEL_NAMES } from '@pos/core';
+import {
+  type AuditLog,
+  type CashMoveKind,
+  cashDifference,
+  TICKET_CANCEL_NAMES,
+  tableLabel,
+} from '@pos/core';
 import { dateText, formatBaht, formatQuantity } from '../platform/index.ts';
 import { SHIFT_REASON_NAMES } from '../shift-report/index.ts';
 import { AFTER_COUNT_TEXT, cashMoveTitle, refundText } from '../sync/index.ts';
@@ -169,6 +175,20 @@ const ticketCancel =
   (what: (after: Details) => string) =>
   (_: Details, after: Details): EntryText => ({
     what: `${text(after, 'tableName')} ${what(after)} เหตุผล: ${TICKET_CANCEL_TEXTS[text(after, 'reason')] ?? 'อื่น ๆ'}${ALREADY_DONE_TEXTS[text(after, 'alreadyDone')] ?? ''}`,
+    amountSatang: number(after, 'totalSatang'),
+  });
+
+const MOVE_SKIPPED_TEXTS: Record<string, string> = {
+  moved: ' (ไม่มีผล มีคนย้ายไปก่อนแล้ว)',
+  paid: ' (ไม่มีผล คิดเงินครบไปก่อนแล้ว)',
+  paying: ' (ไม่มีผล เครื่องอื่นกำลังคิดเงิน)',
+};
+
+/** ย้ายหรือรวมโต๊ะ ยอดคือของโต๊ะที่ย้าย */
+const ticketMove =
+  (what: (from: string, to: string) => string) =>
+  (before: Details, after: Details): EntryText => ({
+    what: `${what(tableLabel(text(before, 'tableName')), tableLabel(text(after, 'tableName')))}${MOVE_SKIPPED_TEXTS[text(after, 'skipped')] ?? ''}`,
     amountSatang: number(after, 'totalSatang'),
   });
 
@@ -393,6 +413,8 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
     what: `คิดเงิน ${text(after, 'tableName')} แทน ${text(before, 'staffName')} ที่ ${text(before, 'registerName')}`,
     amountSatang: undefined,
   }),
+  'ticket.move': ticketMove((from, to) => `ย้าย ${from} ไป ${to}`),
+  'ticket.merge': ticketMove((from, to) => `รวม ${from} เข้า ${to}`),
   'quarantine.accept': (_, after) => ({
     what: `รับ${quarantinedItem(after)} ที่ระบบตรวจไม่ผ่าน ${quarantineResult(after)}`,
     amountSatang: number(after, 'totalSatang'),

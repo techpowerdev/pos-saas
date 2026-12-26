@@ -11,6 +11,7 @@ import { closeShift } from './shift-close.ts';
 import { openShift } from './shift-open.ts';
 import { moveStock } from './stock-move.ts';
 import { cancelTicketItems } from './ticket-cancel.ts';
+import { moveTicketToTable } from './ticket-move.ts';
 import { orderToTicket } from './ticket-order.ts';
 
 /** ตัวรับตามชนิดงาน งานชนิดใหม่เพิ่มที่นี่ที่เดียว */
@@ -24,6 +25,7 @@ const HANDLERS: ReadonlyMap<string, OperationHandler> = new Map([
   ['stock.move', moveStock],
   ['ticket.order', orderToTicket],
   ['ticket.cancel', cancelTicketItems],
+  ['ticket.move', moveTicketToTable],
 ]);
 
 export type OperationResult = PushResponse['results'][number];

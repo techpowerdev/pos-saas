@@ -104,15 +104,28 @@ export async function refreshTicket(
     );
     return;
   }
-  // บิลที่เคยรวมเข้าบิลนี้ย้ายไปด้วย จึงชี้ชั้นเดียวเสมอ
+  await mergeTicket(tx, { shopId, rootId, targetId: target, rev });
+}
+
+/** รวมบิลหลักเข้าอีกบิลหลัก บิลที่เคยรวมเข้าบิลนี้ย้ายไปด้วย จึงชี้ชั้นเดียวเสมอ */
+export async function mergeTicket(
+  tx: ShopTransaction,
+  {
+    shopId,
+    rootId,
+    targetId,
+    rev,
+  }: { shopId: string; rootId: string; targetId: string; rev: number },
+): Promise<void> {
   await tx.query(
-    `UPDATE pos.tickets SET merged_into = $3, is_open = false, rev = $4
+    `UPDATE pos.tickets SET merged_into = $3, is_open = false, claimed_device_id = NULL,
+       claimed_staff_id = NULL, claimed_at = NULL, rev = $4
      WHERE shop_id = $1 AND (id = $2 OR merged_into = $2)`,
-    [shopId, rootId, target, rev],
+    [shopId, rootId, targetId, rev],
   );
   await tx.query('UPDATE pos.tickets SET rev = $3 WHERE shop_id = $1 AND id = $2', [
     shopId,
-    target,
+    targetId,
     rev,
   ]);
 }
