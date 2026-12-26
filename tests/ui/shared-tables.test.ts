@@ -660,16 +660,30 @@ describe('เครื่องรับออเดอร์อย่างเ�
     expect(await phone.orders()).toEqual([]);
   });
 
-  it('ไม่มีเน็ตก็สั่งได้ และจุดรับเงินจุดเดียวของร้านคิดเงินได้โดยไม่ต้องยืนยัน', async () => {
+  it('จุดรับเงินที่ไม่มีเน็ตต้องยืนยันก่อน เพราะเครื่องรับออเดอร์อาจสั่งเพิ่มไปแล้ว', async () => {
     const [first, phone] = await startTwo({ orderOnly: 2 });
     await phone.setOnline(false);
     await phone.order(5, 'โซดา');
-    await first.order(1, 'โซดา');
-    await first.setOnline(false);
-    await first.startPaying(1, '12.00');
-    await first.payCash('12.00');
     await phone.setOnline(true);
-    await expect.poll(() => tickets.left('5'), { timeout: 20_000 }).toEqual(['โซดา 1']);
+    await first.card(5, 'มีลูกค้า\\s*12.00').waitFor({ timeout: 20_000 });
+    await first.setOnline(false);
+    await phone.order(5, 'ปลาเส้น');
+    await expect.poll(() => tickets.left('5')).toEqual(['โซดา 1', 'ปลาเส้น 1']);
+    await first.askToPay(5, '12.00');
+    await first.button('ถามแล้ว คิดเงินต่อ').waitFor();
+    expect(await first.button('รับเงิน 12.00').count()).toBe(0);
+  });
+
+  it('จุดที่เพิ่งเปลี่ยนยังรับเงินได้จนปิดกะ จุดรับเงินที่ไม่มีเน็ตจึงต้องยืนยันก่อน', async () => {
+    const [first, second] = await startTwo();
+    for (const station of [first, second]) await station.setTakesPayment(2, false);
+    await first.order(5, 'โซดา');
+    await second.card(5, 'มีลูกค้า\\s*12.00').waitFor();
+    await first.setOnline(false);
+    await second.startPaying(5, '12.00');
+    await second.payCash('12.00');
+    await first.askToPay(5, '12.00');
+    await first.button('ถามแล้ว คิดเงินต่อ').waitFor();
   });
 
   it('เปลี่ยนขณะเปิดกะ ยังรับเงินได้จนปิดกะ แล้วสลับกลับได้โดยรอบที่เลือกค้างไม่หาย', async () => {

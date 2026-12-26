@@ -1343,6 +1343,14 @@ describe('สิทธิ์เจ้าของบนเครื่องข�
     api.registers = api.registers.map((row, index) => ({ ...row, takesPayment: index === 1 }));
     await switches.nth(1).click();
     await alert().getByText('ร้านต้องมีจุดที่รับเงินได้อย่างน้อยหนึ่งจุด').waitFor();
+
+    // เหลือจุดรับเงินที่ยังไม่มีเครื่อง
+    await button('พนักงาน').click();
+    await heading('พนักงาน').waitFor();
+    await button('เครื่องขาย').click();
+    await alert().getByText('จุดที่รับเงินได้ยังไม่มีเครื่อง').waitFor();
+    await switches.nth(0).click();
+    await alert().waitFor({ state: 'detached' });
   });
 
   it('สิทธิ์หมดอายุแล้วกลับไปหน้าใส่ PIN', async () => {

@@ -162,6 +162,11 @@ export function DevicesPage(props: DevicesPageProps) {
           </Card>
         );
       })}
+      {paying.length < (registers?.length ?? 0) && paying.every(({ device }) => !device) && (
+        <Notice tone="error">
+          จุดที่รับเงินได้ยังไม่มีเครื่อง ร้านจึงคิดเงินไม่ได้ ให้จับคู่เครื่อง หรือปิด “รับออเดอร์อย่างเดียว” ของจุดที่มีเครื่อง
+        </Notice>
+      )}
       {canOrderOnly && <Notice>ร้านต้องมีจุดที่รับเงินได้อย่างน้อยหนึ่งจุด เครื่องที่เปิดกะอยู่ยังรับเงินได้จนปิดกะ</Notice>}
       {registers && (
         <Button disabled={busy} onClick={() => setOpen({ type: 'add' })}>

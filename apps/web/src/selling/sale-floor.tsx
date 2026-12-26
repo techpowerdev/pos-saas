@@ -184,14 +184,15 @@ function Tables(props: TablesProps) {
     });
   };
 
-  /** จองกับเซิร์ฟเวอร์ก่อนคิดเงิน ไม่ได้คำตอบแล้วร้านมีจุดรับเงินอื่น ต้องให้คนขายถามก่อน */
+  /** จองกับเซิร์ฟเวอร์ก่อนคิดเงิน ไม่ได้คำตอบแล้วร้านมีเครื่องอื่น ต้องให้คนขายถามก่อน */
   const pay = async (
     table: { id: string; name: string },
     ticket: OpenTicket,
     takeOver: TicketClaim | null,
   ) => {
     if (isClaiming || billSwitch.isRunningNow()) return;
-    const isAlone = typeof result === 'object' && result.value.payAt.length === 0;
+    // นับเครื่องรับออเดอร์ด้วย เพราะอาจสั่งเพิ่มไปแล้ว หรือยังรับเงินได้จนปิดกะ
+    const isAlone = typeof result === 'object' && !result.value.hasOtherRegisters;
     setMessage(null);
     setIsClaiming(true);
     try {
