@@ -18,7 +18,6 @@ import { auditOwner } from './phone-change.ts';
 import { openedText, phoneToWarn } from './recovery.ts';
 import {
   ACTIVE,
-  isRecovering,
   lockRecovery,
   MAX_CHECKS,
   matchIdCardName,
@@ -26,6 +25,7 @@ import {
   type Recovery,
   readAccountPhone,
   readRecoveries,
+  readRivals,
   recoveryClosed,
   recoveryCode,
 } from './recovery-store.ts';
@@ -269,8 +269,14 @@ export function registerOperatorRecoveries(app: FastifyInstance, deps: AccountDe
       if (!recovery.checkedAt) {
         throw new AppError(409, 'check_required', 'ตรวจผู้ขอให้ผ่านก่อนอนุมัติ');
       }
-      if (await isRecovering(tx, recovery)) {
-        throw new AppError(409, 'other_approved', 'ร้านนี้มีคำขออื่นที่อนุมัติไว้แล้ว');
+      // ชื่อที่บันทึกก่อนได้ร้าน กฎเดียวกับการตัดสินข้อคัดค้าน คนที่ใส่ชื่อทีหลังจึงดักหน้าเจ้าของไม่ได้
+      const rivals = (await readRivals(tx, recovery)).filter(({ isApproved }) => isApproved);
+      if (rivals.some(({ isLater }) => !isLater)) {
+        throw new AppError(
+          409,
+          'other_approved',
+          'ร้านนี้มีคำขออื่นที่อนุมัติไว้แล้ว และชื่อของคำขอนั้นบันทึกไว้ก่อนหรือเป็นชื่อเดียวกัน',
+        );
       }
       // ไม่มีเครื่องยืนยัน จึงให้เวลาคัดค้านนานขึ้น
       const days = recovery.deviceId ? 7 : 14;
@@ -281,6 +287,11 @@ export function registerOperatorRecoveries(app: FastifyInstance, deps: AccountDe
         [id, operator, days],
       );
       const effectiveAt = rows[0]?.effectiveAt ?? new Date();
+      const { accountId } = recovery;
+      for (const { id: rivalId, newPhone } of rivals) {
+        await close(tx, rivalId, operator, 'มีคำขอที่ชื่อบันทึกไว้ก่อน');
+        await record(tx, { accountId, newPhone }, 'owner.reject_recovery');
+      }
       await record(tx, recovery, 'owner.approve_recovery', {
         effective_at: effectiveAt.toISOString(),
       });

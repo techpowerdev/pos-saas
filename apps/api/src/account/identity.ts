@@ -31,6 +31,11 @@ export type DeviceIdentity = {
   registerId: string;
   revokedAt: Date | null;
 };
+const REVOKED_DEVICE_MS = 30 * 24 * 60 * 60 * 1000;
+/** เครื่องที่จับคู่อยู่ หรือถูกถอดไม่เกิน 30 วัน ถ้านานกว่านั้นอาจอยู่กับคนอื่นแล้ว */
+export const isRecentDevice = ({ revokedAt }: DeviceIdentity) =>
+  !revokedAt || Date.now() - revokedAt.getTime() <= REVOKED_DEVICE_MS;
+
 export type OwnerIdentity = {
   accountId: string;
   method: 'otp' | 'pin';

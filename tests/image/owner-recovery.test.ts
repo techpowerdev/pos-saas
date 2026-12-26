@@ -226,6 +226,17 @@ describe('กู้ร้านจากเครื่องขาย', () => {
     expect(reply.status).toBe(200);
   });
 
+  it('บนเครื่องขายรับได้เฉพาะร้านของเครื่องนั้น', async () => {
+    const { device, owner, shopId } = await openShopWithDevice();
+    const other = await openShopWithDevice();
+    const request = await openOk(device);
+    await approveOk(request);
+    await endWait(request.id);
+    const proof = await recoveryCodes(other.device, request.phone);
+    expect((await complete(other.device, { proof })).body.code).toBe('recovery_not_ready');
+    expect(await shopOf(owner)).toBe(shopId);
+  });
+
   it('ขาดข้อใดข้อหนึ่ง ร้านไม่เปลี่ยนมือ', async () => {
     const { device, shopId, owner } = await openShopWithDevice();
     const request = await openOk(device);
@@ -490,6 +501,51 @@ describe('คัดค้าน', () => {
     expect((await check(again.id, again.code)).status).toBe(200);
   });
 
+  /** ชื่อตอนสมัครเก่าสุด แล้วมีชื่อที่เพิ่มทีหลังซึ่งใช้เทียบได้แล้ว */
+  const later = 'คนหลัง ตัวอย่าง';
+  async function openTwoNames() {
+    const shop = await openShopWithDevice();
+    await admin(
+      `UPDATE auth.id_card_names SET recorded_at = now() - interval '90 days'
+       WHERE account_id = (SELECT account_id FROM auth.memberships WHERE shop_id = $1)`,
+      [shop.shopId],
+    );
+    await setName(shop.owner, later, 40);
+    const { body } = await shop.owner.post('/v1/registers', { name: 'จุดสอง' });
+    return { ...shop, second: (await enroll(shop.owner, body.id)).device };
+  }
+
+  it('กู้ด้วยชื่อที่บันทึกทีหลังแล้ว ชื่อตอนสมัครยังกู้ร้านได้', async () => {
+    const { device, second, shopId } = await openTwoNames();
+    const first = await openOk(second);
+    await check(first.id, first.code, { name: later });
+    expect((await approve(first.id)).status).toBe(200);
+    await endWait(first.id);
+    expect((await complete(await signInAs(first.phone))).status).toBe(200);
+    const request = await openOk(device);
+    await approveOk(request);
+    await endWait(request.id);
+    const claimant = await signInAs(request.phone);
+    expect((await complete(claimant)).status).toBe(200);
+    expect(await shopOf(claimant)).toBe(shopId);
+  });
+
+  it('คำขอที่ชื่อบันทึกก่อนชนะคำขอที่อนุมัติไว้แล้ว', async () => {
+    const { device, second } = await openTwoNames();
+    const first = await openOk(second);
+    await check(first.id, first.code, { name: later });
+    expect((await approve(first.id)).status).toBe(200);
+    await endWait(first.id);
+    const request = await openOk(device);
+    await check(request.id, request.code);
+    const claimant = await signInAs(first.phone);
+    expect((await complete(claimant)).body.code).toBe('recovery_contested');
+    expect((await approve(request.id)).status).toBe(200);
+    expect(await outcomeOf(first.id)).toBe('rejected');
+    expect((await complete(claimant)).body.code).toBe('recovery_not_ready');
+    expect(await statusOf(request.id)).toBe('waiting');
+  });
+
   it('เบอร์เดิมเอาเบอร์กลับระหว่างรอ นับเป็นการคัดค้าน แม้เคยตัดสินไปแล้ว', async () => {
     const { owner, phone, device, shopId } = await openShopWithDevice();
     expect((await changePhone(owner, newPhone())).status).toBe(200);
@@ -640,6 +696,24 @@ describe('ความปลอดภัยและการกดซ้ำ', (
       if (!wins) expect(await statusOf(request.id)).toBe('objected');
       const holder = await signInAs(request.phone);
       expect(await shopOf(holder)).toBe(wins ? shopId : null);
+    }
+  });
+
+  it('รับร้านพร้อมกับใส่ PIN ได้ และ session จาก PIN เดิมไม่เหลือ', async () => {
+    for (let round = 0; round < 4; round++) {
+      const { device, ownerId } = await openShopWithDevice();
+      const request = await openOk(device);
+      await approveOk(request);
+      await endWait(request.id);
+      const claimant = await signInAs(request.phone);
+      const tills = Array.from({ length: 4 }, () => device.copy());
+      const [done, ...pins] = await Promise.all([
+        complete(claimant),
+        ...tills.map((till) => till.post('/v1/auth/pin', { staffId: ownerId, pin: ownerPin })),
+      ]);
+      expect(done?.status).toBe(200);
+      expect(pins.filter(({ status }) => status >= 500)).toEqual([]);
+      for (const till of tills) expect((await till.get('/v1/staff')).status).toBe(401);
     }
   });
 

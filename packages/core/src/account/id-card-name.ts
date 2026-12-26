@@ -5,10 +5,17 @@ import { textLine } from '../platform/index.ts';
 const TITLE =
   /^(?:นางสาว|น\.\s?ส\.|นาย|นาง|เด็กชาย|เด็กหญิง|ด\.\s?ช\.|ด\.\s?ญ\.|(?:mr|mrs|miss|ms)(?:\.\s*|\s+))\s*/u;
 
+/** ตัวอักษรไทยที่พิมพ์ต่างลำดับหรือต่างรหัสแต่เห็นเหมือนกันบนจอ ต้องเทียบได้ตรงกัน */
 const tidy = (name: string) =>
   name
     .normalize('NFC')
     .replace(/[\u200b-\u200d\u2060\ufeff]/g, '')
+    // เ สองตัวเป็น แ
+    .replace(/\u0e40\u0e40/g, '\u0e41')
+    // วรรณยุกต์อยู่หลังสระบนและนิคหิต แต่อยู่หน้าสระอำ
+    .replace(/([\u0e48-\u0e4b])([\u0e31\u0e34-\u0e37\u0e47\u0e4d])/g, '$2$1')
+    .replace(/\u0e4d([\u0e48-\u0e4b]?)\u0e32/g, '$1\u0e33')
+    .replace(/\u0e33([\u0e48-\u0e4b])/g, '$1\u0e33')
     .replace(/\s+/gu, ' ')
     .trim()
     .toLowerCase();

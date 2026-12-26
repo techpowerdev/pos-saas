@@ -3,6 +3,7 @@ import { AppError, type ShopTransaction } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
 import { clientNetwork } from './client-network.ts';
 import { readCookie } from './cookies.ts';
+import { isRecentDevice } from './identity.ts';
 import { findByOldPhone } from './phone-change.ts';
 import { clear, count, deleteExpired, hit, isFull, type Limit } from './rate-limit.ts';
 import { type Keyed, randomDigits, sameBytes } from './secrets.ts';
@@ -58,9 +59,8 @@ async function quotaOf(
     ? { quota: `stranger:${clientNetwork(request.ip)}`, shared: true }
     : { quota: 'stranger', shared: false };
   // ดูเครื่องขายก่อนคุกกี้ เพราะมือถือเจ้าของที่กลายเป็นเครื่องขายยังมีคุกกี้ แต่คนขายใช้ร่วมแล้ว
-  // เครื่องที่ถูกถอดหลังเปลี่ยนเบอร์ยังแยกกองในช่วงเอาคืน ใช้แยกโควตาเท่านั้น ไม่ให้สิทธิ์ใด
-  const wasDevice = device?.revokedAt && restorable && device.revokedAt >= restorable.changedAt;
-  if (!device || (device.status !== 'active' && !wasDevice)) {
+  // เครื่องที่เพิ่งถูกถอดยังแยกกองในช่วงเอาคืน ใช้แยกโควตาเท่านั้น ไม่ให้สิทธิ์ใด
+  if (!device || !(device.status === 'active' || (restorable && isRecentDevice(device)))) {
     const cookie = readCookie(request, 'known') ?? '';
     const known = sameBytes(Buffer.from(cookie), Buffer.from(knownBrowser(keyed, phone)));
     return known ? { quota: 'known', shared: false } : stranger;

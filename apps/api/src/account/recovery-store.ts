@@ -93,6 +93,30 @@ export async function matchIdCardName(
   return rows.find((row) => isSameIdCardName(row.name, name)) ?? null;
 }
 
+/**
+ * คำขออื่นของร้านที่ตรวจชื่อผ่านแล้ว `isEarlier` คือใช้ชื่อที่บันทึกก่อนชื่อของคำขอนี้
+ * ผู้เรียกล็อกบัญชีแล้ว
+ */
+export async function readRivals(tx: ShopTransaction, { id, accountId, nameId }: Recovery) {
+  const { rows } = await tx.query<{
+    id: string;
+    newPhone: string;
+    isApproved: boolean;
+    isEarlier: boolean;
+    isLater: boolean;
+  }>(
+    `SELECT r.id, r.new_phone_e164 AS "newPhone", r.approved_at IS NOT NULL AS "isApproved",
+            theirs.recorded_at < mine.recorded_at AS "isEarlier",
+            theirs.recorded_at > mine.recorded_at AS "isLater"
+     FROM auth.owner_recoveries r
+     JOIN auth.id_card_names theirs ON theirs.id = r.name_id
+     JOIN auth.id_card_names mine ON mine.id = $3
+     WHERE r.account_id = $1 AND r.id <> $2 AND ${ACTIVE}`,
+    [accountId, id, nameId],
+  );
+  return rows;
+}
+
 /** ทีมงานอนุมัติแล้วและยังไม่จบ */
 export async function isRecovering(
   tx: ShopTransaction,

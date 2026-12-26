@@ -10,7 +10,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AppError, type ShopTransaction } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
-import { anyDeviceOf, type DeviceIdentity, ownerOf } from './identity.ts';
+import { anyDeviceOf, type DeviceIdentity, isRecentDevice, ownerOf } from './identity.ts';
 import { checkOtp, otpError, sendOtp, useOtp } from './otp.ts';
 import {
   auditOwner,
@@ -27,6 +27,7 @@ import {
   type Recovery,
   readAccountPhone,
   readRecoveries,
+  readRivals,
   recoveryClosed,
   recoveryCode,
 } from './recovery-store.ts';
@@ -34,9 +35,6 @@ import { clearPinAttempts, endSession, rememberBrowser, startSession } from './s
 import { parse } from './validate.ts';
 
 const DAY = 24 * 60 * 60;
-const DAY_MS = DAY * 1000;
-/** เครื่องที่ถูกถอดไปนานอาจอยู่กับคนอื่นแล้ว */
-const REVOKED_DEVICE_DAYS = 30;
 
 const idParams = z.object({ id: z.guid() });
 const taken = () => new AppError(409, 'phone_taken', 'เบอร์นี้ใช้กับร้านอื่นอยู่ กรุณาใช้เบอร์อื่น');
@@ -44,8 +42,7 @@ const taken = () => new AppError(409, 'phone_taken', 'เบอร์นี้�
 /** เครื่องที่ใช้เปิดคำขอได้ คือที่จับคู่อยู่ หรือเพิ่งถูกถอด */
 function recoveryDevice(request: FastifyRequest): DeviceIdentity {
   const device = anyDeviceOf(request);
-  const { revokedAt } = device;
-  if (revokedAt && Date.now() - revokedAt.getTime() > REVOKED_DEVICE_DAYS * DAY_MS) {
+  if (!isRecentDevice(device)) {
     throw new AppError(
       403,
       'device_too_old',
@@ -317,26 +314,37 @@ export function registerRecoveries(app: FastifyInstance, deps: AccountDeps): voi
     const { pin, proof } = parse(completeRecoverySchema, request.body);
     const { device } = request.identity;
     const boundDevice = device?.status === 'active' ? device : null;
-    const pinHash = await hashPin(pin);
     const notReady = new AppError(409, 'recovery_not_ready', 'ยังรับร้านคืนไม่ได้ กรุณาเปิดหน้านี้ใหม่');
-    const outcome = await auth.withAuth(async (tx) => {
+
+    /** คำขอที่พร้อมให้ผู้ส่งรับร้าน อ่านโดยยังไม่ล็อกบัญชี */
+    const findReady = async (tx: ShopTransaction) => {
       let phone = await claimantPhone(tx, request);
-      let challenge: string | null = null;
+      let shopAccountId: string | null = null;
       if (boundDevice && proof) {
         const { challengeId, code } = proof;
-        const use = {
-          purpose: 'recovery_phone',
-          accountId: await accountOfShop(tx, boundDevice.shopId),
-        } as const;
+        shopAccountId = await accountOfShop(tx, boundDevice.shopId);
+        const use = { purpose: 'recovery_phone', accountId: shopAccountId } as const;
         const checked = await checkOtp(tx, keyed, request, { id: challengeId, code }, use);
         if (typeof checked === 'string') return checked;
         phone = checked.phone;
-        challenge = challengeId;
       }
       const mine = phone ? await findMine(tx, request, phone) : null;
       const accountId = mine?.recovery.accountId;
-      if (!mine?.isClaimant || !accountId) throw notReady;
-      const { id, newPhone: to } = mine.recovery;
+      if (!mine?.isClaimant || !accountId || mine.recovery.status !== 'ready') throw notReady;
+      // เบอร์เดียวมีคำขอของร้านเดียว บนเครื่องขายจึงต้องเป็นร้านของเครื่องนั้น
+      if (shopAccountId && shopAccountId !== accountId) throw notReady;
+      return { accountId, recovery: mine.recovery };
+    };
+
+    // hash หนักและไม่ควรทำระหว่างถือล็อก จึงตรวจก่อนว่าผู้ส่งรับร้านได้ แล้วตรวจซ้ำตอนบันทึก
+    const early = await auth.withAuth(findReady);
+    if (typeof early === 'string') throw otpError(early);
+    const pinHash = await hashPin(pin);
+    const outcome = await auth.withAuth(async (tx) => {
+      const ready = await findReady(tx);
+      if (typeof ready === 'string') return ready;
+      const { accountId } = ready;
+      const { id, newPhone: to } = ready.recovery;
       const from = await readAccountPhone(tx, accountId);
       await lockPhones(tx, from, to);
       const recovery = await lockRecovery(tx, id);
@@ -345,8 +353,16 @@ export function registerRecoveries(app: FastifyInstance, deps: AccountDeps): voi
       if ((await readAccountPhone(tx, accountId)) !== from) {
         throw new AppError(503, 'try_again', 'ระบบกำลังทำรายการอื่นอยู่ กรุณาลองใหม่อีกครั้ง');
       }
+      // คำขอที่ชื่อบันทึกไว้ก่อนอาจเป็นของเจ้าของตัวจริง ทีมงานต้องอนุมัติหรือปฏิเสธคำขอนั้นก่อน
+      if ((await readRivals(tx, recovery)).some(({ isEarlier }) => isEarlier)) {
+        throw new AppError(
+          409,
+          'recovery_contested',
+          'มีคำขออื่นของร้านนี้ที่ทีมงานกำลังตรวจ กรุณารอทีมงานติดต่อ',
+        );
+      }
       if (!(await releasePhone(tx, to))) throw taken();
-      if (challenge) await useOtp(tx, challenge);
+      if (boundDevice && proof) await useOtp(tx, proof.challengeId);
       await tx.query('UPDATE auth.accounts SET phone_e164 = $2 WHERE id = $1', [accountId, to]);
       await tx.query(
         `UPDATE auth.phone_changes SET closed_at = clock_timestamp()
@@ -359,10 +375,11 @@ export function registerRecoveries(app: FastifyInstance, deps: AccountDeps): voi
          WHERE account_id = $1 AND closed_at IS NULL`,
         [accountId, id],
       );
-      // ชื่อที่คนอื่นใส่ไว้ระหว่างที่ถือร้าน ใช้ขอร้านคืนไม่ได้อีก
+      // ชื่อที่ใส่ทีหลังใช้ขอร้านคืนไม่ได้อีก ชื่อที่บันทึกก่อนยังใช้ได้ เผื่อกู้ร้านให้ผิดคน
       await tx.query(
         `UPDATE auth.id_card_names SET retired_at = now()
-         WHERE account_id = $1 AND id <> $2 AND retired_at IS NULL`,
+         WHERE account_id = $1 AND retired_at IS NULL
+           AND recorded_at > (SELECT recorded_at FROM auth.id_card_names WHERE id = $2)`,
         [accountId, recovery.nameId],
       );
       await tx.query(
@@ -375,7 +392,6 @@ export function registerRecoveries(app: FastifyInstance, deps: AccountDeps): voi
         'SELECT shop_id, staff_id FROM auth.memberships WHERE account_id = $1',
         [accountId],
       );
-      for (const owner of owners) await clearPinAttempts(tx, keyed, owner.shop_id, owner.staff_id);
       await auditOwner(
         tx,
         deps,
@@ -391,10 +407,14 @@ export function registerRecoveries(app: FastifyInstance, deps: AccountDeps): voi
         (shopTx, staffId) =>
           shopTx.query('UPDATE pos.staff SET pin_hash = $2 WHERE id = $1', [staffId, pinHash]),
       );
-      return { session, from, to, openedAt: recovery.openedAt };
+      return { session, owners, from, to, openedAt: recovery.openedAt };
     });
     if (typeof outcome === 'string') throw otpError(outcome);
-    const { session, from, to, openedAt } = outcome;
+    const { session, owners, from, to, openedAt } = outcome;
+    // การใส่ PIN ล็อกตัวนับก่อนบัญชี จึงล้างหลังปล่อยล็อกบัญชีแล้ว
+    await auth.withAuth(async (tx) => {
+      for (const owner of owners) await clearPinAttempts(tx, keyed, owner.shop_id, owner.staff_id);
+    });
     session.setSession(reply);
     if (!boundDevice) rememberBrowser(reply, keyed, to);
     await notify(
