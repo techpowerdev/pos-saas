@@ -17,9 +17,9 @@ type Table = { id: string; name: string };
 type Card = { key: string; table: Table; ticket: OpenTicket | null };
 type Zone = { name: string | null; cards: Card[] };
 
-const ARCHIVED_ZONE = 'โต๊ะที่เลิกใช้แล้ว';
+const LEFTOVER_ZONE = 'โต๊ะที่ยังไม่คิดเงิน';
 
-/** โต๊ะที่เลิกใช้แต่ยังไม่คิดเงินต้องยังเห็นอยู่ */
+/** โต๊ะที่เลิกใช้ หรือเจ้าของปิดสวิตช์แล้ว ต้องยังเห็นอยู่จนคิดเงิน */
 function zonesOf({ tables, tickets }: OpenTables): Zone[] {
   const zones = new Map<string | null, Zone>();
   const add = (name: string | null, card: Card) => {
@@ -38,7 +38,7 @@ function zonesOf({ tables, tickets }: OpenTables): Zone[] {
   for (const ticket of tickets) {
     if (known.has(ticket.tableId)) continue;
     const table = { id: ticket.tableId, name: ticket.tableName };
-    add(ARCHIVED_ZONE, { key: ticket.id, table, ticket });
+    add(LEFTOVER_ZONE, { key: ticket.id, table, ticket });
   }
   return [...zones.values()];
 }

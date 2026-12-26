@@ -491,6 +491,7 @@ it('เจ้าของเลิกใช้โต๊ะที่มีลู�
   };
   await run('await sync.syncNow();');
   await expect.poll(() => board().getByRole('listitem').count()).toBe(1);
+  await board().getByRole('heading', { name: 'โต๊ะที่ยังไม่คิดเงิน' }).waitFor();
   await startPaying(5, '12.00');
   await payCash('12.00');
   expect(await orders()).toMatchObject([{ table: { name: '5' } }]);

@@ -1761,8 +1761,8 @@ describe('ปิดกะ', () => {
         [closing, failAt, isAbort] as const,
       );
 
-    // ลำดับงาน งาน และลบ 2 แถว
-    const steps = 4;
+    // ลำดับงาน งาน และลบ 3 แถว
+    const steps = 5;
     for (const step of upTo(steps)) {
       for (const isAbort of [false, true]) {
         const { code } = await closeWithFault(step, isAbort);
