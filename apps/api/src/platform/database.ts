@@ -1,17 +1,30 @@
 import { Pool, type PoolClient } from 'pg';
 import { z } from 'zod';
+import { createShopShare } from './shop-share.ts';
 
 export { DatabaseError } from 'pg';
 
 /** ใช้ได้เฉพาะภายใน work ของ withShop ที่สร้างมันขึ้นมา */
 export type ShopTransaction = Pick<PoolClient, 'query'>;
 
+type WorkOptions = {
+  /** งานที่อ่านหรือเขียนข้อมูลมาก เช่น รายงาน ต้องประกาศ เพื่อเหลือที่ให้การส่งบิล */
+  heavy: boolean;
+};
+
 export type Database = {
   /** สำเร็จเมื่อต่อฐานข้อมูลได้ด้วยบทบาทที่ปลอดภัย */
   ping(): Promise<void>;
   /** ทางเดียวที่เข้าถึงข้อมูลร้านได้ รหัสร้านต้องมาจากตัวตนที่ล็อกอิน ไม่ใช่จากคำขอ */
-  withShop<T>(shopId: string, work: (tx: ShopTransaction) => Promise<T>): Promise<T>;
-  /** อ่านอย่างเดียว ทุกคำสั่งเห็นข้อมูล ณ เวลาเดียวกัน ใช้เมื่อยอดจากหลายคำสั่งต้องตรงกัน */
+  withShop<T>(
+    shopId: string,
+    work: (tx: ShopTransaction) => Promise<T>,
+    options?: WorkOptions,
+  ): Promise<T>;
+  /**
+   * อ่านอย่างเดียว ทุกคำสั่งเห็นข้อมูล ณ เวลาเดียวกัน ใช้เมื่อยอดจากหลายคำสั่งต้องตรงกัน
+   * นับเป็นงานหนักเสมอ
+   */
   withShopSnapshot<T>(shopId: string, work: (tx: ShopTransaction) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 };
@@ -35,10 +48,14 @@ export function createDatabase(
   onIdleError: (error: Error) => void,
 ): Database {
   const pool = createPool(connectionString, 'pos_app', onIdleError);
+  // คืนส่วนแบ่งหลังคืนการเชื่อมต่อแล้ว งานถัดไปจึงมีการเชื่อมต่อให้ใช้
+  const share = createShopShare(SHARE_LIMITS);
   return {
     ping: () => ping(pool),
-    withShop: (shopId, work) => withShop(pool, shopId, work),
-    withShopSnapshot: (shopId, work) => withShop(pool, shopId, work, SNAPSHOT),
+    withShop: (shopId, work, { heavy } = { heavy: false }) =>
+      share({ shopId, heavy }, () => withShop(pool, shopId, work)),
+    withShopSnapshot: (shopId, work) =>
+      share({ shopId, heavy: true }, () => withShop(pool, shopId, work, SNAPSHOT)),
     close: () => pool.end(),
   };
 }
@@ -78,6 +95,10 @@ const STATEMENT_TIMEOUT_MS = 10_000;
 /** นานกว่าค่าข้างบน ฐานข้อมูลจึงได้ตอบก่อน เหลือไว้กันกรณีที่ฐานข้อมูลไม่ตอบเลย */
 const NO_REPLY_TIMEOUT_MS = 12_000;
 
+const MAX_CONNECTIONS = 10;
+/** ส่วนแบ่งของ MAX_CONNECTIONS แก้ค่าใดค่าหนึ่งต้องทบทวนทั้งหมด (spec T8) */
+const SHARE_LIMITS = { perShop: 4, heavyPerShop: 2, heavyTotal: 4, maxWaitMs: 5000 };
+
 function createPool(
   connectionString: string,
   role: keyof typeof ROLES,
@@ -85,6 +106,7 @@ function createPool(
 ): Pool {
   const pool = new Pool({
     connectionString,
+    max: MAX_CONNECTIONS,
     connectionTimeoutMillis: 2_000,
     query_timeout: NO_REPLY_TIMEOUT_MS,
     onConnect: (client) => requireRole(client, role),

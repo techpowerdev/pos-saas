@@ -43,6 +43,10 @@ export class ApiError extends Error {
   }
 }
 
+/** เซิร์ฟเวอร์ยังไม่ได้ทำตามคำขอ เครื่องขายจึงใช้ข้อมูลในเครื่องแทนได้ */
+export const canWorkLocally = (error: unknown): boolean =>
+  error instanceof ApiError && ['offline', 'shop_busy'].includes(error.code);
+
 const offline = () => new ApiError('offline', 'ต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจอินเทอร์เน็ตแล้วลองใหม่');
 
 /** ข้อความที่แสดงได้ของข้อผิดพลาดใด ๆ */
@@ -59,7 +63,7 @@ type Schema<T> = { parse(value: unknown): T };
 const done: Schema<void> = { parse: () => undefined };
 
 /** 5xx ที่ API ตั้งใจตอบ นอกนั้นคือเซิร์ฟเวอร์หรือฐานข้อมูลใช้งานไม่ได้ เครื่องต้องทำงานเองต่อได้ */
-const EXPECTED_5XX = ['sms_failed', 'try_again'];
+const EXPECTED_5XX = ['sms_failed', 'try_again', 'shop_busy'];
 
 async function send<T>(
   schema: Schema<T>,

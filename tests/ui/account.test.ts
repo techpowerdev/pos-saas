@@ -1071,9 +1071,12 @@ it.each(
 });
 
 describe('เครื่องกับเซิร์ฟเวอร์รู้ไม่ตรงกัน', () => {
-  it('ฐานข้อมูลล่มแต่ API ยังตอบ เครื่องยังเปิดแอปและเข้าใช้ได้', async () => {
+  it.each([
+    ['ฐานข้อมูลล่มแต่ API ยังตอบ', 500, 'internal'],
+    ['ร้านมีงานค้างเต็มส่วนแบ่ง', 503, 'shop_busy'],
+  ])('%s เครื่องยังเปิดแอปและเข้าใช้ได้', async (_name, status, code) => {
     await openEnrolled();
-    const down = FakeApi.refuse(500, 'internal', 'ระบบขัดข้อง');
+    const down = FakeApi.refuse(status, code, 'ลองใหม่');
     const paths = ['GET /v1/me', 'GET /v1/device', 'POST /v1/auth/pin', 'POST /v1/auth/logout'];
     for (const path of paths) api.overrides.set(path, down);
     await openPage();
