@@ -12,3 +12,9 @@ it('บวกเวลาสุ่มไม่เกินครึ่ง', () =
   expect(retryDelayMs(1, 1)).toBe(3000);
   expect(retryDelayMs(20, 0.5)).toBe(375_000);
 });
+
+it('งานที่รอนานไม่ได้กำหนดเวลานานสุดเองได้', () => {
+  expect([3, 4, 5, 50].map((failures) => retryDelayMs(failures, 0, 15_000))).toEqual([
+    8000, 15_000, 15_000, 15_000,
+  ]);
+});

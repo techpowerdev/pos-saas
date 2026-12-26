@@ -22,7 +22,8 @@ import { addOperations } from './operations.ts';
 import { describeRefund, type LocalRefund } from './refund.ts';
 import { lastShiftClose, nameOf, openShiftSeq } from './shift.ts';
 import { newShiftClose, type ShiftClosing } from './shift-close.ts';
-import { countTicketRows } from './tickets.ts';
+import { ticketTables } from './ticket-rows.ts';
+import { countOpenTickets } from './tickets.ts';
 
 /** การใช้ PIN เจ้าของหนึ่งครั้ง งานใหม่ที่ให้เจ้าของอนุมัติต้องเพิ่มที่นี่และใน `buildReport` */
 export type OwnerApproval = {
@@ -166,7 +167,7 @@ async function requireReadyShift(database: DeviceDatabase, shiftId: string): Pro
     (await database.readState('heldBills'))?.length ||
     (await database.readState('cart'))?.length ||
     (await readPaymentRows(database)).length ||
-    (await countTicketRows(database));
+    (await countOpenTickets(database));
   if (isBusy) throw new LocalError('bills_left');
   return shift;
 }
@@ -184,9 +185,9 @@ export function confirmCount(
   database: DeviceDatabase,
   { id, shiftId, countedSatang }: { id: string; shiftId: string; countedSatang: number },
 ): Promise<CountResult> {
-  const { state, operations, staff, products, tickets } = database;
+  const { staff, products } = database;
   return withLocalErrors(() =>
-    database.transaction('rw', [state, operations, staff, products, tickets], async () => {
+    database.transaction('rw', [...ticketTables(database), staff, products], async () => {
       await database.requireSaleTab();
       const report = await buildReport(database, await requireReadyShift(database, shiftId));
       const before = await readCount(database, shiftId);
@@ -253,9 +254,9 @@ export const readLatestClosedShift = (database: DeviceDatabase) =>
  */
 export function closeShift(database: DeviceDatabase, closing: ShiftClosing): Promise<void> {
   const { opId, shiftId, expectedSatang } = closing;
-  const { state, operations, staff, products, tickets } = database;
+  const { state, operations, staff, products } = database;
   return withLocalErrors(() =>
-    database.transaction('rw', [state, operations, staff, products, tickets], async () => {
+    database.transaction('rw', [...ticketTables(database), staff, products], async () => {
       await database.requireSaleTab();
       if (await operations.get({ opId })) return;
       const shift = await requireReadyShift(database, shiftId);

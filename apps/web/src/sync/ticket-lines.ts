@@ -1,23 +1,38 @@
-import { calculateBill, MoneyError } from '@pos/core';
-import type { CartLine, TicketCancel, TicketItem } from './database.ts';
+import { calculateBill, MoneyError, type TicketItemAmounts, unpaidMilli } from '@pos/core';
+import type { CartLine, TicketCancel, TicketItem, TicketSettlement } from './database.ts';
 
-/** รายการที่สั่งแล้ว และจำนวนที่เหลือหลังยกเลิก */
-export type OrderedItem = TicketItem & { remainingMilli: number };
+/** รายการที่สั่งแล้ว และจำนวนที่ยังไม่จ่าย */
+export type OrderedItem = TicketItem &
+  Pick<TicketItemAmounts, 'cancelledMilli' | 'settledMilli'> & { remainingMilli: number };
 
-/** จำนวนที่เหลือคือที่สั่งลบที่ยกเลิก (ADR R1-01) */
+function sumByItem(rows: readonly { itemId: string; qtyMilli: number }[]): Map<string, number> {
+  const sums = new Map<string, number>();
+  for (const { itemId, qtyMilli } of rows) sums.set(itemId, (sums.get(itemId) ?? 0) + qtyMilli);
+  return sums;
+}
+
+/** จำนวนที่ยังไม่จ่ายใช้สูตรเดียวกับเซิร์ฟเวอร์ (ADR R3-01) */
 export function withRemaining(
   items: readonly TicketItem[],
   cancels: readonly TicketCancel[],
+  settlements: readonly TicketSettlement[] = [],
 ): OrderedItem[] {
-  const cancelled = new Map<string, number>();
-  for (const { itemId, qtyMilli } of cancels) {
-    cancelled.set(itemId, (cancelled.get(itemId) ?? 0) + qtyMilli);
-  }
-  return items.map((item) => ({
-    ...item,
-    remainingMilli: item.line.qtyMilli - (cancelled.get(item.id) ?? 0),
-  }));
+  const cancelled = sumByItem(cancels);
+  const settled = sumByItem(settlements);
+  return items.map((item) => {
+    const orderedMilli = item.line.qtyMilli;
+    const cancelledMilli = cancelled.get(item.id) ?? 0;
+    const settledMilli = settled.get(item.id) ?? 0;
+    const remainingMilli = unpaidMilli({ orderedMilli, cancelledMilli, settledMilli });
+    return { ...item, cancelledMilli, settledMilli, remainingMilli };
+  });
 }
+
+/** รายการที่บิลซึ่งคิดเงินตอนนี้ต้องเก็บเงิน */
+export const payableItems = (items: readonly OrderedItem[]) =>
+  items.flatMap(({ id, remainingMilli }) =>
+    remainingMilli > 0 ? { itemId: id, qtyMilli: remainingMilli } : [],
+  );
 
 /** ชิ้นที่ต่างกันช่องใดช่องหนึ่งต้องอยู่คนละแถว */
 const keyOf = ({ id: _id, qtyMilli: _qty, ...line }: CartLine) =>

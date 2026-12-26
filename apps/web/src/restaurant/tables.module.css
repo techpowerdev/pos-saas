@@ -162,6 +162,10 @@
   background: var(--brand-soft);
 }
 
+.tableCard[data-status="claimed"] {
+  background: var(--info-soft);
+}
+
 .tableCard[data-status="unsent"] {
   background: var(--bad-soft);
 }
@@ -196,6 +200,50 @@
   margin: 0;
 }
 
+.detailPane h1:focus {
+  outline: none;
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.questions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-left: 1.25em;
+}
+
+/* ปุ่มอยู่ในส่วนที่เลื่อนได้ จอเตี้ยจึงอ่านครบก่อนกด */
+.step {
+  overflow-y: auto;
+}
+
+.stepBody {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .rounds {
   display: flex;
   flex: 1;
@@ -219,6 +267,14 @@
   color: var(--ink-2);
   font-size: var(--text-sm);
   font-weight: 500;
+}
+
+.roundHead > .unsent {
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--info-soft);
+  color: var(--info);
+  font-weight: 600;
 }
 
 .orderedItems {

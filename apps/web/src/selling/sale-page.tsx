@@ -29,6 +29,7 @@ import {
   MAX_HELD_BILLS,
   type NewOperation,
   newDiscard,
+  pollTicketsNow,
   readCartTable,
   readHeldBills,
   recallBill,
@@ -36,8 +37,10 @@ import {
   useHeldBills,
   useLocalStock,
   useMembership,
+  usePayProblem,
   useShiftProblem,
   useSyncStatus,
+  useWatchedTickets,
 } from '../sync/index.ts';
 import { BillPanel, type Snack, type Totals } from './bill-panel.tsx';
 import { CameraPanel } from './camera-panel.tsx';
@@ -64,6 +67,7 @@ import { DiscardDialog, HeldBar, HeldBillsDialog, SwitchFailedDialog } from './h
 import { MembershipLock, MembershipNotice } from './membership-limit.tsx';
 import { OfflineLock, OfflineNotice } from './offline-limit.tsx';
 import { OptionsDialog } from './options-dialog.tsx';
+import { PayProblemDialog, PayProblemNotice } from './pay-problem.tsx';
 import { PaymentPage } from './payment-page.tsx';
 import { ProductGrid } from './product-grid.tsx';
 import styles from './sale.module.css';
@@ -193,6 +197,9 @@ export function SalePage(props: SalePageProps) {
   const warningText = saveWarning(useSavedCart(database, cart, savedCart, onTabReplaced));
   const status = useSyncStatus(database);
   const hasShiftProblem = useShiftProblem(database);
+  // เครื่องอื่นสั่งเพิ่มหรือคิดเงินแทนได้ระหว่างที่ลูกค้าจ่าย
+  useWatchedTickets(isPayingTable);
+  const payProblem = usePayProblem(database);
   const membership = useMembership(database);
   const isOffline = status?.offline.level === 'blocked';
   const isBlocked = isOffline || membership?.status === 'blocked';
@@ -378,7 +385,11 @@ export function SalePage(props: SalePageProps) {
       name: 'leave',
       work: () => leaveTable(database, table, cart),
       isDone: async () => (await readCartTable(database))?.ticketId !== table.ticketId,
-      onDone: () => onTables?.(null),
+      onDone: () => {
+        // เลิกจองคิดเงิน เครื่องอื่นจึงสั่งต่อได้ทันที
+        if (isPayingTable) void pollTicketsNow();
+        onTables?.(null);
+      },
     });
   };
   const send = () => {
@@ -511,6 +522,17 @@ export function SalePage(props: SalePageProps) {
     </div>
   );
 
+  const isPartlyPaid = checkout.payments.length > 0;
+  const problem = !isPayingTable || closed ? null : payProblem;
+  const problemDialog = problem && !isPartlyPaid && !checkout.isBusy && !checkout.isUncertain && (
+    <PayProblemDialog
+      problem={problem}
+      tableName={table?.tableName ?? ''}
+      isBusy={billSwitch.isRunning}
+      onLeave={leave}
+    />
+  );
+
   const heldBar = !table && <HeldBar bills={heldBills} onOpen={() => setPopup({ name: 'held' })} />;
   const heldDialogs = (
     <>
@@ -599,15 +621,25 @@ export function SalePage(props: SalePageProps) {
   }
   if (view === 'payment') {
     return (
-      <PaymentPage
-        lines={lines}
-        bill={totals.status === 'ok' ? totals.bill : null}
-        checkout={checkout}
-        promptpay={promptpay}
-        scanRejected={scannedInPayment}
-        warning={warning}
-        onBack={() => setView('bill')}
-      />
+      <>
+        <PaymentPage
+          lines={lines}
+          bill={totals.status === 'ok' ? totals.bill : null}
+          checkout={checkout}
+          promptpay={promptpay}
+          scanRejected={scannedInPayment}
+          warning={
+            <>
+              {warning}
+              {problem && isPartlyPaid && <PayProblemNotice problem={problem} />}
+            </>
+          }
+          onBack={() => setView('bill')}
+        />
+        {problemDialog}
+        {/* ออกจากหน้ารับเงินไม่สำเร็จต้องบอกที่นี่ด้วย */}
+        {problem && heldDialogs}
+      </>
     );
   }
   return (
@@ -725,6 +757,7 @@ export function SalePage(props: SalePageProps) {
           isBusy={billSwitch.isRunning}
           onPay={table?.mode === 'order' ? send : startPayment}
         />
+        {problemDialog}
         {heldDialogs}
         {popup?.name === 'discount' && discountedLine !== undefined && vatRateBp !== undefined && (
           <DiscountDialog

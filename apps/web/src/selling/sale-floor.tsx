@@ -1,12 +1,12 @@
-import { tableLabel } from '@pos/core';
-import { useCallback, useState } from 'react';
+import { type TicketClaim, tableLabel } from '@pos/core';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { type CancelRequest, TablesBoard } from '../restaurant/index.ts';
 import {
   type Cart,
   type CartPayment,
   type CartTable,
-  cancelItem,
-  cancelTicket,
+  cancelOrdered,
+  claimTicket,
   EMPTY_CART,
   hasTicketCancel,
   type OpenTicket,
@@ -17,6 +17,8 @@ import {
   useLiveRead,
   useMembership,
   useSyncStatus,
+  useWatchedTickets,
+  withClaimLock,
 } from '../sync/index.ts';
 import { SwitchFailedDialog } from './held-bills.tsx';
 import { MembershipNotice } from './membership-limit.tsx';
@@ -105,14 +107,34 @@ function Tables(props: TablesProps) {
   const { database, seller, onRenew, onTabReplaced, onSell } = props;
   const read = useCallback(() => readTables(database), [database]);
   const { result, retry } = useLiveRead(read);
+  useWatchedTickets(true);
   const [message, setMessage] = useState(props.message);
-  const [ticketId, setTicketId] = useState<string | null>(null);
+  /** โต๊ะที่เปิดดูอยู่ ชื่อใช้บอกเมื่อเครื่องอื่นทำให้โต๊ะว่าง */
+  const [selected, setSelected] = useState<{ ticketId: string; tableName: string } | null>(null);
+  const [isClaiming, setIsClaiming] = useState(false);
+  const [isUnchecked, setIsUnchecked] = useState(false);
   const [hasFailed, setHasFailed] = useState(false);
   const billSwitch = useBillSwitch(database, onTabReplaced);
   const status = useSyncStatus(database);
   const membership = useMembership(database);
   const isOffline = status?.offline.level === 'blocked';
   const isBlocked = isOffline || membership?.status === 'blocked';
+
+  const isShown = useRef(true);
+  useEffect(() => {
+    isShown.current = true;
+    return () => {
+      isShown.current = false;
+    };
+  }, []);
+
+  const tickets = typeof result === 'object' ? result.value.tickets : null;
+  useEffect(() => {
+    if (!selected || !tickets || tickets.some(({ ids }) => ids.includes(selected.ticketId))) return;
+    setSelected(null);
+    setIsUnchecked(false);
+    setMessage((now) => now ?? `${tableLabel(selected.tableName)} คิดเงินหรือยกเลิกที่เครื่องอื่นแล้ว`);
+  }, [selected, tickets]);
 
   const sellAtCounter = useCallback(async () => {
     try {
@@ -140,7 +162,7 @@ function Tables(props: TablesProps) {
     };
     const hold = { id: crypto.randomUUID(), heldAt: now };
     let current = EMPTY_CART;
-    void billSwitch.run({
+    return billSwitch.run({
       name: 'open',
       // บิลหน้าร้านที่เก็บไม่สำเร็จต้องลงเครื่องก่อน ไม่งั้นหายเมื่อเปิดโต๊ะ
       prepare: async () => {
@@ -159,18 +181,45 @@ function Tables(props: TablesProps) {
     });
   };
 
-  const cancel = ({ ticket, operation, item }: CancelRequest, onCancelled: () => void) => {
-    const { opId } = operation;
+  /** จองกับเซิร์ฟเวอร์ก่อนคิดเงิน ไม่ได้คำตอบแล้วร้านมีเครื่องอื่น ต้องให้คนขายถามก่อน */
+  const pay = async (
+    table: { id: string; name: string },
+    ticket: OpenTicket,
+    takeOver: TicketClaim | null,
+  ) => {
+    if (isClaiming || billSwitch.isRunningNow()) return;
+    const isAlone = typeof result === 'object' && !result.value.hasOtherRegisters;
+    setMessage(null);
+    setIsClaiming(true);
+    try {
+      await withClaimLock(database, async () => {
+        const claiming = claimTicket(database, {
+          ...{ ticketId: ticket.id, staffId: seller.id, takeOver },
+        });
+        const outcome = await claiming.catch(() => ({ name: 'unanswered' }) as const);
+        // ไปหน้าอื่นแล้ว การจองที่ได้มาถูกเลิกเองในรอบถัดไป
+        if (!isShown.current) return;
+        if (outcome.name === 'claimed' || (outcome.name === 'unanswered' && isAlone)) {
+          await open(table, ticket, 'pay');
+        } else if (outcome.name === 'unanswered') setIsUnchecked(true);
+      });
+    } finally {
+      setIsClaiming(false);
+    }
+  };
+
+  const cancel = ({ ticket, operation }: CancelRequest, onCancelled: () => void) => {
+    const { opId, payload } = operation;
     void billSwitch.run({
-      name: item ? 'cancel-item' : 'cancel-ticket',
-      work: () =>
-        item
-          ? cancelItem(database, item, operation)
-          : cancelTicket(database, ticket.id, operation.payload, operation),
+      name: payload.isWholeTicket ? 'cancel-ticket' : 'cancel-item',
+      work: () => cancelOrdered(database, operation),
       isDone: () => hasTicketCancel(database, opId),
       onDone: () => {
-        const done = item ? 'ยกเลิกรายการแล้ว' : `ยกเลิก${tableLabel(ticket.tableName)} แล้ว`;
-        setMessage(item && hasDiscount(ticket) ? `${done} ${DISCOUNT_CLEARED}` : done);
+        const label = tableLabel(ticket.tableName);
+        const done = payload.isWholeTicket ? `ยกเลิก${label} แล้ว` : 'ยกเลิกรายการแล้ว';
+        setMessage(
+          !payload.isWholeTicket && hasDiscount(ticket) ? `${done} ${DISCOUNT_CLEARED}` : done,
+        );
         onCancelled();
       },
     });
@@ -189,16 +238,21 @@ function Tables(props: TablesProps) {
           retry();
         }}
         canOpenNew={!isBlocked}
-        isBusy={billSwitch.isRunning}
+        isBusy={billSwitch.isRunning || isClaiming}
+        isClaiming={isClaiming}
+        isUnchecked={isUnchecked}
         sellerId={seller.id}
         message={message}
-        ticketId={ticketId}
-        onSelect={(id) => {
+        ticketId={selected?.ticketId ?? null}
+        onSelect={(ticket) => {
           setMessage(null);
-          setTicketId(id);
+          setIsUnchecked(false);
+          setSelected(ticket && { ticketId: ticket.id, tableName: ticket.tableName });
         }}
-        onOrder={(table, ticket) => open(table, ticket, 'order')}
-        onPay={(table, ticket) => open(table, ticket, 'pay')}
+        onOrder={(table, ticket) => void open(table, ticket, 'order')}
+        onPay={(table, ticket, takeOver) => void pay(table, ticket, takeOver)}
+        onPayUnchecked={(table, ticket) => void open(table, ticket, 'pay')}
+        onLeaveUnchecked={() => setIsUnchecked(false)}
         onCancel={cancel}
         onCounter={() => void sellAtCounter()}
       />

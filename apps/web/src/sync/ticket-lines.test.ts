@@ -1,7 +1,13 @@
 import { expect, it } from 'vitest';
 import { testCartLine, testId } from '../storage-test-data.ts';
 import type { CartLine, TicketCancel, TicketItem } from './database.ts';
-import { isSameOrder, mergeOrdered, orderedTotal, withRemaining } from './ticket-lines.ts';
+import {
+  isSameOrder,
+  mergeOrdered,
+  orderedTotal,
+  payableItems,
+  withRemaining,
+} from './ticket-lines.ts';
 
 const at = '2026-12-25T03:00:00.000Z';
 const item = (n: number, line: Partial<CartLine> = {}): TicketItem => ({
@@ -30,6 +36,22 @@ it('รวมชิ้นที่เหมือนกันจากทุก�
     [1, 2000],
   ]);
   expect(quantities([item(1), item(2)], [cancel(1, 1000), cancel(2, 1000)])).toEqual([]);
+});
+
+it('บิลเก็บเงินเฉพาะที่ยังไม่จ่าย และจำนวนที่เหลือไม่ติดลบ', () => {
+  const settle = (itemNo: number, qtyMilli: number) => ({
+    ...{ orderId: testId(15, 1), itemId: testId(20, itemNo), ticketId: testId(19, 1), qtyMilli },
+  });
+  const items = withRemaining(
+    [item(1, { qtyMilli: 3000 }), item(2), item(3)],
+    [cancel(1, 1000), cancel(3, 1000)],
+    [settle(1, 1000), settle(3, 1000)],
+  );
+  expect(items.map(({ remainingMilli }) => remainingMilli)).toEqual([1000, 1000, 0]);
+  expect(payableItems(items)).toEqual([
+    { itemId: testId(20, 1), qtyMilli: 1000 },
+    { itemId: testId(20, 2), qtyMilli: 1000 },
+  ]);
 });
 
 it('ราคา ชื่อ หรือตัวเลือกต่างกันอยู่คนละแถว และของชั่งไม่รวมกัน', () => {

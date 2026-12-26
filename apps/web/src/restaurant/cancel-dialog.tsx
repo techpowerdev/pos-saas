@@ -16,23 +16,17 @@ import {
 } from '../platform/index.ts';
 import {
   mergeOrdered,
-  type NewOperation,
-  newItemCancel,
+  type NewTicketCancel,
   newTicketCancel,
   type OpenTicket,
   type OrderedItem,
   orderedTotal,
-  type TicketCancel,
 } from '../sync/index.ts';
 import { amountText, optionsText } from './table-text.ts';
 import styles from './tables.module.css';
 
-/** `item` เป็น `null` คือยกเลิกทั้งโต๊ะ `operation` สร้างครั้งเดียวต่อการกด ลองซ้ำจึงได้ประวัติเดียว */
-export type CancelRequest = {
-  ticket: OpenTicket;
-  item: TicketCancel | null;
-  operation: NewOperation & { payload: { totalSatang: number } };
-};
+/** `operation` สร้างครั้งเดียวต่อการกด ลองซ้ำจึงได้ประวัติเดียว */
+export type CancelRequest = { ticket: OpenTicket; operation: NewTicketCancel };
 
 type CancelDialogProps = {
   ticket: OpenTicket;
@@ -62,20 +56,18 @@ export function CancelDialog(props: CancelDialogProps) {
 
   const confirm = () => {
     if (!reason || totalSatang === null) return;
-    const audit = { staffId: sellerId, tableName, reason, totalSatang };
-    if (!item) {
-      const operation = newTicketCancel(ticket.id, { ...audit, itemCount: lines.length });
-      return onConfirm({ ticket, item: null, operation });
-    }
-    const { name: itemName, unitName } = item.line;
-    const operation = newItemCancel(ticket.id, { ...audit, itemName, unitName, qtyMilli });
-    const cancel: TicketCancel = {
-      id: operation.opId,
-      ...{ ticketId: ticket.id, itemId: item.id, qtyMilli, reason },
-      cancelledBy: sellerId,
-      cancelledAt: operation.occurredAt,
-    };
-    onConfirm({ ticket, item: cancel, operation });
+    const cancelled = item ? [{ ...item, remainingMilli: qtyMilli }] : ticket.items;
+    const operation = newTicketCancel(ticket.id, {
+      ...{ tableName, cancelledBy: sellerId, reason, totalSatang },
+      isWholeTicket: item === null,
+      items: cancelled
+        .filter(({ remainingMilli }) => remainingMilli > 0)
+        .map(({ id, line, remainingMilli }) => ({
+          ...{ itemId: id, name: line.name, unitName: line.unitName },
+          qtyMilli: remainingMilli,
+        })),
+    });
+    onConfirm({ ticket, operation });
   };
 
   return (

@@ -11,6 +11,7 @@ import { recordWithDocument } from './document-number.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 import { buildOrder, type Checkout } from './order.ts';
 import { takeQueueNo } from './queue-no.ts';
+import { ticketTables } from './ticket-rows.ts';
 import { closeTicket, requirePayableTable } from './tickets.ts';
 
 /** สิ่งที่หน้าปิดบิลแล้วแสดง */
@@ -51,15 +52,12 @@ export function readClosedBill(database: DeviceDatabase, opId: string): Promise<
 }
 
 /**
- * ปิดบิลในการบันทึกเดียว: เลขคิว เลขบิล งาน `order.create` ล้างบิลที่ทำอยู่ และลบบิลของโต๊ะ ได้ครบหรือไม่ได้เลย
+ * ปิดบิลในการบันทึกเดียว: เลขคิว เลขบิล งาน `order.create` ล้างบิลที่ทำอยู่ และจดว่าโต๊ะจ่ายรายการไหนแล้ว ได้ครบหรือไม่ได้เลย
  * บอกว่าปิดแล้วได้หลังฟังก์ชันนี้สำเร็จเท่านั้น สั่งซ้ำด้วยคำขอเดิมได้บิลเดิม
  */
 export function closeBill(database: DeviceDatabase, checkout: Checkout): Promise<ClosedBill> {
-  const { state, operations, shops, registers, taxProfiles, products } = database;
-  const tables = [
-    ...[state, operations, shops, registers, taxProfiles, products],
-    ...[database.tickets, database.ticketItems, database.ticketCancels],
-  ];
+  const { operations, shops, registers, taxProfiles, products } = database;
+  const tables = [...ticketTables(database), shops, registers, taxProfiles, products];
   return withLocalErrors(() =>
     database.transaction('rw', tables, async () => {
       await database.requireSaleTab();
@@ -89,7 +87,11 @@ export function closeBill(database: DeviceDatabase, checkout: Checkout): Promise
         opId,
         docType: 'receipt',
         build: (document) => {
-          const payload = buildOrder(checkout, { ...facts, document });
+          const payload = {
+            ...buildOrder(checkout, { ...facts, document }),
+            // เซิร์ฟเวอร์รู้จากช่องนี้ว่าโต๊ะจ่ายรายการไหนไปแล้ว
+            ...(table && { ticketItems: [...table.items] }),
+          };
           // บิลที่เซิร์ฟเวอร์อ่านไม่ได้จะถูกกัก จึงต้องหยุดตั้งแต่ก่อนออกเลข
           const parsed = orderCreateSchema.safeParse(payload);
           if (!parsed.success) throw new LocalError('invalid_data', { cause: parsed.error });
@@ -97,7 +99,7 @@ export function closeBill(database: DeviceDatabase, checkout: Checkout): Promise
         },
         alsoWrite: async () => {
           await clearCart(database);
-          if (table) await closeTicket(database, table);
+          if (table) await closeTicket(database, table, orderId);
         },
       });
       const [operation] = recorded.operations;

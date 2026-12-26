@@ -4,8 +4,8 @@ import { Button, formatBaht, Icon, ignoreRepeatTap, Notice } from '../platform/i
 import {
   mergeOrdered,
   type OpenTicket,
-  type OrderedItem,
   orderedTotal,
+  type ShownItem,
   timeText,
 } from '../sync/index.ts';
 import { CancelDialog, type CancelRequest } from './cancel-dialog.tsx';
@@ -15,8 +15,12 @@ import styles from './tables.module.css';
 type TicketDetailProps = {
   ticket: OpenTicket;
   staffNames: Record<string, string>;
+  /** ร้านมีเครื่องเดียวไม่ต้องบอกว่าสั่งจากจุดไหนหรือรอส่งให้ใครเห็น */
+  hasOtherRegisters: boolean;
   sellerId: string;
   isBusy: boolean;
+  /** กำลังจองคิดเงินกับเซิร์ฟเวอร์ */
+  isClaiming: boolean;
   onBack: () => void;
   onOrder: () => void;
   onPay: () => void;
@@ -24,8 +28,8 @@ type TicketDetailProps = {
 };
 
 /** แถวเรียงตามรอบอยู่แล้ว */
-function roundsOf(items: readonly OrderedItem[]): OrderedItem[][] {
-  const rounds: OrderedItem[][] = [];
+function roundsOf(items: readonly ShownItem[]): ShownItem[][] {
+  const rounds: ShownItem[][] = [];
   for (const item of items) {
     const last = rounds.at(-1);
     if (last?.[0]?.roundId === item.roundId) last.push(item);
@@ -38,9 +42,10 @@ const totalText = (satang: number | null) => (satang === null ? '–' : formatBa
 
 /** รายการของโต๊ะแยกตามรอบ */
 export function TicketDetail(props: TicketDetailProps) {
-  const { ticket, staffNames, sellerId, isBusy, onBack, onOrder, onPay, onCancel } = props;
+  const { ticket, staffNames, hasOtherRegisters, sellerId, isBusy, isClaiming } = props;
+  const { onBack, onOrder, onPay, onCancel } = props;
   /** `null` ข้างในคือทั้งโต๊ะ */
-  const [cancelling, setCancelling] = useState<{ item: OrderedItem | null } | null>(null);
+  const [cancelling, setCancelling] = useState<{ item: ShownItem | null } | null>(null);
   const now = new Date().toISOString();
   const lines = mergeOrdered(ticket.items);
   const total = orderedTotal(lines);
@@ -51,7 +56,7 @@ export function TicketDetail(props: TicketDetailProps) {
   return (
     <section className={styles.detailPane} aria-label={title}>
       <div className={styles.phoneOnly}>
-        <Button size="small" onClick={onBack}>
+        <Button size="small" disabled={isBusy} onClick={onBack}>
           <Icon name="back" size={20} />
           ทุกโต๊ะ
         </Button>
@@ -75,12 +80,13 @@ export function TicketDetail(props: TicketDetailProps) {
                 <span>
                   {timeText(first.orderedAt, now)}
                   {name && ` ${name}`}
+                  {hasOtherRegisters && first.registerName && ` ที่ ${first.registerName}`}
                 </span>
+                {hasOtherRegisters && first.isUnsent && <span className={styles.unsent}>รอส่ง</span>}
               </h2>
               <ul className={styles.orderedItems}>
                 {round.map((item) => {
-                  const { line, remainingMilli } = item;
-                  const cancelledMilli = line.qtyMilli - remainingMilli;
+                  const { line, cancelledMilli, settledMilli, remainingMilli } = item;
                   const isGone = remainingMilli <= 0;
                   return (
                     <li key={item.id} data-gone={isGone ? '' : undefined}>
@@ -94,6 +100,7 @@ export function TicketDetail(props: TicketDetailProps) {
                             {isGone ? 'ยกเลิกแล้ว' : `ยกเลิกแล้ว ${amountText(line, cancelledMilli)}`}
                           </span>
                         )}
+                        {settledMilli > 0 && <span>คิดเงินแล้ว {amountText(line, settledMilli)}</span>}
                       </span>
                       {!isGone && (
                         <>
@@ -136,6 +143,9 @@ export function TicketDetail(props: TicketDetailProps) {
         )}
       </div>
       <footer className={styles.detailFoot}>
+        {ticket.claim && (
+          <Notice>ข้อมูลล่าสุดคือ {ticket.claim.registerName} กำลังคิดเงินโต๊ะนี้ ถามก่อนสั่งเพิ่มหรือยกเลิก</Notice>
+        )}
         {hasDraft && <Notice>รอบนี้ยังไม่ได้สั่ง กดสั่งต่อเพื่อสั่งหรือลบออก แล้วจึงคิดเงินได้</Notice>}
         <div className={styles.actions}>
           <Button
@@ -168,7 +178,7 @@ export function TicketDetail(props: TicketDetailProps) {
               onPay();
             }}
           >
-            คิดเงิน {totalText(total)}
+            {isClaiming ? 'กำลังเช็กกับเครื่องอื่น' : `คิดเงิน ${totalText(total)}`}
           </Button>
         )}
       </footer>

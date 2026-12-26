@@ -54,7 +54,7 @@ export {
   readDeviceAccess,
   saveDeviceProfile,
 } from './device-access.ts';
-export { newDiscard, newItemCancel, newTicketCancel } from './discard-operation.ts';
+export { newDiscard } from './discard-operation.ts';
 export { recordWithDocument } from './document-number.ts';
 export {
   discardHeldBill,
@@ -116,10 +116,12 @@ export {
 } from './stock.ts';
 export { sendPreviousNow, startSync, syncNow } from './sync-loop.ts';
 export { SyncPill, useOffline } from './sync-pill.tsx';
+export { applyTicketChanges, readTicketCursor } from './ticket-changes.ts';
 export { mergeOrdered, type OrderedItem, orderedTotal } from './ticket-lines.ts';
+export { type NewTicketCancel, newTicketCancel, toTicketLine } from './ticket-operation.ts';
+export { type ClaimOutcome, claimTicket, pollTicketsNow, withClaimLock } from './ticket-sync.ts';
 export {
-  cancelItem,
-  cancelTicket,
+  cancelOrdered,
   countTickets,
   hasTicketCancel,
   hasTicketItem,
@@ -127,10 +129,12 @@ export {
   type OpenTables,
   type OpenTicket,
   openTable,
+  type PayProblem,
   type PlacedCart,
   type Round,
   readCartTable,
   readTables,
+  type ShownItem,
   sendRound,
 } from './tickets.ts';
 export { useBill, useBillLookup, useBills } from './use-bills.ts';
@@ -139,4 +143,9 @@ export { type LiveRead, useLiveRead } from './use-live-read.ts';
 export { useSaleTab } from './use-sale-tab.ts';
 export { useOpenShift, useShiftProblem } from './use-shift.ts';
 export { useMembership, useSyncStatus } from './use-sync-status.ts';
-export { useTicketCount } from './use-ticket-count.ts';
+export {
+  usePayProblem,
+  useTicketCount,
+  useTicketFreshness,
+  useWatchedTickets,
+} from './use-tickets.ts';

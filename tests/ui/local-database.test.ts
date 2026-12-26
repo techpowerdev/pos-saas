@@ -1469,15 +1469,24 @@ describe('ปิดบิล', () => {
   /** ของที่ลูกค้าสั่งทุกชิ้นต้องอยู่ที่เดียว ตัวเลขท้ายชื่อคือจำนวน */
   const first = { table: '1', draft: [] as string[], items: ['สินค้าทดสอบ 1 1', 'สินค้าทดสอบ 2 2'] };
   const second = { table: '2', draft: ['สินค้าทดสอบ 3 3'], items: [] as string[] };
-  const idle = { cart: [], at: null, held: [['สินค้าทดสอบ 9 9']], sent: [] };
+  const orders = ['ticket.order', 'ticket.order'];
+  const idle = { cart: [], at: null, held: [['สินค้าทดสอบ 9 9']], sent: orders };
   const lessOne = { ...first, items: ['สินค้าทดสอบ 1 1', 'สินค้าทดสอบ 2 1'] };
   const sentSecond = { ...second, draft: [], items: second.draft };
   const tableResults = {
-    send: { ...idle, tickets: [first, sentSecond] },
+    send: { ...idle, sent: [...orders, 'ticket.order'], tickets: [first, sentSecond] },
     switch: { ...idle, at: '1 order', tickets: [first, second] },
-    cancelItem: { ...idle, sent: ['audit.append'], tickets: [lessOne, second] },
-    cancelTicket: { ...idle, sent: ['audit.append'], tickets: [second] },
-    close: { ...idle, sent: ['order.create'], tickets: [second] },
+    cancelItem: { ...idle, sent: [...orders, 'ticket.cancel'], tickets: [lessOne, second] },
+    cancelTicket: { ...idle, sent: [...orders, 'ticket.cancel'], tickets: [second] },
+    close: { ...idle, sent: [...orders, 'order.create'], tickets: [second] },
+    // รอบที่ยังไม่ส่งกับรอบที่ยังไม่สั่งยังอยู่ และโต๊ะ 3 ที่จ่ายที่เครื่องอื่นแล้วหายไป
+    receive: {
+      ...{ ...idle, sent: [...orders, 'ticket.order'] },
+      tickets: [
+        { ...first, items: ['สินค้าทดสอบ 1 0', 'สินค้าทดสอบ 2 2', 'สินค้าทดสอบ 4 4'] },
+        { ...second, items: ['สินค้าทดสอบ 5 5'] },
+      ],
+    },
   } satisfies Record<TableAction, object>;
   const tableActions: [string, TableAction][] = [
     ['สั่ง', 'send'],
@@ -1485,6 +1494,7 @@ describe('ปิดบิล', () => {
     ['ยกเลิกรายการ', 'cancelItem'],
     ['ยกเลิกทั้งโต๊ะ', 'cancelTicket'],
     ['ปิดบิล', 'close'],
+    ['รับข้อมูลจากเครื่องอื่น', 'receive'],
   ];
 
   it.each(tableActions)('โต๊ะ: %s ครั้งเดียวแม้สั่งซ้ำ', async (_name, action) => {
@@ -1570,6 +1580,23 @@ describe('ปิดบิล', () => {
     },
   );
 
+  it('รอบที่ถูกกักยังเก็บเงินได้แม้เซิร์ฟเวอร์บอกว่าโต๊ะจ่ายครบแล้ว', async () => {
+    const tables = await page.evaluate(async () => {
+      const database = await storageTest.openCurrentDevice();
+      if (!database) throw new Error('ยังไม่ได้จับคู่');
+      const receive = await storageTest.prepareTableAction(database, 'receive', 1);
+      const [paid] = (await database.ticketItems.toArray()).filter(({ line }) =>
+        line.name.endsWith(' 6'),
+      );
+      if (!paid) throw new Error('ไม่มีโต๊ะ 3');
+      const result = { status: 'quarantined', errorCode: 'staff_not_allowed' } as const;
+      await database.operations.where({ opId: paid.roundId }).modify({ result });
+      await receive();
+      return (await storageTest.describeTables(database)).tickets;
+    });
+    expect(tables.at(-1)).toEqual({ table: '3', draft: [], items: ['สินค้าทดสอบ 6 6'] });
+  });
+
   it('โต๊ะที่ปิดบิลแล้วคิดเงินหรือสั่งเพิ่มด้วยบิลเดิมไม่ได้', async () => {
     const codes = await page.evaluate(async () => {
       const database = await storageTest.openCurrentDevice();
@@ -1577,7 +1604,10 @@ describe('ปิดบิล', () => {
       const { openTable, prepareTableAction, readCartTable, sendRound, EMPTY_CART } = storageTest;
       const close = await prepareTableAction(database, 'close', 1);
       const table = await readCartTable(database);
-      const items = await database.ticketItems.toArray();
+      const items = (await database.ticketItems.toArray()).map((item) => ({
+        ...item,
+        id: crypto.randomUUID(),
+      }));
       if (!table) return null;
       await close();
       const hold = { id: 'hold', heldAt: table.openedAt };
@@ -2353,7 +2383,7 @@ describe('จับคู่และรุ่นของแอป', () => {
 
     const kept = await next.evaluate(async () => {
       const names = (await indexedDB.databases()).map(({ name }) => name ?? '');
-      const request = indexedDB.open(names.find((name) => name !== 'pos-app') ?? '', 50);
+      const request = indexedDB.open(names.find((name) => name !== 'pos-app') ?? '', 60);
       request.onupgradeneeded = () => request.result.createObjectStore('heldBills');
       const database = await new Promise<IDBDatabase>((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
@@ -2427,7 +2457,7 @@ describe('จับคู่และรุ่นของแอป', () => {
       const database = await storageTest.openCurrentDevice();
       return { version: database?.verno, rows: await database?.operations.toArray() };
     });
-    expect(after).toEqual({ version: 4, rows: before });
+    expect(after).toEqual({ version: 5, rows: before });
     await page.getByRole('button', { name: 'บันทึก 1 งาน' }).click();
     await summary().getByText('งานรอส่ง 2 งาน').waitFor();
   });
@@ -2457,11 +2487,12 @@ describe('จับคู่และรุ่นของแอป', () => {
       modifierGroups: 'id',
       modifiers: 'id',
       productModifierGroups: 'productId groupId',
-      operations: 'seq document.docNo entityId opId payload.orderId pendingSeq',
+      operations: 'seq [type+pendingSeq] document.docNo entityId opId payload.orderId pendingSeq',
       diningTables: 'id',
       tickets: 'id tableId',
       ticketItems: 'id ticketId',
       ticketCancels: 'id ticketId',
+      ticketSettlements: 'orderId itemId ticketId',
     });
   });
 });
