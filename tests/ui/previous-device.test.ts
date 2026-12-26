@@ -304,6 +304,8 @@ describe('ส่งแทนไม่ได้', () => {
     api.previousDeviceIds.push(oldId);
     await panel().getByRole('button', { name: 'ลองส่งอีกครั้ง' }).click();
     await panel().getByText('ระบบไม่รับ').waitFor({ state: 'detached' });
+    // คำเตือนหายตั้งแต่เริ่มลองใหม่ ก่อนส่งเสร็จ
+    await previousBecomes({ waiting: 0, refused: 0 });
     expect(sent()).toEqual([fresh, ...held]);
   });
 
