@@ -8,6 +8,7 @@ import { countPending } from './operations.ts';
 import { pushLockName, sendPrevious } from './previous.ts';
 import { repeat } from './repeat.ts';
 import { readPullProgress } from './shop-data.ts';
+import { startTicketSync } from './ticket-sync.ts';
 
 const INTERVAL_MS = 5 * 60_000;
 
@@ -59,7 +60,7 @@ export function startSync(database: DeviceDatabase, { onRevoked }: SyncOptions):
   let hasAllStock = false;
   const pulling = repeat({
     lockName: `pos-sync-pull-${database.name}`,
-    intervalMs: INTERVAL_MS,
+    intervalMs: () => INTERVAL_MS,
     work: stopWhenOver(async () => {
       // เครื่องที่ถูกถอดส่งงานค้างได้อย่างเดียว (ADR A4-02) อีกแท็บอาจเป็นคนรู้ก่อน จึงบอกแท็บนี้ด้วย
       if ((await readDeviceAccess(database)).revoked) return onRevoked();
@@ -70,7 +71,7 @@ export function startSync(database: DeviceDatabase, { onRevoked }: SyncOptions):
   });
   const pushing = repeat({
     lockName: pushLockName(database),
-    intervalMs: INTERVAL_MS,
+    intervalMs: () => INTERVAL_MS,
     work: stopWhenOver(async (isFull) => {
       // พื้นที่เต็มจนเขียนไม่ได้ก็ยังต้องส่งบิลออกไป
       await noteClock(database).catch(() => {});
@@ -84,9 +85,11 @@ export function startSync(database: DeviceDatabase, { onRevoked }: SyncOptions):
   const refused = new Set<string>();
   const sendingPrevious = repeat({
     lockName: `pos-sync-previous-${database.name}`,
-    intervalMs: INTERVAL_MS,
+    intervalMs: () => INTERVAL_MS,
     work: stopWhenOver(() => sendPrevious(database, refused)),
   });
+
+  const tickets = startTicketSync(database, { sendNow: pushing.now, stopWhenOver, noteRevoked });
 
   const syncAll = async () => {
     const results = await Promise.all([pushing.now(), pulling.now()]);
@@ -94,6 +97,7 @@ export function startSync(database: DeviceDatabase, { onRevoked }: SyncOptions):
   };
   const syncEverything = () => {
     void syncAll();
+    void tickets.now();
     void sendingPrevious.now();
   };
   const onVisible = () => {
@@ -120,6 +124,7 @@ export function startSync(database: DeviceDatabase, { onRevoked }: SyncOptions):
     pushing.stop();
     pulling.stop();
     sendingPrevious.stop();
+    tickets.stop();
     newWork.unsubscribe();
     window.removeEventListener('online', syncEverything);
     document.removeEventListener('visibilitychange', onVisible);

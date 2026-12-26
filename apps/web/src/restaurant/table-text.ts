@@ -10,17 +10,19 @@ export function sittingText(openedAt: string, now: number): string {
   return hours === 0 ? `${minutes} นาที` : `${hours} ชม. ${minutes % 60} นาที`;
 }
 
-export type TableStatus = 'free' | 'seated' | 'unsent' | 'paying';
+export type TableStatus = 'free' | 'seated' | 'unsent' | 'paying' | 'claimed';
 export const STATUS_NAMES: Record<TableStatus, string> = {
   free: 'ว่าง',
   seated: 'มีลูกค้า',
   unsent: 'ยังไม่สั่ง',
   paying: 'กำลังคิดเงิน',
+  claimed: 'กำลังคิดเงิน',
 };
 
-/** รอบที่ยังไม่สั่งสำคัญกว่า เพราะครัวยังไม่รู้ */
-export function statusOf(ticket: Pick<OpenTicket, 'draft' | 'bill'> | null): TableStatus {
+/** เครื่องอื่นคิดเงินอยู่สำคัญที่สุด เพราะทำอะไรกับโต๊ะไม่ได้ รองลงมาคือรอบที่ครัวยังไม่รู้ */
+export function statusOf(ticket: Pick<OpenTicket, 'draft' | 'bill' | 'claim'> | null): TableStatus {
   if (!ticket) return 'free';
+  if (ticket.claim) return 'claimed';
   if (ticket.draft.length > 0) return 'unsent';
   return ticket.bill ? 'paying' : 'seated';
 }

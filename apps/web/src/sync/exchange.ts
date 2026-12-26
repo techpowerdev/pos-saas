@@ -51,7 +51,7 @@ function readReply(value: unknown): Reply {
   };
 }
 
-const errorCode = (result: unknown) => (result as { code?: unknown } | null)?.code;
+export const errorCode = (result: unknown) => (result as { code?: unknown } | null)?.code;
 
 /** `null` คือเซิร์ฟเวอร์อ่านคำขอนี้แล้วไม่รับรูปแบบหรือขนาด ส่งชุดเดิมซ้ำก็ได้ผลเดิม */
 async function pushBatch(

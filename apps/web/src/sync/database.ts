@@ -12,10 +12,12 @@ import type {
   ShiftOpen,
   StockPull,
   TicketCancelReason,
+  TicketClaim,
 } from '@pos/core';
 import { Dexie, type EntityTable, type Table } from 'dexie';
 import { LocalError } from './local-error.ts';
 import { TAB_ID } from './sale-tab.ts';
+import { shareOldTickets } from './ticket-upgrade.ts';
 
 type Row<Name extends keyof PullResponse> = PullResponse[Name] extends (infer Item)[]
   ? Item
@@ -148,7 +150,10 @@ export type HeldBill = Cart & {
   heldAt: string;
 };
 
-/** บิลเปิดค้างของโต๊ะ อยู่ในเครื่องนี้เท่านั้นจนปิดบิล (ADR R1-01) */
+/**
+ * บิลเปิดค้างของโต๊ะ ทั้งที่เปิดจากเครื่องนี้และเครื่องอื่น (ADR R3-01)
+ * แถวยังอยู่หลังจ่ายหรือยกเลิกหมด จนเซิร์ฟเวอร์บอกว่าโต๊ะว่าง คำตอบที่มาช้าจึงเปิดโต๊ะกลับมาไม่ได้
+ */
 export type Ticket = {
   id: string;
   tableId: string;
@@ -161,6 +166,10 @@ export type Ticket = {
   draft: readonly CartLine[];
   /** บิลที่คิดเงินค้างไว้พร้อมส่วนลด ต้องล้างเมื่อสั่งเพิ่มหรือยกเลิก */
   bill: Cart | null;
+  /** บิลหลักที่รวมเข้าไป ไม่มีคือเป็นบิลหลักเอง */
+  mergedInto?: string | null;
+  /** เครื่องที่กำลังคิดเงินตามที่รู้ล่าสุด รวมเครื่องนี้ด้วย */
+  claim?: TicketClaim | null;
 };
 
 /** รายการที่สั่งแล้ว เพิ่มอย่างเดียว ห้ามแก้ (ADR R1-01) */
@@ -174,10 +183,12 @@ export type TicketItem = {
   orderedBy: string;
   /** แบบ ISO 8601 */
   orderedAt: string;
+  /** จุดที่สั่ง ไม่มีคือสั่งจากเครื่องนี้ */
+  registerName?: string;
   line: CartLine;
 };
 
-/** การยกเลิกรายการที่สั่งแล้ว เพิ่มอย่างเดียว รหัสเดียวกับงานประวัติ */
+/** การยกเลิกรายการที่สั่งแล้ว เพิ่มอย่างเดียว */
 export type TicketCancel = {
   id: string;
   ticketId: string;
@@ -189,10 +200,22 @@ export type TicketCancel = {
   cancelledAt: string;
 };
 
+/** บิลใบไหนคิดเงินรายการไหนไปแล้วเท่าไร เพิ่มอย่างเดียว */
+export type TicketSettlement = {
+  orderId: string;
+  itemId: string;
+  ticketId: string;
+  qtyMilli: number;
+};
+
 /** โต๊ะของบิลที่ทำอยู่ `pay` คือกำลังคิดเงิน จึงแก้รายการไม่ได้ */
 export type CartTable = Pick<Ticket, 'tableId' | 'tableName' | 'openedBy' | 'openedAt'> & {
   ticketId: string;
   mode: 'order' | 'pay';
+  /** รายการที่บิลนี้คิดเงิน กำหนดตอนเปิดหน้าคิดเงิน ไม่มีเมื่อค้างจากแอปรุ่นก่อน R3 */
+  items?: readonly { itemId: string; qtyMilli: number }[];
+  /** การจองของเครื่องอื่นที่คนขายเห็นแล้วยังคิดเงินต่อ ถ้าเปลี่ยนไปจากนี้ต้องหยุดบอก */
+  seenClaim?: TicketClaim | null;
 };
 
 /** ยอดที่รับแล้วของบิลที่ทำอยู่ คนขายเป็นผู้ยืนยัน */
@@ -253,6 +276,12 @@ type State = {
   cartPayments: readonly CartPayment[];
   /** ของบิลใน `cart` ต้องเปลี่ยนพร้อมกัน ไม่มีคือบิลหน้าร้าน */
   cartTable: CartTable;
+  /** เลขล่าสุดของโต๊ะที่เครื่องนี้มี ไม่มีคือยังไม่เคยได้จากเซิร์ฟเวอร์ */
+  ticketRev: number;
+  /** ต้องถามชุดเต็มครั้งถัดไป เพราะยังมีรอบที่ไม่รู้ว่าเซิร์ฟเวอร์รับและคิดเงินไปแล้วหรือยัง */
+  ticketRecheck: true;
+  /** ครั้งล่าสุดที่เซิร์ฟเวอร์บอกโต๊ะ ตามนาฬิกาของเครื่อง (มิลลิวินาที) */
+  ticketsAt: number;
   /** ไม่มีคือยังไม่เปิดกะ */
   shift: OpenShift;
   /** ของกะใน `shift` ต้องลบพร้อมกัน */
@@ -297,6 +326,7 @@ export class DeviceDatabase extends Dexie {
   declare tickets: EntityTable<Ticket, 'id'>;
   declare ticketItems: EntityTable<TicketItem, 'id'>;
   declare ticketCancels: EntityTable<TicketCancel, 'id'>;
+  declare ticketSettlements: Table<TicketSettlement, [string, string]>;
   declare operations: Table<Operation, number>;
 
   constructor(deviceId: string) {
@@ -327,6 +357,14 @@ export class DeviceDatabase extends Dexie {
       ticketItems: 'id, ticketId',
       ticketCancels: 'id, ticketId',
     });
+    // ดัชนีใหม่ของงานใช้หางานของโต๊ะที่ยังไม่ส่ง โดยไม่ต้องอ่านบิลที่ค้างทั้งหมด
+    this.version(5)
+      .stores({
+        ticketSettlements: '[orderId+itemId], ticketId',
+        operations:
+          'seq, &opId, entityId, pendingSeq, document.docNo, payload.orderId, [type+pendingSeq]',
+      })
+      .upgrade(shareOldTickets);
   }
 
   /** บิลในฐานนี้เป็นบิลทดสอบ ใช้ตัดสินเฉพาะสิ่งที่แสดง ห้ามใช้แยกทางคิดเงินหรือบันทึก */

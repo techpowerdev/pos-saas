@@ -1,14 +1,15 @@
-import { MAX_BILL_LINES, usesTables } from '@pos/core';
+import { MAX_BILL_LINES, type TicketClaim, ticketOrderSchema, usesTables } from '@pos/core';
+import type { Table } from 'dexie';
 import { clearCart, EMPTY_CART, putUnpaidCart, readCartRows, readPaymentRows } from './cart.ts';
 import type {
   Cart,
   CartTable,
   DeviceDatabase,
   HeldBill,
-  NewOperation,
   Ticket,
   TicketCancel,
   TicketItem,
+  TicketSettlement,
 } from './database.ts';
 import { MAX_HELD_BILLS } from './held-bills.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
@@ -18,15 +19,36 @@ import {
   mergeOrdered,
   type OrderedItem,
   orderedTotal,
+  payableItems,
   withRemaining,
 } from './ticket-lines.ts';
+import { type NewTicketCancel, newTicketOrder } from './ticket-operation.ts';
+import {
+  byRound,
+  joinDrafts,
+  othersClaim,
+  pendingOf,
+  rootIn,
+  ticketTables,
+} from './ticket-rows.ts';
 
 /** บิลที่ทำอยู่และโต๊ะของบิลนั้น เปลี่ยนพร้อมกันเสมอ `table` เป็น `null` คือบิลหน้าร้าน */
 export type PlacedCart = { cart: Cart; table: CartTable | null };
 
-export type OpenTicket = Ticket & {
-  /** เรียงตามที่สั่ง รวมที่ยกเลิกหมดแล้ว */
-  items: OrderedItem[];
+/** รายการที่สั่งแล้วพร้อมสิ่งที่จอต้องบอก */
+export type ShownItem = OrderedItem & {
+  registerName: string;
+  /** ยังไม่ถึงเซิร์ฟเวอร์ เครื่องอื่นจึงยังไม่เห็น */
+  isUnsent: boolean;
+};
+
+export type OpenTicket = Omit<Ticket, 'mergedInto' | 'claim'> & {
+  /** บิลที่รวมอยู่ในบิลนี้ รวมตัวเอง */
+  ids: string[];
+  /** เรียงตามที่สั่ง รวมที่ยกเลิกหมดแล้ว ไม่รวมที่จ่ายครบแล้ว */
+  items: ShownItem[];
+  /** เครื่องอื่นที่กำลังคิดเงินตามที่รู้ล่าสุด */
+  claim: TicketClaim | null;
 };
 
 export type OpenTables = {
@@ -34,20 +56,13 @@ export type OpenTables = {
   tables: { id: string; name: string; zone: string | null }[];
   /** เรียงจากที่เปิดก่อน รวมโต๊ะที่เจ้าของเลิกใช้ไปแล้ว */
   tickets: OpenTicket[];
-  /** ร้านมีจุดคิดเงินอื่น ซึ่งไม่เห็นโต๊ะที่เปิดจากเครื่องนี้ */
+  /** ร้านมีจุดคิดเงินอื่น ซึ่งอาจสั่งหรือคิดเงินโต๊ะเดียวกัน */
   hasOtherRegisters: boolean;
   /** ตามรหัส ไม่มีเมื่อพนักงานถูกลบออกจากเครื่องแล้ว */
   staffNames: Record<string, string>;
 };
 
 const EMPTY_ROUND: Cart = { ...EMPTY_CART, channel: 'dine_in' };
-
-const ticketTables = ({ state, tickets, ticketItems, ticketCancels }: DeviceDatabase) => [
-  state,
-  tickets,
-  ticketItems,
-  ticketCancels,
-];
 
 function readWith<T>(database: DeviceDatabase, read: () => Promise<T>): Promise<T> {
   return withLocalErrors(() =>
@@ -60,56 +75,49 @@ function readWith<T>(database: DeviceDatabase, read: () => Promise<T>): Promise<
 
 function writeWith<T>(database: DeviceDatabase, write: () => Promise<T>): Promise<T> {
   return withLocalErrors(() =>
-    database.transaction('rw', [...ticketTables(database), database.operations], async () => {
+    database.transaction('rw', ticketTables(database), async () => {
       await database.requireSaleTab();
       return write();
     }),
   );
 }
 
-const byRound = (a: TicketItem, b: TicketItem) =>
-  a.orderedAt === b.orderedAt ? a.position - b.position : a.orderedAt < b.orderedAt ? -1 : 1;
+/** บิลหลักของโต๊ะพร้อมรายการจากทุกบิลที่รวมกัน `ticket` ไม่มีเมื่อยังไม่เคยสั่งหรือเซิร์ฟเวอร์บอกว่าโต๊ะว่างแล้ว */
+type Bill = { ticket: Ticket | undefined; items: OrderedItem[] };
 
-async function orderedItems(database: DeviceDatabase, ticketId: string): Promise<OrderedItem[]> {
-  const items = await database.ticketItems.where({ ticketId }).toArray();
-  const cancels = await database.ticketCancels.where({ ticketId }).toArray();
-  return withRemaining(items.sort(byRound), cancels);
+async function readBill(database: DeviceDatabase, ticketId: string): Promise<Bill> {
+  const rows = new Map((await database.tickets.toArray()).map((row) => [row.id, row]));
+  const root = rootIn(rows, ticketId);
+  const ids = [...rows.values()].flatMap(({ id }) => (rootIn(rows, id) === root ? id : []));
+  // `anyOf` อ่านทีละแถว ช้ากว่าอ่านทีละบิลมาก
+  const ofBill = async (table: Pick<Table, 'where'>) =>
+    (await Promise.all(ids.map((id) => table.where('ticketId').equals(id).toArray()))).flat();
+  const [items, cancels, settlements]: [TicketItem[], TicketCancel[], TicketSettlement[]] =
+    await Promise.all([
+      ofBill(database.ticketItems),
+      ofBill(database.ticketCancels),
+      ofBill(database.ticketSettlements),
+    ]);
+  return { ticket: root, items: withRemaining(items.sort(byRound), cancels, settlements) };
 }
 
 const isEmpty = (items: readonly OrderedItem[]) =>
   items.every(({ remainingMilli }) => remainingMilli <= 0);
 
-/** เรียกใน transaction ที่เขียนตารางของโต๊ะได้ */
-async function deleteTicket(database: DeviceDatabase, ticketId: string): Promise<void> {
-  await database.tickets.delete(ticketId);
-  await database.ticketItems.where({ ticketId }).delete();
-  await database.ticketCancels.where({ ticketId }).delete();
-}
-
-const newTicket = ({ ticketId, mode: _mode, ...table }: CartTable): Ticket => ({
-  ...table,
-  id: ticketId,
+const newTicket = ({ ticketId, tableId, tableName, openedBy, openedAt }: CartTable): Ticket => ({
+  ...{ id: ticketId, tableId, tableName, openedBy, openedAt },
   draft: [],
   bill: null,
 });
-
-/** จำนวนบิลเปิดค้าง เรียกใน transaction ที่อ่าน `tickets` ได้ */
-export const countTicketRows = (database: DeviceDatabase): Promise<number> =>
-  database.tickets.count();
 
 export const readCartTable = (database: DeviceDatabase): Promise<CartTable | null> =>
   readWith(database, async () => (await database.readState('cartTable')) ?? null);
 
 export const countTickets = (database: DeviceDatabase): Promise<number> =>
-  readWith(database, () => countTicketRows(database));
+  readWith(database, () => countOpenTickets(database));
 
 export const hasTicketCancel = (database: DeviceDatabase, id: string): Promise<boolean> =>
-  withLocalErrors(() =>
-    database.transaction('r', database.state, database.operations, async () => {
-      await database.requireDevice();
-      return (await database.operations.get({ opId: id })) !== undefined;
-    }),
-  );
+  readWith(database, async () => (await database.operations.get({ opId: id })) !== undefined);
 
 export const hasTicketItem = (database: DeviceDatabase, id: string): Promise<boolean> =>
   readWith(database, async () => (await database.ticketItems.get(id)) !== undefined);
@@ -134,43 +142,81 @@ async function readItemRows(database: DeviceDatabase): Promise<TicketItem[]> {
   return rows;
 }
 
-/** ทุกโต๊ะในเครื่องนี้ สถานะและยอดคิดจากแถวทุกครั้ง */
+type OpenBill = { ticket: Ticket; ids: string[]; items: OrderedItem[] };
+
+/** บิลหลักที่ยังมีรายการไม่จ่ายหรือรอบที่ยังไม่สั่ง เรียกใน transaction ที่อ่านตารางของโต๊ะได้ */
+async function readOpenBills(database: DeviceDatabase): Promise<OpenBill[]> {
+  // อ่านพร้อมกัน รอทีละตารางช้ากว่ามากเมื่อมีหลายโต๊ะ
+  const [tickets, itemRows, cancels, settlements] = await Promise.all([
+    database.tickets.toArray(),
+    readItemRows(database),
+    database.ticketCancels.toArray(),
+    database.ticketSettlements.toArray(),
+  ]);
+  const rows = new Map(tickets.map((ticket) => [ticket.id, ticket]));
+  const bills = new Map<string, OpenBill>();
+  for (const { id } of tickets) {
+    const ticket = rootIn(rows, id);
+    if (!ticket) continue;
+    const bill = bills.get(ticket.id);
+    if (bill) bill.ids.push(id);
+    else bills.set(ticket.id, { ticket, ids: [id], items: [] });
+  }
+  for (const item of withRemaining(itemRows.sort(byRound), cancels, settlements)) {
+    const root = rootIn(rows, item.ticketId);
+    if (root) bills.get(root.id)?.items.push(item);
+  }
+  return [...bills.values()].filter(
+    ({ ticket, items }) => ticket.draft.length > 0 || !isEmpty(items),
+  );
+}
+
+const findOpenBill = async (database: DeviceDatabase, tableId: string) =>
+  (await readOpenBills(database)).find(({ ticket }) => ticket.tableId === tableId)?.ticket;
+
+/** จำนวนโต๊ะที่ยังไม่คิดเงิน เรียกใน transaction ที่อ่านตารางของโต๊ะได้ */
+export const countOpenTickets = async (database: DeviceDatabase): Promise<number> =>
+  (await readOpenBills(database)).length;
+
+/** ทุกโต๊ะที่เครื่องนี้รู้ สถานะและยอดคิดจากแถวทุกครั้ง */
 export function readTables(database: DeviceDatabase): Promise<OpenTables> {
-  const { diningTables, registers, shops, staff, ticketCancels, tickets } = database;
+  const { diningTables, registers, shops, staff } = database;
   return withLocalErrors(() =>
     database.transaction(
       'r',
       [...ticketTables(database), diningTables, registers, shops, staff],
       async (): Promise<OpenTables> => {
-        await database.requireDevice();
-        // อ่านพร้อมกัน รอทีละตารางช้ากว่ามากเมื่อมีหลายโต๊ะ
-        const [shop, dining, itemRows, cancelRows, open, registerCount, people] = await Promise.all(
-          [
-            shops.toCollection().first(),
-            diningTables.toArray(),
-            readItemRows(database),
-            ticketCancels.toArray(),
-            tickets.toArray(),
-            registers.count(),
-            staff.toArray(),
-          ],
-        );
+        const { deviceId, registerId } = await database.requireDevice();
+        const [shop, dining, bills, stations, people, unsent] = await Promise.all([
+          shops.toCollection().first(),
+          diningTables.toArray(),
+          readOpenBills(database),
+          registers.toArray(),
+          staff.toArray(),
+          pendingOf(database, 'ticket.order').toArray(),
+        ]);
         const rows = shop && usesTables(shop) ? dining : [];
-        const items = withRemaining(itemRows.sort(byRound), cancelRows);
-        const byTicket = new Map<string, OrderedItem[]>();
-        for (const item of items) {
-          const found = byTicket.get(item.ticketId);
-          if (found) found.push(item);
-          else byTicket.set(item.ticketId, [item]);
-        }
+        const unsentRounds = new Set(unsent.map(({ opId }) => opId));
+        const ownName = stations.find(({ id }) => id === registerId)?.name ?? '';
         return {
           tables: rows
             .sort((a, b) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : 1))
             .map(({ id, name, zone }) => ({ id, name, zone })),
-          tickets: open
-            .sort((a, b) => (a.openedAt < b.openedAt ? -1 : 1))
-            .map((ticket) => ({ ...ticket, items: byTicket.get(ticket.id) ?? [] })),
-          hasOtherRegisters: registerCount > 1,
+          tickets: bills
+            .sort((a, b) => (a.ticket.openedAt < b.ticket.openedAt ? -1 : 1))
+            .map(({ ticket: { mergedInto: _root, ...ticket }, ids, items }) => ({
+              ...ticket,
+              ids,
+              claim: othersClaim(ticket, deviceId),
+              items: items
+                .filter(({ settledMilli, remainingMilli }) => !settledMilli || remainingMilli > 0)
+                .map((item) => ({
+                  ...item,
+                  registerName: item.registerName ?? ownName,
+                  isUnsent: unsentRounds.has(item.roundId),
+                })),
+            })),
+          hasOtherRegisters: stations.length > 1,
           staffNames: Object.fromEntries(people.map(({ id, name }) => [id, name])),
         };
       },
@@ -197,19 +243,23 @@ async function putAwayCart(
     await database.writeState('heldBills', [...held, { ...cart, ...hold }]);
     return;
   }
-  const { ticketId, mode } = table;
-  const saved = await database.tickets.get(ticketId);
-  if (mode === 'pay') {
-    // บิลถูกลบไปแล้วเพราะปิดหรือยกเลิก ห้ามสร้างกลับมา
-    if (!saved) throw new LocalError('ticket_changed');
-    await database.tickets.put({ ...saved, bill: cart });
+  const { ticket, items } = await readBill(database, table.ticketId);
+  if (table.mode === 'pay') {
+    // เครื่องอื่นคิดเงินหรือยกเลิกไปแล้ว ห้ามสร้างกลับมา
+    if (ticket && !isEmpty(items)) await database.tickets.put({ ...ticket, bill: cart });
     return;
   }
   // แตะโต๊ะว่างแล้วออกมาโดยไม่ใส่อะไร โต๊ะยังว่าง
-  if (cart.lines.length === 0 && isEmpty(await orderedItems(database, ticketId))) {
-    return deleteTicket(database, ticketId);
+  if (cart.lines.length === 0 && items.length === 0) {
+    return database.tickets.delete(table.ticketId);
   }
-  await database.tickets.put({ ...(saved ?? newTicket(table)), draft: cart.lines });
+  // อีกเครื่องเปิดโต๊ะเดียวกันระหว่างที่เลือกอยู่ ต้องไม่ขึ้นเป็นสองโต๊ะ
+  const main = ticket ? undefined : await findOpenBill(database, table.tableId);
+  if (main) {
+    const draft = joinDrafts(main.draft, cart.lines);
+    return void (await database.tickets.put({ ...main, draft }));
+  }
+  await database.tickets.put({ ...(ticket ?? newTicket(table)), draft: cart.lines });
 }
 
 export type OpenTableRequest = {
@@ -232,28 +282,36 @@ export function openTable(
       return { cart: await readCartRows(database), table: now };
     }
     await putAwayCart(database, current, hold);
-    const saved = await database.tickets.get(table.ticketId);
+    const { ticket, items } = await readBill(database, table.ticketId);
     let cart = EMPTY_ROUND;
+    let placed = ticket
+      ? {
+          ...table,
+          tableName: ticket.tableName,
+          openedBy: ticket.openedBy,
+          openedAt: ticket.openedAt,
+        }
+      : table;
     if (table.mode === 'order') {
-      const isTaken = await database.tickets.where({ tableId: table.tableId }).count();
       // โต๊ะที่จอเห็นว่าว่างมีบิลแล้ว หรือบิลที่จอเห็นปิดไปแล้ว
-      if (!saved && isTaken > 0) throw new LocalError('ticket_changed');
-      if (saved) {
-        cart = { ...EMPTY_ROUND, lines: saved.draft };
+      if (!ticket && (await findOpenBill(database, table.tableId)))
+        throw new LocalError('ticket_changed');
+      if (ticket) {
+        cart = { ...EMPTY_ROUND, lines: ticket.draft };
         // รอบที่ยังไม่สั่งอยู่ที่เดียวเสมอ
-        await database.tickets.put({ ...saved, draft: [] });
+        await database.tickets.put({ ...ticket, draft: [] });
       }
     } else {
-      const lines = mergeOrdered(await orderedItems(database, table.ticketId));
-      if (!saved || saved.draft.length > 0 || lines.length === 0) {
+      const lines = mergeOrdered(items);
+      if (!ticket || ticket.draft.length > 0 || lines.length === 0) {
         throw new LocalError('ticket_changed');
       }
-      const isKept = saved.bill && isSameOrder(lines, saved.bill.lines);
-      cart = isKept && saved.bill ? saved.bill : { ...EMPTY_ROUND, lines };
+      const isKept = ticket.bill && isSameOrder(lines, ticket.bill.lines);
+      cart = isKept && ticket.bill ? ticket.bill : { ...EMPTY_ROUND, lines };
+      const { deviceId } = await database.requireDevice();
+      const seenClaim = othersClaim(ticket, deviceId);
+      placed = { ...placed, items: payableItems(items), seenClaim };
     }
-    const placed = saved
-      ? { ...table, tableName: saved.tableName, openedBy: saved.openedBy, openedAt: saved.openedAt }
-      : table;
     await putUnpaidCart(database, cart);
     await database.writeState('cartTable', placed);
     return { cart, table: placed };
@@ -276,101 +334,173 @@ export type Round = {
   items: readonly TicketItem[];
 };
 
-/** สั่งรอบที่ทำอยู่เข้าโต๊ะ สั่งซ้ำด้วยรหัสเดิมได้รอบเดียว ส่วนลดที่ใส่ไว้ถูกล้างเพราะยอดเปลี่ยน */
+/**
+ * สั่งรอบที่ทำอยู่เข้าโต๊ะพร้อมงานที่ส่งให้เครื่องอื่นเห็น สั่งซ้ำด้วยรหัสเดิมได้รอบเดียว
+ * ส่วนลดที่ใส่ไว้ถูกล้างเพราะยอดเปลี่ยน
+ */
 export function sendRound(database: DeviceDatabase, { table, items }: Round): Promise<void> {
   return writeWith(database, async () => {
-    const [first] = items;
+    const [first, ...rest] = items;
     if (!first) throw new LocalError('invalid_data');
     if (await database.ticketItems.get(first.id)) return;
     const now = await database.readState('cartTable');
     if (now?.ticketId !== table.ticketId || now.mode !== 'order') {
       throw new LocalError('ticket_changed');
     }
-    const before = await database.ticketItems.where({ ticketId: table.ticketId }).toArray();
-    const all = withRemaining([...before, ...items], []);
+    const { ticket, items: before } = await readBill(database, table.ticketId);
     // บิลที่ยาวกว่านี้เซิร์ฟเวอร์ไม่รับ จึงต้องหยุดก่อนลูกค้ากินเสร็จ
-    if (mergeOrdered(all).length > MAX_BILL_LINES) throw new LocalError('ticket_full');
-    const saved = await database.tickets.get(table.ticketId);
-    await database.tickets.put({ ...(saved ?? newTicket(now)), draft: [], bill: null });
+    if (mergeOrdered([...before, ...withRemaining(items, [])]).length > MAX_BILL_LINES) {
+      throw new LocalError('ticket_full');
+    }
+    const operation = newTicketOrder(now, [first, ...rest]);
+    // งานที่เซิร์ฟเวอร์อ่านไม่ได้จะถูกกัก และเครื่องอื่นไม่เห็นรอบนี้
+    const parsed = ticketOrderSchema.safeParse(operation.payload);
+    if (!parsed.success) throw new LocalError('invalid_data', { cause: parsed.error });
+    if (ticket) await database.tickets.put({ ...ticket, bill: null });
+    else {
+      // อีกเครื่องเปิดโต๊ะเดียวกันระหว่างที่เลือกอยู่ เซิร์ฟเวอร์จะรวมเป็นบิลเดียวแบบนี้
+      const main = await findOpenBill(database, now.tableId);
+      if (main) await database.tickets.put({ ...main, bill: null });
+      await database.tickets.put({ ...newTicket(now), ...(main && { mergedInto: main.id }) });
+    }
     await database.ticketItems.bulkAdd([...items]);
+    await addOperations(database, [operation]);
     await clearCart(database);
     await database.state.delete('cartTable');
   });
 }
 
-/** บิลของโต๊ะที่เปิดอยู่บนจอแก้จากที่อื่นไม่ได้ */
-async function requireAway(database: DeviceDatabase, ticketId: string): Promise<void> {
-  if ((await database.readState('cartTable'))?.ticketId === ticketId) {
-    throw new LocalError('ticket_changed');
-  }
-}
-
 /**
- * ยกเลิกรายการที่สั่งแล้วพร้อมบันทึกประวัติในครั้งเดียว `operation.opId` คือรหัสการยกเลิก
+ * ยกเลิกรายการที่สั่งแล้วพร้อมงานที่ส่งขึ้นเซิร์ฟเวอร์ในครั้งเดียว สั่งซ้ำได้ผลเดิม
  * ส่วนลดที่ใส่ไว้ถูกล้างเพราะยอดเปลี่ยน ไม่เหลือรายการแล้วโต๊ะกลับมาว่าง
  */
-export function cancelItem(
-  database: DeviceDatabase,
-  cancel: TicketCancel,
-  operation: NewOperation,
-): Promise<void> {
+export function cancelOrdered(database: DeviceDatabase, operation: NewTicketCancel): Promise<void> {
   return writeWith(database, async () => {
     if (await database.operations.get({ opId: operation.opId })) return;
-    const { ticketId, itemId, qtyMilli } = cancel;
-    await requireAway(database, ticketId);
-    const ticket = await database.tickets.get(ticketId);
-    const item = (await orderedItems(database, ticketId)).find(({ id }) => id === itemId);
-    if (!ticket || !item || qtyMilli <= 0 || qtyMilli > item.remainingMilli) {
+    const { entityId, occurredAt, payload } = operation;
+    const { ticket, items } = await readBill(database, entityId);
+    const cartTable = await database.readState('cartTable');
+    // บิลของโต๊ะที่เปิดอยู่บนจอแก้จากที่อื่นไม่ได้
+    const isOnScreen =
+      cartTable && (await readBill(database, cartTable.ticketId)).ticket?.id === ticket?.id;
+    if (!ticket || isOnScreen) throw new LocalError('ticket_changed');
+
+    const cancelled = payload.items.map(({ itemId, qtyMilli }) => {
+      const item = items.find(({ id }) => id === itemId);
+      if (!item || qtyMilli > item.remainingMilli) throw new LocalError('ticket_changed');
+      return { item, qtyMilli };
+    });
+    const { isWholeTicket, reason, cancelledBy } = payload;
+    // ประวัติต้องบอกยอดที่ยกเลิกจริง และทั้งโต๊ะต้องไม่เหลือรายการที่เพิ่งมาจากเครื่องอื่น
+    const total = orderedTotal(
+      mergeOrdered(cancelled.map(({ item, qtyMilli }) => ({ ...item, remainingMilli: qtyMilli }))),
+    );
+    const isWhole =
+      cancelled.length === payableItems(items).length &&
+      cancelled.every(({ item, qtyMilli }) => qtyMilli === item.remainingMilli);
+    if (total !== payload.totalSatang || (isWholeTicket && !isWhole)) {
       throw new LocalError('ticket_changed');
     }
-    await database.ticketCancels.add(cancel);
+    await database.ticketCancels.bulkAdd(
+      payload.items.map(({ id, itemId, qtyMilli }, index): TicketCancel => {
+        const ticketId = cancelled[index]?.item.ticketId ?? ticket.id;
+        return { id, ticketId, itemId, qtyMilli, reason, cancelledBy, cancelledAt: occurredAt };
+      }),
+    );
     await addOperations(database, [operation]);
-    if (ticket.draft.length === 0 && isEmpty(await orderedItems(database, ticketId))) {
-      return deleteTicket(database, ticketId);
-    }
-    await database.tickets.put({ ...ticket, bill: null });
+    await database.tickets.put({
+      ...ticket,
+      bill: null,
+      draft: isWholeTicket ? [] : ticket.draft,
+    });
   });
 }
 
-/** ยกเลิกทั้งโต๊ะพร้อมบันทึกประวัติ ยอดต้องตรงกับที่จอแสดง */
-export function cancelTicket(
-  database: DeviceDatabase,
-  ticketId: string,
-  expected: { totalSatang: number },
-  operation: NewOperation,
-): Promise<void> {
-  return writeWith(database, async () => {
-    if (await database.operations.get({ opId: operation.opId })) return;
-    await requireAway(database, ticketId);
-    const items = await orderedItems(database, ticketId);
-    // ประวัติต้องบอกยอดที่ยกเลิกจริง
-    if (isEmpty(items) || orderedTotal(mergeOrdered(items)) !== expected.totalSatang) {
-      throw new LocalError('ticket_changed');
-    }
-    await addOperations(database, [operation]);
-    await deleteTicket(database, ticketId);
+/** สถานะของโต๊ะตามที่เครื่องนี้รู้ `claim` คือเครื่องอื่นที่กำลังคิดเงิน */
+export const readClaim = (database: DeviceDatabase, ticketId: string) =>
+  readWith(database, async () => {
+    const { ticket, items } = await readBill(database, ticketId);
+    const { deviceId } = await database.requireDevice();
+    return { claim: ticket ? othersClaim(ticket, deviceId) : null, isOpen: !isEmpty(items) };
   });
+
+/** สิ่งที่เปลี่ยนไปจากตอนเปิดหน้าคิดเงิน */
+export type PayProblem =
+  /** เครื่องอื่นจองคิดเงินแทน */
+  | { name: 'taken'; claim: TicketClaim }
+  /** ไม่เหลือรายการที่ต้องจ่ายแล้ว */
+  | { name: 'gone' }
+  /** มีรายการเพิ่มหรือถูกยกเลิก */
+  | { name: 'changed' };
+
+async function findPayProblem(
+  database: DeviceDatabase,
+  { ticketId, items: expected, seenClaim }: CartTable,
+): Promise<PayProblem | null> {
+  const { ticket, items } = await readBill(database, ticketId);
+  const { deviceId } = await database.requireDevice();
+  const claim = ticket ? othersClaim(ticket, deviceId) : null;
+  const isSeen =
+    claim?.deviceId === seenClaim?.deviceId && claim?.claimedAt === seenClaim?.claimedAt;
+  if (claim && !isSeen) return { name: 'taken', claim };
+  const now = payableItems(items);
+  if (now.length === 0) return { name: 'gone' };
+  const isSame =
+    !expected ||
+    (now.length === expected.length &&
+      expected.every(({ itemId, qtyMilli }) =>
+        now.some((item) => item.itemId === itemId && item.qtyMilli === qtyMilli),
+      ));
+  return isSame ? null : { name: 'changed' };
 }
 
-/** เรียกใน transaction ที่ปิดบิล บิลต้องเป็นของที่โต๊ะสั่งจริงทุกรายการ */
+/** `null` คือคิดเงินต่อได้ หรือไม่ได้คิดเงินโต๊ะอยู่ */
+export const readPayProblem = (database: DeviceDatabase): Promise<PayProblem | null> =>
+  readWith(database, async () => {
+    const table = await database.readState('cartTable');
+    return table?.mode === 'pay' ? findPayProblem(database, table) : null;
+  });
+
+/** โต๊ะของบิลที่กำลังปิด พร้อมรายการที่บิลนี้คิดเงิน */
+export type PaidTable = CartTable & { items: NonNullable<CartTable['items']> };
+
+/**
+ * เรียกใน transaction ที่ปิดบิล บิลต้องเป็นของที่โต๊ะสั่งจริงทุกรายการ
+ * รับเงินบางส่วนไปแล้วต้องปิดบิลเดิมได้เสมอ แม้เครื่องอื่นเปลี่ยนโต๊ะนี้ไปแล้ว
+ */
 export async function requirePayableTable(
   database: DeviceDatabase,
   table: CartTable | undefined,
   cart: Cart,
-): Promise<CartTable | null> {
+): Promise<PaidTable | null> {
   const now = (await database.readState('cartTable')) ?? null;
   if (now?.ticketId !== table?.ticketId) throw new LocalError('ticket_changed');
   if (!now) return null;
-  const ticket = await database.tickets.get(now.ticketId);
-  const lines = mergeOrdered(await orderedItems(database, now.ticketId));
-  if (now.mode !== 'pay' || !ticket || ticket.draft.length > 0 || !isSameOrder(lines, cart.lines)) {
+  if (now.mode !== 'pay') throw new LocalError('ticket_changed');
+  if (now.items && (await readPaymentRows(database)).length > 0) {
+    return { ...now, items: now.items };
+  }
+  const { items } = await readBill(database, now.ticketId);
+  if ((await findPayProblem(database, now)) || !isSameOrder(mergeOrdered(items), cart.lines)) {
     throw new LocalError('ticket_changed');
   }
-  return now;
+  return { ...now, items: payableItems(items) };
 }
 
-/** เรียกใน transaction ที่บันทึกบิลของโต๊ะแล้ว โต๊ะกลับมาว่าง */
-export async function closeTicket(database: DeviceDatabase, table: CartTable): Promise<void> {
-  await deleteTicket(database, table.ticketId);
+/** เรียกใน transaction ที่บันทึกบิลของโต๊ะแล้ว รายการที่บิลนี้ไม่ได้คิดเงินยังค้างที่โต๊ะ */
+export async function closeTicket(
+  database: DeviceDatabase,
+  { ticketId, items }: PaidTable,
+  orderId: string,
+): Promise<void> {
+  const rows = await database.ticketItems.bulkGet(items.map(({ itemId }) => itemId));
+  await database.ticketSettlements.bulkAdd(
+    items.map(({ itemId, qtyMilli }, index) => ({
+      ...{ orderId, itemId, qtyMilli },
+      ticketId: rows[index]?.ticketId ?? ticketId,
+    })),
+  );
+  const { ticket } = await readBill(database, ticketId);
+  if (ticket) await database.tickets.put({ ...ticket, bill: null });
   await database.state.delete('cartTable');
 }

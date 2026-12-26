@@ -1,25 +1,26 @@
-import type { PullResponse } from '@pos/core';
+import type { PullResponse, TicketChanges } from '@pos/core';
 import { testCartLine, testId } from './storage-test-data.ts';
 import {
+  applyTicketChanges,
   type CartLine,
   type CartTable,
   type Checkout,
-  cancelItem,
-  cancelTicket,
+  cancelOrdered,
   closeBill,
   type DeviceDatabase,
   EMPTY_CART,
   leaveTable,
-  newItemCancel,
   newTicketCancel,
   openTable,
   readCart,
   readCartTable,
   readHeldBills,
   readTables,
+  readTicketCursor,
   saveCart,
   sendRound,
   type TicketItem,
+  toTicketLine,
 } from './sync/index.ts';
 
 /** โต๊ะและบิลเปิดค้างสมมติ ใช้กับชุดทดสอบเท่านั้น */
@@ -77,7 +78,54 @@ const order = async (database: DeviceDatabase, table: number, round: number, lin
   return () => sendRound(database, { table: cartTable(table), items });
 };
 
-export type TableAction = 'send' | 'switch' | 'cancelItem' | 'cancelTicket' | 'close';
+export type TableAction = 'send' | 'switch' | 'cancelItem' | 'cancelTicket' | 'close' | 'receive';
+
+const serverTicket = (id: number, table: number, isOpen: boolean) => ({
+  ...{ id: testId(19, id), tableId: testId(18, table), tableName: String(table), isOpen },
+  ...{ openedBy: STAFF_ID, openedAt: SOLD_AT, mergedInto: null, claim: null },
+});
+const serverItem = (ticket: number, round: number, line: CartLine) => {
+  const { line: _line, ...item } = orderedItem(ticket, round, 0, line);
+  return {
+    ...{ ...item, registerName: 'จุด 2', qtyMilli: line.qtyMilli, line: toTicketLine(line) },
+  };
+};
+
+/**
+ * คำตอบที่กระทบทุกอย่างพร้อมกัน: โต๊ะ 1 มีรอบจากเครื่องอื่นและถูกยกเลิกหนึ่งรายการ
+ * โต๊ะ 2 ถูกเปิดจากเครื่องอื่นก่อน และโต๊ะ 3 จ่ายที่เครื่องอื่นแล้ว
+ */
+const SERVER_CHANGES: TicketChanges = {
+  rev: 9,
+  isFull: false,
+  tickets: [serverTicket(1, 1, true), serverTicket(52, 2, true), serverTicket(3, 3, false)],
+  items: [
+    serverItem(1, 1, testCartLine(1)),
+    serverItem(1, 4, testCartLine(4)),
+    serverItem(52, 5, testCartLine(5)),
+  ],
+  cancels: [
+    {
+      ...{ id: testId(24, 1), itemId: itemId(1, 1), qtyMilli: 1000, reason: 'wrong_order' },
+      ...{ cancelledBy: STAFF_ID, cancelledAt: SOLD_AT },
+    },
+  ],
+  settlements: [],
+};
+
+/** โต๊ะ 3 สั่งแล้ว ทุกงานถึงเซิร์ฟเวอร์แล้วยกเว้นรอบที่สองของโต๊ะ 1 */
+async function prepareReceive(database: DeviceDatabase) {
+  await leaveTable(database, cartTable(2), await readCart(database));
+  await (await order(database, 3, 1, testCartLine(6)))();
+  await database.operations
+    .filter(({ opId }) => opId !== testId(21, 102))
+    .modify((operation) => {
+      delete operation.pendingSeq;
+      operation.result = { status: 'applied', errorCode: null };
+    });
+  const cursor = await readTicketCursor(database);
+  return () => applyTicketChanges(database, SERVER_CHANGES, cursor);
+}
 
 /**
  * จัดเครื่องให้เหมือนเดิมทุกครั้ง: บิลหน้าร้านถูกพัก โต๊ะ 1 สั่งแล้วสองรอบ โต๊ะ 2 กำลังเลือกรอบแรก
@@ -88,14 +136,16 @@ export async function prepareTableAction(
   action: TableAction,
   round: number,
 ): Promise<() => Promise<unknown>> {
-  const { tickets, ticketItems, ticketCancels, operations, state } = database;
-  for (const table of [tickets, ticketItems, ticketCancels, operations]) await table.clear();
-  await state.bulkDelete(['cartTable', 'heldBills', 'cartPayments']);
+  const { tickets, ticketItems, ticketCancels, ticketSettlements, operations, state } = database;
+  for (const table of [tickets, ticketItems, ticketCancels, ticketSettlements, operations])
+    await table.clear();
+  await state.bulkDelete(['cartTable', 'heldBills', 'cartPayments', 'ticketRev', 'ticketRecheck']);
   await saveCart(database, { ...EMPTY_CART, lines: [testCartLine(9)] });
   await (await order(database, 1, 1, testCartLine(1)))();
   await (await order(database, 1, 2, testCartLine(2)))();
   const send = await order(database, 2, 1, testCartLine(3));
   if (action === 'send') return send;
+  if (action === 'receive') return prepareReceive(database);
 
   const current = await readCart(database);
   const first = cartTable(1);
@@ -104,21 +154,21 @@ export async function prepareTableAction(
   }
   await leaveTable(database, cartTable(2), current);
   const { ticketId, tableName } = first;
-  const audit = { staffId: STAFF_ID, tableName, reason: 'wrong_order' as const };
-  if (action === 'cancelItem') {
-    const { name: itemName, unitName } = testCartLine(2);
-    const item = { itemName, unitName, qtyMilli: 1000, totalSatang: 1000 };
-    const operation = newItemCancel(ticketId, { ...audit, ...item });
-    const cancel = {
-      ...{ id: operation.opId, ticketId, itemId: itemId(1, 2), qtyMilli: 1000 },
-      ...{ reason: audit.reason, cancelledBy: STAFF_ID, cancelledAt: operation.occurredAt },
-    };
-    return () => cancelItem(database, cancel, operation);
-  }
-  if (action === 'cancelTicket') {
-    const total = { totalSatang: 3000 };
-    const operation = newTicketCancel(ticketId, { ...audit, ...total, itemCount: 2 });
-    return () => cancelTicket(database, ticketId, total, operation);
+  if (action === 'cancelItem' || action === 'cancelTicket') {
+    const isWholeTicket = action === 'cancelTicket';
+    const cancelled = isWholeTicket ? [1, 2] : [2];
+    const operation = newTicketCancel(ticketId, {
+      ...{ tableName, cancelledBy: STAFF_ID, reason: 'wrong_order', isWholeTicket },
+      totalSatang: isWholeTicket ? 3000 : 1000,
+      items: cancelled.map((n) => {
+        const { name, unitName, qtyMilli } = testCartLine(n);
+        return {
+          ...{ itemId: itemId(1, n), name, unitName },
+          qtyMilli: isWholeTicket ? qtyMilli : 1000,
+        };
+      }),
+    });
+    return () => cancelOrdered(database, operation);
   }
   const pay = cartTable(1, 'pay');
   const { cart } = await openTable(database, { table: pay, current: EMPTY_CART, hold: HOLD });

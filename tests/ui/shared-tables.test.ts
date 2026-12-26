@@ -1,0 +1,748 @@
+import {
+  calculateBill,
+  type OrderCreate,
+  orderCreateSchema,
+  ticketOrderSchema,
+  verifyBill,
+} from '@pos/core';
+import type { BrowserContext, Page } from 'playwright';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { describeTables } from '../../apps/web/src/table-test-data.ts';
+import { FakeApi, pairingCode } from './fake-api.ts';
+import { FakeTickets } from './fake-tickets.ts';
+import { expectAccessible, startWeb } from './web.ts';
+
+const PIN = '7316';
+/** เกณฑ์ของ R3 */
+const SEEN_WITHIN_MS = 5000;
+
+let web: Awaited<ReturnType<typeof startWeb>>;
+let tickets: FakeTickets;
+let open: Station[] = [];
+
+beforeAll(async () => {
+  web = await startWeb();
+});
+afterAll(() => web?.close());
+beforeEach(() => {
+  tickets = new FakeTickets();
+  open = [];
+});
+afterEach(async () => {
+  for (const { context, errors } of open) {
+    await context.close();
+    expect(errors).toEqual([]);
+  }
+});
+
+const staffId = (n: number) => `00000000-0000-4000-8000-00000000002${n}`;
+
+type StationOptions = { width?: number; registerCount?: number; tableCount?: number };
+
+/** เครื่องขายหนึ่งเครื่องของร้านเดียวกัน แต่ละเครื่องมีเบราว์เซอร์ เน็ต และฐานข้อมูลของตัวเอง */
+class Station {
+  readonly errors: Error[] = [];
+  readonly api: FakeApi;
+  readonly context: BrowserContext;
+  readonly page: Page;
+  private readonly staff: string;
+
+  private constructor(n: number, staff: string, context: BrowserContext, page: Page) {
+    this.staff = staff;
+    this.context = context;
+    this.page = page;
+    page.on('pageerror', (error) => this.errors.push(error));
+    this.api = new FakeApi();
+    this.api.tickets = tickets;
+    const [register] = this.api.registers;
+    if (!register) throw new Error('ไม่มีจุดคิดเงิน');
+    this.api.registers = [{ ...register, code: `0${n}`, name: `จุด ${n}` }];
+    this.api.staff.push({ id: staffId(n), name: staff, role: 'cashier', pin: PIN });
+    // รหัสเครื่องของ FakeApi เริ่มที่เลขเดียวกันทุกตัว
+    for (let skipped = 0; skipped < n * 10; skipped += 1) this.api.enrollDevice();
+    this.api.registers = [{ ...register, code: `0${n}`, name: `จุด ${n}` }];
+    this.api.me = { device: null, owner: null };
+  }
+
+  static async start(n: number, staff: string, options: StationOptions = {}): Promise<Station> {
+    const { width = 1280, registerCount = 2, tableCount = 6 } = options;
+    const context = await web.browser.newContext({
+      viewport: { width, height: 800 },
+      reducedMotion: 'reduce',
+    });
+    context.setDefaultTimeout(10_000);
+    const station = new Station(n, staff, context, await context.newPage());
+    open.push(station);
+    const { api, page } = station;
+    await api.attach(context);
+    await page.goto(web.origin);
+    await station.button('จับคู่เครื่องนี้กับร้าน').click();
+    await page.getByLabel('รหัสจับคู่ 8 หลัก', { exact: true }).fill(pairingCode);
+    await station.button('จับคู่เครื่อง').click();
+    await station.button(new RegExp(`^${staff}`)).waitFor();
+    await station.run('await skipOpenShift(database);');
+    api.shopData = await station.run(`
+      const shop = tables.withTables(shopData('vat', data.testId(1, 1), 0), ${tableCount});
+      const { registerId, branchId } = await sync.readShop(database).then(({ device }) => device);
+      const names = ['จุด 1', 'จุด 2'].slice(0, ${registerCount});
+      const [own] = shop.registers;
+      const [person] = shop.staff;
+      const others = names.filter((name) => name !== 'จุด ${n}');
+      return {
+        ...shop,
+        staff: [
+          { ...person, id: '${staffId(1)}', name: 'ฝน' },
+          { ...person, id: '${staffId(2)}', name: 'บอย' },
+        ],
+        registers: [
+          { ...own, id: registerId, branchId, name: 'จุด ${n}' },
+          ...others.map((name, index) => ({ ...own, id: data.testId(40, index), branchId, name })),
+        ],
+      };`);
+    await station.run('await sync.syncNow();');
+    await station.enter();
+    await station.board().waitFor();
+    return station;
+  }
+
+  /** ใช้ข้อความ เพราะ Vitest แปลงคำสั่ง import ในฟังก์ชันให้เบราว์เซอร์อ่านไม่ได้ */
+  run<T>(code: string): Promise<T> {
+    return this.page.evaluate(`(async () => {
+      const { deviceStore } = await import('/src/account/device-store.ts');
+      const sync = await import('/src/sync/index.ts');
+      const data = await import('/src/storage-test-data.ts');
+      const { shopData, skipOpenShift } = await import('/src/sale-test-data.ts');
+      const tables = await import('/src/table-test-data.ts');
+      const database = await deviceStore.database();
+      ${code}
+    })()`);
+  }
+
+  button = (name: string | RegExp) =>
+    this.page.getByRole('button', { name, exact: typeof name === 'string' });
+  board = () => this.page.getByRole('region', { name: 'โต๊ะ', exact: true });
+  card = (n: number, text = '') =>
+    this.board().getByRole('button', { name: new RegExp(`^โต๊ะ ${n}\\s*${text}`) });
+  detail = (n: number) => this.page.getByRole('region', { name: `โต๊ะ ${n}`, exact: true });
+  text = (text: string | RegExp) => this.page.getByText(text).filter({ visible: true }).first();
+  dialog = (name: string) => this.page.getByRole('dialog', { name });
+  /** ชุดทดสอบแตะเร็วกว่าคน การแตะที่เดิมทันทีหลังจอเปลี่ยนจึงถูกนับเป็นการแตะซ้ำ */
+  pauseTaps = () => this.page.waitForTimeout(500);
+  where = () =>
+    this.run<Awaited<ReturnType<typeof describeTables>>>('return tables.describeTables(database);');
+  pending = () => this.run<{ type: string }[]>('return sync.readPending(database, 100);');
+
+  async enter() {
+    await this.button(new RegExp(`^${this.staff}`)).click();
+    for (const digit of PIN) await this.button(digit).click();
+  }
+  async setOnline(online: boolean) {
+    this.api.online = online;
+    await this.context.setOffline(!online);
+  }
+  /** แตะโต๊ะแล้วใส่สินค้า แต่ยังไม่กดสั่ง */
+  async pick(n: number, ...names: string[]) {
+    await this.card(n).click();
+    const more = this.detail(n).getByRole('button', { name: /^สั่ง(เพิ่ม|ต่อ)$/ });
+    await this.text('กำลังสั่ง').or(more).first().waitFor();
+    if (await more.isVisible()) await more.click();
+    await this.text('กำลังสั่ง').waitFor();
+    await this.pauseTaps();
+    const products = this.page.getByRole('region', { name: 'สินค้า' });
+    for (const name of names) await products.getByRole('button', { name }).click();
+  }
+  async send(n: number) {
+    await this.button(new RegExp(`^สั่งเข้าโต๊ะ ${n}\\s*\\d`)).click();
+    await this.text(`สั่งเข้าโต๊ะ ${n} แล้ว`).waitFor();
+    await this.pauseTaps();
+  }
+  async order(n: number, ...names: string[]) {
+    await this.pick(n, ...names);
+    await this.send(n);
+  }
+  async askToPay(n: number, total: string) {
+    await this.card(n).click();
+    await this.detail(n)
+      .getByRole('button', { name: `คิดเงิน ${total}` })
+      .click();
+  }
+  async startPaying(n: number, total: string) {
+    await this.askToPay(n, total);
+    await this.button(`รับเงิน ${total}`).waitFor();
+    await this.pauseTaps();
+  }
+  async payCash(total: string) {
+    await this.button(`รับเงิน ${total}`).click();
+    await this.pauseTaps();
+    await this.button('พอดี').click();
+    await this.button('ปิดบิล').click();
+    await this.page.getByRole('region', { name: 'ปิดบิลแล้ว' }).waitFor();
+  }
+  /** ทุกบิลที่ปิดในเครื่องนี้ ส่งแล้วหรือยังก็ตาม */
+  async orders(): Promise<OrderCreate[]> {
+    const rows = await this.run<{ type: string; payload: unknown }[]>(
+      'return database.operations.toArray();',
+    );
+    return rows
+      .filter(({ type }) => type === 'order.create')
+      .map(({ payload }) => {
+        const order = orderCreateSchema.parse(payload);
+        expect(verifyBill(order)).toEqual([]);
+        return order;
+      });
+  }
+}
+
+const startTwo = (options?: StationOptions) =>
+  Promise.all([Station.start(1, 'ฝน', options), Station.start(2, 'บอย', options)]);
+
+describe('สองเครื่องที่มีเน็ต', () => {
+  it('สั่ง ยกเลิก เริ่มคิดเงิน และปิดบิลที่เครื่องหนึ่ง อีกเครื่องเห็นภายใน 5 วินาที', async () => {
+    const [first, second] = await startTwo();
+    const seen = async (what: string, wait: () => Promise<void>) => {
+      const from = Date.now();
+      await wait();
+      expect(Date.now() - from, what).toBeLessThan(SEEN_WITHIN_MS);
+    };
+    await first.order(5, 'โซดา', 'ปลาเส้น');
+    await seen('สั่ง', () => second.card(5, 'มีลูกค้า\\s*22.00').waitFor());
+    await second.order(5, 'โซดา');
+    await seen('สั่งเพิ่ม', () => first.card(5, 'มีลูกค้า\\s*34.00').waitFor());
+
+    await first.card(5).click();
+    const round = first.detail(5).getByRole('region', { name: 'รอบที่ 2' });
+    await round.getByText(/บอย ที่ จุด 2/).waitFor();
+    await first.button('ยกเลิก โซดา รอบที่ 2').click();
+    await first.page.getByRole('dialog').getByText('สั่งผิด').click();
+    await first.button('ยืนยันยกเลิกรายการ').click();
+    await seen('ยกเลิก', () => second.card(5, 'มีลูกค้า\\s*22.00').waitFor());
+
+    await first.pauseTaps();
+    await first.startPaying(5, '22.00');
+    await seen('เริ่มคิดเงิน', () => second.card(5, 'กำลังคิดเงิน\\s*22.00\\s*ที่ จุด 1').waitFor());
+    await first.payCash('22.00');
+    await seen('ปิดบิล', () => second.card(5, 'ว่าง').waitFor());
+
+    const [bill] = await first.orders();
+    expect(bill?.ticketItems).toHaveLength(2);
+    expect(tickets.left('5')).toEqual([]);
+    // แถวของโต๊ะที่จ่ายแล้วถูกลบออกจากทั้งสองเครื่อง
+    for (const station of [first, second]) {
+      await expect
+        .poll(() =>
+          station.run(`return Promise.all([
+            database.tickets.count(), database.ticketItems.count(),
+            database.ticketCancels.count(), database.ticketSettlements.count()]);`),
+        )
+        .toEqual([0, 0, 0, 0]);
+    }
+  });
+
+  it('แตะโต๊ะว่างเดียวกันแล้วสั่งพร้อมกัน ได้บิลเดียวที่มีรายการของทั้งสองเครื่อง', async () => {
+    const [first, second] = await startTwo();
+    await first.pick(3, 'โซดา');
+    await second.pick(3, 'ปลาเส้น');
+    await Promise.all([first.send(3), second.send(3)]);
+    for (const station of [first, second]) {
+      await station.card(3, 'มีลูกค้า\\s*22.00').waitFor();
+      expect(
+        await station
+          .board()
+          .getByRole('button', { name: /^โต๊ะ 3/ })
+          .count(),
+      ).toBe(1);
+    }
+    await second.startPaying(3, '22.00');
+    await second.payCash('22.00');
+    await first.card(3, 'ว่าง').waitFor();
+    expect(tickets.left('3')).toEqual([]);
+  });
+
+  it('สั่งสลับกันหลายรอบ ทุกเครื่องได้รายการครบ ไม่ซ้ำ และยอดเท่ากัน', async () => {
+    const [first, second] = await startTwo();
+    for (let round = 0; round < 5; round += 1) {
+      await Promise.all([first.order(2, 'โซดา'), second.order(2, 'ปลาเส้น')]);
+    }
+    const lines = [
+      { unitPriceSatang: 1200, qtyMilli: 5000 },
+      { unitPriceSatang: 1000, qtyMilli: 5000 },
+    ].map(
+      (line) => ({ ...line, sellBy: 'piece', modifiersSatang: 0, taxCategory: 'vat' }) as const,
+    );
+    const { totalSatang } = calculateBill({ lines, vatRateBp: 700 });
+    const total = (totalSatang / 100).toFixed(2);
+    for (const station of [first, second]) {
+      await station.card(2, `มีลูกค้า\\s*${total}`).waitFor();
+      const { tickets: rows } = await station.where();
+      expect(rows[0]?.items.toSorted()).toEqual([
+        ...Array.from({ length: 5 }, () => 'ปลาเส้น 1'),
+        ...Array.from({ length: 5 }, () => 'โซดา 1'),
+      ]);
+    }
+  }, 60_000);
+
+  it('กดคิดเงินพร้อมกัน เข้าได้เครื่องเดียว อีกเครื่องเห็นว่าใครคิดเงินที่จุดไหน', async () => {
+    const [first, second] = await startTwo();
+    await first.order(5, 'โซดา');
+    await second.card(5, 'มีลูกค้า').waitFor();
+    await Promise.all([first.askToPay(5, '12.00'), second.askToPay(5, '12.00')]);
+    const paying = (station: Station) => station.button('รับเงิน 12.00');
+    const blocked = (station: Station) => station.text(/^กำลังคิดเงินที่ จุด/);
+    await Promise.all(
+      [first, second].map((station) => paying(station).or(blocked(station)).first().waitFor()),
+    );
+    const counts = await Promise.all([first, second].map((station) => paying(station).count()));
+    expect(counts.toSorted()).toEqual([0, 1]);
+    const [winner, loser] = counts[0] === 1 ? [first, second] : [second, first];
+    const name = winner === first ? ['ฝน', 'จุด 1'] : ['บอย', 'จุด 2'];
+    await loser.text(`กำลังคิดเงินที่ ${name[1]}`).waitFor();
+    await loser
+      .detail(5)
+      .getByText(name[0] ?? '', { exact: true })
+      .waitFor();
+    expect(await loser.button('สั่งเพิ่ม').count()).toBe(0);
+    expect(await loser.button('ยกเลิกทั้งโต๊ะ').count()).toBe(0);
+    // กดออกแล้วอีกเครื่องคิดเงินต่อได้
+    await winner.pauseTaps();
+    await winner.button('หน้าโต๊ะ').click();
+    await loser.button('คิดเงิน 12.00').click();
+    await paying(loser).waitFor();
+    await loser.pauseTaps();
+    await loser.payCash('12.00');
+    await winner.card(5, 'ว่าง').waitFor();
+  });
+
+  it('คิดเงินแทน เครื่องเดิมหยุดและบอกก่อนรับเงิน', async () => {
+    const [first, second] = await startTwo();
+    await first.order(5, 'โซดา');
+    await first.startPaying(5, '12.00');
+    await second.card(5, 'กำลังคิดเงิน').click();
+    await second.button('คิดเงินที่เครื่องนี้แทน').click();
+    await second.button('รับเงิน 12.00').waitFor();
+    await first.dialog('จุด 2 คิดเงินแทนแล้ว').waitFor();
+    await first.dialog('จุด 2 คิดเงินแทนแล้ว').getByRole('button', { name: 'กลับไปที่โต๊ะ' }).click();
+    await first.card(5, 'กำลังคิดเงิน\\s*12.00\\s*ที่ จุด 2').waitFor();
+    await second.pauseTaps();
+    await second.payCash('12.00');
+    await first.card(5, 'ว่าง').waitFor();
+    expect(tickets.claims).toEqual(['5 จุด 1', '5 จุด 2']);
+  });
+
+  it('รายการเปลี่ยนระหว่างคิดเงิน จอหยุดก่อนรับเงิน แล้วคิดเงินใหม่ได้ครบ', async () => {
+    const [first, second] = await startTwo();
+    await first.order(5, 'โซดา');
+    await second.card(5, 'มีลูกค้า').waitFor();
+    // เลือกค้างไว้ก่อนโต๊ะถูกจอง จึงกดสั่งได้ระหว่างอีกเครื่องคิดเงิน
+    await second.pick(5, 'ปลาเส้น');
+    await first.startPaying(5, '12.00');
+    await second.send(5);
+    const changed = first.dialog('รายการของโต๊ะ 5 เปลี่ยน');
+    await changed.getByRole('button', { name: 'กลับไปที่โต๊ะ' }).click();
+    await first.pauseTaps();
+    await first.startPaying(5, '22.00');
+    await first.payCash('22.00');
+    await second.card(5, 'ว่าง').waitFor();
+  });
+
+  it('รับเงินบางส่วนแล้วรายการเพิ่ม ปิดบิลเดิมได้ รายการใหม่ยังค้างที่โต๊ะ', async () => {
+    const [first, second] = await startTwo();
+    await first.order(5, 'โซดา');
+    await second.card(5, 'มีลูกค้า').waitFor();
+    await second.pick(5, 'ปลาเส้น');
+    await first.startPaying(5, '12.00');
+    await first.button('รับเงิน 12.00').click();
+    await first.pauseTaps();
+    await first.button('5').click();
+    await first.button('รับ 5.00').click();
+    await first.page.getByRole('list', { name: 'ยอดที่รับแล้ว' }).getByRole('listitem').waitFor();
+    await second.send(5);
+    await first.text('รายการที่เพิ่มยังค้างอยู่ที่โต๊ะ').waitFor();
+    await first.pauseTaps();
+    await first.button('พอดี').click();
+    await first.button('ปิดบิล').click();
+    await first.page.getByRole('region', { name: 'ปิดบิลแล้ว' }).waitFor();
+    expect((await first.orders())[0]).toMatchObject({ totalSatang: 1200 });
+    await first.button('กลับไปหน้าโต๊ะ').click();
+    for (const station of [first, second]) await station.card(5, 'มีลูกค้า\\s*10.00').waitFor();
+    expect(tickets.left('5')).toEqual(['ปลาเส้น 1']);
+  });
+
+  it('ร้านเห็นโต๊ะเดิมครบเมื่อจับคู่เครื่องใหม่', async () => {
+    const first = await Station.start(1, 'ฝน');
+    await first.order(5, 'โซดา', 'ปลาเส้น');
+    await first.order(1, 'โซดา');
+    await expect.poll(() => tickets.left('1')).toEqual(['โซดา 1']);
+    const fresh = await Station.start(2, 'บอย');
+    await fresh.card(5, 'มีลูกค้า\\s*22.00').waitFor();
+    await fresh.card(1, 'มีลูกค้า\\s*12.00').waitFor();
+  });
+});
+
+describe('คำขอหรือคำตอบมาช้า', () => {
+  it('คำตอบของการส่งหายแล้วเครื่องอื่นจ่าย รายการที่จ่ายแล้วไม่ค้างและไม่ถูกเก็บเงินซ้ำ', async () => {
+    const [first, second] = await startTwo();
+    let isLost = true;
+    first.api.beforePushReply = async () => !isLost;
+    await first.order(5, 'โซดา');
+    await second.card(5, 'มีลูกค้า\\s*12.00').waitFor();
+    await second.startPaying(5, '12.00');
+    await second.payCash('12.00');
+    await expect.poll(() => tickets.left('5')).toEqual([]);
+    // ถามโต๊ะอย่างน้อยหนึ่งรอบระหว่างที่ยังไม่รู้ว่าเซิร์ฟเวอร์รับแล้ว
+    await first.page.waitForTimeout(4000);
+    expect((await first.pending()).map(({ type }) => type)).toEqual(['ticket.order']);
+    // สั่งเพิ่มในโต๊ะเดิมก่อนรู้ว่ารอบแรกจ่ายแล้ว
+    await first.order(5, 'ปลาเส้น');
+    isLost = false;
+    await expect.poll(async () => (await first.pending()).length, { timeout: 30_000 }).toBe(0);
+    await first.card(5, 'มีลูกค้า\\s*10.00').waitFor();
+    await second.button('กลับไปหน้าโต๊ะ').click();
+    await second.card(5, 'มีลูกค้า\\s*10.00').waitFor();
+    await first.startPaying(5, '10.00');
+    await first.payCash('10.00');
+    await second.card(5, 'ว่าง').waitFor();
+    expect(tickets.left('5')).toEqual([]);
+  }, 60_000);
+
+  it('คำขอถามโต๊ะค้างจนรอบใหม่ถูกจ่ายที่เครื่องอื่น โต๊ะกลับมาว่างเอง', async () => {
+    const [first, second] = await startTwo();
+    let isHolding = false;
+    let release = () => {};
+    await first.context.route('**/v1/tickets?*', async (route) => {
+      if (isHolding) {
+        isHolding = false;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      await route.fallback();
+    });
+    await first.pick(5, 'โซดา');
+    isHolding = true;
+    // หน้าสั่งถามทุก 30 วินาที
+    await expect.poll(() => isHolding, { timeout: 40_000 }).toBe(false);
+    await first.send(5);
+    await second.card(5, 'มีลูกค้า').waitFor();
+    await second.startPaying(5, '12.00');
+    await second.payCash('12.00');
+    await expect.poll(() => tickets.left('5')).toEqual([]);
+    release();
+    await first.card(5, 'ว่าง').waitFor();
+    expect((await first.where()).tickets).toEqual([]);
+  }, 90_000);
+
+  it('บิลก่อนหน้าของโต๊ะยังไม่ถึงเซิร์ฟเวอร์ ต้องถามก่อนคิดเงินรอบใหม่', async () => {
+    const [first, second] = await startTwo();
+    await first.order(5, 'โซดา');
+    await second.card(5, 'มีลูกค้า').waitFor();
+    await second.pick(5, 'ปลาเส้น');
+    await first.startPaying(5, '12.00');
+    let isBlocked = true;
+    await first.context.route('**/v1/sync/push', (route) =>
+      isBlocked ? route.abort('connectionreset') : route.fallback(),
+    );
+    await first.payCash('12.00');
+    await first.button('กลับไปหน้าโต๊ะ').click();
+    await second.send(5);
+    await first.card(5, 'มีลูกค้า\\s*10.00').waitFor();
+    await first.askToPay(5, '10.00');
+    await first.button('ถามแล้ว คิดเงินต่อ').waitFor();
+    isBlocked = false;
+    await expect.poll(async () => (await first.pending()).length, { timeout: 30_000 }).toBe(0);
+    await first.button('กลับไปที่โต๊ะ').click();
+    await first.pauseTaps();
+    await first.button('คิดเงิน 10.00').click();
+    await first.button('รับเงิน 10.00').waitFor();
+    await second.card(5, 'กำลังคิดเงิน').waitFor();
+  }, 60_000);
+
+  it('เลือกค้างไว้แล้วกลับหน้าโต๊ะ ขณะเครื่องอื่นเปิดโต๊ะเดียวกัน เห็นเป็นโต๊ะเดียว', async () => {
+    const [first, second] = await startTwo();
+    await first.pick(3, 'โซดา');
+    await second.order(3, 'ปลาเส้น');
+    await first.run('await sync.pollTicketsNow();');
+    await first.button('หน้าโต๊ะ').click();
+    await first.card(3).waitFor();
+    expect(await first.card(3).count()).toBe(1);
+    expect((await first.where()).tickets).toEqual([
+      { table: '3', draft: ['โซดา 1'], items: ['ปลาเส้น 1'] },
+    ]);
+  });
+
+  it('รอบที่เลือกค้างไว้ย้ายไปบิลใหม่ของโต๊ะ เมื่อบิลเดิมจ่ายที่เครื่องอื่นแล้ว', async () => {
+    const [first, second] = await startTwo();
+    await second.order(3, 'ปลาเส้น');
+    await first.card(3, 'มีลูกค้า').waitFor();
+    await first.pick(3, 'โซดา');
+    await first.button('หน้าโต๊ะ').click();
+    await second.startPaying(3, '10.00');
+    await second.payCash('10.00');
+    const draft = ['โซดา 1'];
+    const tables = async () => (await first.where()).tickets;
+    await expect.poll(tables, { timeout: 10_000 }).toEqual([{ table: '3', draft, items: [] }]);
+    await second.button('กลับไปหน้าโต๊ะ').click();
+    await second.order(3, 'ปลาเส้น');
+    await expect
+      .poll(tables, { timeout: 10_000 })
+      .toEqual([{ table: '3', draft, items: ['ปลาเส้น 1'] }]);
+    await first.card(3).click();
+    await first.button('สั่งต่อ').click();
+    await first.pauseTaps();
+    await first.send(3);
+    await second.card(3, 'มีลูกค้า\\s*22.00').waitFor();
+  });
+});
+
+describe('เน็ตหลุด', () => {
+  it('จองแล้วเน็ตหลุด รับเงินและปิดบิลได้เลย แล้วส่งเองเมื่อเน็ตกลับมา', async () => {
+    const [first, second] = await startTwo();
+    await first.order(5, 'โซดา');
+    await first.startPaying(5, '12.00');
+    await first.setOnline(false);
+    const from = Date.now();
+    await first.payCash('12.00');
+    expect(Date.now() - from).toBeLessThan(5000);
+    await second.card(5, 'กำลังคิดเงิน').waitFor();
+    await first.setOnline(true);
+    await second.card(5, 'ว่าง').waitFor();
+    expect(tickets.left('5')).toEqual([]);
+    // ห้ามเลิกจองก่อนบิลถึงเซิร์ฟเวอร์
+    expect(tickets.claims).toEqual(['5 จุด 1']);
+  });
+
+  it('สั่งได้ บอกเวลาของข้อมูลและรอบที่รอส่ง เน็ตกลับมาแล้วถึงทุกเครื่องเอง', async () => {
+    const [first, second] = await startTwo();
+    await second.order(5, 'โซดา');
+    await first.card(5, 'มีลูกค้า\\s*12.00').waitFor();
+    await first.setOnline(false);
+    await first.text(/ไม่มีเน็ต โต๊ะของเครื่องอื่นเป็นข้อมูลเมื่อ .*\d\d:\d\d/).waitFor();
+    await first.order(5, 'ปลาเส้น');
+    await first.order(1, 'โซดา');
+    await first.card(5).click();
+    await first
+      .detail(5)
+      .getByRole('region', { name: 'รอบที่ 2' })
+      .getByText('รอส่ง', { exact: true })
+      .waitFor();
+    expect(tickets.left('5')).toEqual(['โซดา 1']);
+    await first.setOnline(true);
+    await second.card(5, 'มีลูกค้า\\s*22.00').waitFor();
+    await second.card(1, 'มีลูกค้า\\s*12.00').waitFor();
+    await first.text(/ไม่มีเน็ต โต๊ะของเครื่องอื่น/).waitFor({ state: 'hidden' });
+    expect(await first.page.getByText('รอส่ง', { exact: true }).count()).toBe(0);
+  });
+
+  it('คิดเงินโดยไม่ได้จองต้องยืนยันคำเตือนก่อน', async () => {
+    const [first] = await startTwo();
+    await first.order(5, 'โซดา');
+    await expect.poll(() => tickets.left('5')).toEqual(['โซดา 1']);
+    await first.setOnline(false);
+    const from = Date.now();
+    await first.askToPay(5, '12.00');
+    await first.page.getByRole('heading', { name: 'คิดเงินโดยไม่มีเน็ต' }).waitFor();
+    expect(Date.now() - from).toBeLessThan(4500);
+    await first.button('กลับไปที่โต๊ะ').click();
+    await first.pauseTaps();
+    await first.button('คิดเงิน 12.00').click();
+    await first.pauseTaps();
+    await first.button('ถามแล้ว คิดเงินต่อ').click();
+    await first.button('รับเงิน 12.00').waitFor();
+    await first.pauseTaps();
+    await first.payCash('12.00');
+    expect(await first.orders()).toHaveLength(1);
+  });
+
+  it('เน็ตหลุดขณะเครื่องอื่นคิดเงินอยู่ ยังสั่งได้แต่บอกให้ถามก่อน', async () => {
+    const [first, second] = await startTwo();
+    await first.order(5, 'โซดา');
+    await second.card(5, 'มีลูกค้า').waitFor();
+    await second.startPaying(5, '12.00');
+    await first.card(5, 'กำลังคิดเงิน').click();
+    await first.text('กำลังคิดเงินที่ จุด 2').waitFor();
+    await first.setOnline(false);
+    await first.text('ข้อมูลล่าสุดคือ จุด 2 กำลังคิดเงินโต๊ะนี้').waitFor();
+    await first.pauseTaps();
+    await first.button('สั่งเพิ่ม').click();
+    await first.text('กำลังสั่ง').waitFor();
+  });
+
+  it('เซิร์ฟเวอร์ไม่ว่างถือเหมือนไม่มีเน็ต และตอบเกิน 3 วินาทีแล้วการจองที่ได้ช้าถูกเลิกเอง', async () => {
+    const [first, second] = await startTwo();
+    await first.order(5, 'โซดา');
+    await second.card(5, 'มีลูกค้า').waitFor();
+    const { promise: until, resolve: answer } = Promise.withResolvers<void>();
+    first.api.slowReply = { to: 'POST /v1/tickets/', until };
+    await first.askToPay(5, '12.00');
+    await first.button('ถามแล้ว คิดเงินต่อ').waitFor();
+    await first.button('กลับไปที่โต๊ะ').click();
+    answer();
+    first.api.slowReply = null;
+    await expect.poll(() => tickets.claims, { timeout: 8000 }).toEqual(['5 จุด 1', '5 เลิก']);
+    await second.startPaying(5, '12.00');
+  });
+
+  it('ร้านที่มีจุดเดียวไม่ต้องยืนยัน และไม่เห็นข้อความเรื่องเครื่องอื่น', async () => {
+    const only = await Station.start(1, 'ฝน', { registerCount: 1 });
+    await only.setOnline(false);
+    await only.order(5, 'โซดา');
+    await only.startPaying(5, '12.00');
+    await only.payCash('12.00');
+    await only.button('กลับไปหน้าโต๊ะ').click();
+    await only.card(5, 'ว่าง').waitFor();
+    expect(await only.page.getByText(/เครื่องอื่น|รอส่ง$/).count()).toBe(0);
+  });
+});
+
+it('คำตอบเก่าที่มาทีหลังไม่ทำให้โต๊ะที่ปิดบิลแล้วเปิดกลับมา', async () => {
+  const [first] = await startTwo();
+  await first.order(5, 'โซดา');
+  await first.startPaying(5, '12.00');
+  const { promise: until, resolve: answer } = Promise.withResolvers<void>();
+  first.api.slowReply = { to: 'GET /v1/tickets', until };
+  const polls = tickets.polls;
+  await expect.poll(() => tickets.polls, { timeout: 8000 }).toBeGreaterThan(polls);
+  await first.payCash('12.00');
+  await first.button('กลับไปหน้าโต๊ะ').click();
+  await first.card(5, 'ว่าง').waitFor();
+  answer();
+  first.api.slowReply = null;
+  for (let check = 0; check < 10; check += 1) {
+    expect(await first.card(5, 'ว่าง').count()).toBe(1);
+    await first.page.waitForTimeout(100);
+  }
+});
+
+it('ปิดจอแล้วหยุดถาม หน้าอื่นถามห่างขึ้น ร้านที่ไม่ใช้โต๊ะไม่ถามเลย', async () => {
+  const station = await Station.start(1, 'ฝน');
+  const pollsIn = async (ms: number) => {
+    const before = tickets.polls;
+    await station.page.waitForTimeout(ms);
+    return tickets.polls - before;
+  };
+  expect(await pollsIn(7000)).toBeGreaterThanOrEqual(2);
+  await station.page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'บิล', exact: true })
+    .click();
+  await station.page.waitForTimeout(3500);
+  expect(await pollsIn(7000)).toBe(0);
+  await station.page.getByRole('navigation').getByRole('button', { name: 'ขาย' }).click();
+  await station.board().waitFor();
+  await station.page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+  });
+  await station.page.waitForTimeout(500);
+  expect(await pollsIn(7000)).toBe(0);
+}, 60_000);
+
+it('โต๊ะที่เปิดค้างก่อนอัปเดตแอปขึ้นเซิร์ฟเวอร์เองครั้งเดียว เฉพาะจำนวนที่เหลือ', async () => {
+  const station = await Station.start(1, 'ฝน');
+  await station.setOnline(false);
+  await station.order(5, 'โซดา', 'โซดา', 'ปลาเส้น');
+  await station.order(5, 'โซดา');
+  await station.card(5).click();
+  await station.button('ยกเลิก โซดา รอบที่ 1').click();
+  await station.page.getByRole('dialog').getByText('สั่งผิด').click();
+  await station.button('ยืนยันยกเลิกรายการ').click();
+  await station.card(5, 'มีลูกค้า\\s*34.00').waitFor();
+  // ย้อนฐานเป็นโครงรุ่น 4 ที่ยังไม่มีงานของโต๊ะ เหมือนเครื่องที่ใช้แอปรุ่นก่อน
+  await station.run(`
+    const rows = {};
+    for (const table of database.tables) rows[table.name] = await table.toArray();
+    const isTicket = ({ type }) => type.startsWith('ticket.');
+    rows.operations = rows.operations.filter((row) => !isTicket(row));
+    rows.ticketItems = rows.ticketItems.map(({ line: { trackStock, ...line }, ...row }) => ({ ...row, line }));
+    delete rows.ticketSettlements;
+    const { name } = database;
+    const schema = Object.fromEntries(database.tables.map(({ name, schema }) => [name, schema]));
+    database.close();
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.deleteDatabase(name);
+      request.onsuccess = resolve;
+      request.onerror = reject;
+    });
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open(name, 40);
+      request.onerror = reject;
+      request.onupgradeneeded = () => {
+        for (const [table, values] of Object.entries(rows)) {
+          const { primKey, indexes } = schema[table];
+          const store = request.result.createObjectStore(table, { keyPath: primKey.keyPath });
+          for (const index of indexes) {
+            if (index.name === '[type+pendingSeq]') continue;
+            store.createIndex(index.name, index.keyPath, { unique: index.unique });
+          }
+          for (const value of values) store.put(value);
+        }
+      };
+      request.onsuccess = () => {
+        request.result.close();
+        resolve();
+      };
+    });`);
+  await station.setOnline(true);
+  await station.page.reload();
+  await station.enter();
+  await station.card(5, 'มีลูกค้า\\s*34.00').waitFor();
+  await expect.poll(() => tickets.left('5').toSorted()).toEqual(['ปลาเส้น 1', 'โซดา 1', 'โซดา 1']);
+  const sent = [...station.api.received.values()].filter(({ type }) => type === 'ticket.order');
+  expect(sent.map(({ payload }) => ticketOrderSchema.parse(payload).items.length)).toEqual([2, 1]);
+  await station.page.reload();
+  await station.enter();
+  await station.card(5, 'มีลูกค้า\\s*34.00').waitFor();
+  expect(await station.pending()).toEqual([]);
+  expect(tickets.items.size).toBe(3);
+  await station.startPaying(5, '34.00');
+  await station.payCash('34.00');
+  await expect.poll(() => tickets.left('5')).toEqual([]);
+}, 60_000);
+
+it('หน้าใหม่ไม่ล้นจอและเข้าถึงได้ ทั้งตัวหนังสือปกติและใหญ่', async () => {
+  const [first, second] = await startTwo();
+  /** จอ 360, 600 และ 1280 px */
+  const everySize = async (name: string) => {
+    const { page } = first;
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [360, 600, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const size of ['large', '']) {
+        await page.evaluate((value) => {
+          if (value) document.documentElement.dataset.textSize = value;
+          else delete document.documentElement.dataset.textSize;
+        }, size);
+        await expectAccessible(page);
+        const file = `test-results/ui/shared-tables-${name}-${width}${size && '-large'}.png`;
+        await page.screenshot({ path: file });
+      }
+    }
+  };
+  await first.order(5, 'โซดา', 'ปลาเส้น');
+  await first.order(1, 'โซดา');
+  await second.order(5, 'โซดา');
+  await second.startPaying(1, '12.00');
+  await first.card(1, 'กำลังคิดเงิน').waitFor();
+  await everySize('board');
+  await first.card(1).click();
+  await first.text('กำลังคิดเงินที่ จุด 2').waitFor();
+  await everySize('claimed');
+  await first.button('คิดเงินที่เครื่องนี้แทน').click();
+  await first.button('รับเงิน 12.00').waitFor();
+  await second.dialog('จุด 1 คิดเงินแทนแล้ว').waitFor();
+  await second.dialog('จุด 1 คิดเงินแทนแล้ว').getByRole('button', { name: 'กลับไปที่โต๊ะ' }).click();
+  await second.pauseTaps();
+  await second.card(1).click();
+  await second.button('คิดเงินที่เครื่องนี้แทน').click();
+  await first.dialog('จุด 2 คิดเงินแทนแล้ว').waitFor();
+  await everySize('taken');
+  await first.dialog('จุด 2 คิดเงินแทนแล้ว').getByRole('button', { name: 'กลับไปที่โต๊ะ' }).click();
+  await first.setOnline(false);
+  await first.pauseTaps();
+  await first.order(5, 'โซดา');
+  await first.text(/ไม่มีเน็ต โต๊ะของเครื่องอื่น/).waitFor();
+  await everySize('offline');
+  await first.card(5).click();
+  await everySize('waiting');
+  await first.button(/^คิดเงิน/).click();
+  await first.button('ถามแล้ว คิดเงินต่อ').waitFor();
+  await everySize('unchecked');
+}, 120_000);

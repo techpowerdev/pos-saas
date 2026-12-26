@@ -61,6 +61,7 @@ import type { BrowserContext, Route } from 'playwright';
 import { FakeLegal } from './fake-legal.ts';
 import { FakeMembership } from './fake-membership.ts';
 import { FakeRecovery } from './fake-recovery.ts';
+import { type FakeStation, FakeTickets } from './fake-tickets.ts';
 import { salesExport } from './sales-export.ts';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -153,6 +154,8 @@ export class FakeApi {
   readonly membership = new FakeMembership(id(90), () => this.shopName);
   readonly legal = new FakeLegal();
   readonly recovery = new FakeRecovery(smsCode);
+  /** ให้หลายเครื่องใช้ตัวเดียวกันได้ */
+  tickets = new FakeTickets();
   auditLogs: AuditLog[] = [];
   /** ตัวกรองของคำขอประวัติล่าสุด */
   auditQuery: Record<string, string> = {};
@@ -182,8 +185,9 @@ export class FakeApi {
     if (url.pathname.startsWith('/v1/sync/')) {
       this.syncCalls.push(path);
       if (!this.overrides.has(path)) return this.answerSync(route, path, url.searchParams);
-      // แอปถามเองทุกนาทีเหมือนการซิงก์
-    } else if (path !== 'GET /v1/recoveries/current') this.calls.push(path);
+      // แอปถามเองเป็นรอบเหมือนการซิงก์
+    } else if (url.pathname.startsWith('/v1/tickets')) this.syncCalls.push(path);
+    else if (path !== 'GET /v1/recoveries/current') this.calls.push(path);
     const { status = 200, json } =
       this.overrides.get(path) ??
       (await this.handle({
@@ -222,7 +226,12 @@ export class FakeApi {
       if (refused) return reply(refused);
       const results = body.operations.map((operation): PushResponse['results'][number] => {
         const isDuplicate = this.received.has(operation.opId);
-        if (!isDuplicate) this.receive(operation);
+        if (!isDuplicate) {
+          this.receive(operation);
+          if (device.status === 'active' && !isPrevious) {
+            this.tickets.receive(operation, this.station(device.deviceId));
+          }
+        }
         if (isDuplicate) return { opId: operation.opId, status: 'duplicate', errorCode: null };
         return device.status === 'revoked' || isPrevious
           ? { opId: operation.opId, status: 'quarantined', errorCode: 'device_revoked' }
@@ -274,6 +283,14 @@ export class FakeApi {
       diningTables: changed(this.shopData.diningTables),
     };
     return reply({ json: page });
+  }
+
+  private station(deviceId: string): FakeStation {
+    return {
+      deviceId,
+      registerName: this.registers.find(({ device }) => device?.id === deviceId)?.name ?? '',
+      staffName: (id) => this.staff.find((person) => person.id === id)?.name ?? '',
+    };
   }
 
   private createTaxProfile(input: unknown): void {
@@ -857,6 +874,14 @@ export class FakeApi {
     }
     const recoveryReply = this.handleRecovery({ path, query, body });
     if (recoveryReply) return recoveryReply;
+    const { device } = this.me;
+    if (path.includes(' /v1/tickets')) {
+      if (device?.status !== 'active') {
+        return FakeApi.refuse(401, 'device_revoked', 'เครื่องนี้ถูกถอดออกจากร้านแล้ว');
+      }
+      const ticketReply = this.tickets.handle(path, query, body, this.station(device.deviceId));
+      if (ticketReply) return ticketReply;
+    }
     const stockReply = this.handleStock({ path, query, body });
     if (stockReply) return stockReply;
     if (!this.me.owner) return FakeApi.refuse(401, 'owner_required', 'กรุณาเข้าใช้ใหม่');

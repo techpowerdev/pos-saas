@@ -1,8 +1,8 @@
 import {
-  auditAppendSchema,
   calculateBill,
   type OrderCreate,
   orderCreateSchema,
+  ticketCancelSchema,
   verifyBill,
 } from '@pos/core';
 import type { BrowserContext, Page } from 'playwright';
@@ -77,6 +77,11 @@ const where = () =>
   run<Awaited<ReturnType<typeof describeTables>>>('return tables.describeTables(database);');
 type Pending = { type: string; entityId: string; occurredAt: string; payload: unknown };
 const pending = () => run<Pending[]>('return sync.readPending(database, 100);');
+/** งานของโต๊ะที่รอส่ง ไม่รวมรอบที่สั่ง */
+const cancels = async () =>
+  (await pending())
+    .filter(({ type }) => type === 'ticket.cancel')
+    .map(({ payload }) => ticketCancelSchema.parse(payload));
 const orders = async (): Promise<OrderCreate[]> =>
   (await pending())
     .filter(({ type }) => type === 'order.create')
@@ -175,7 +180,10 @@ describe.each([true, false])('ขายที่โต๊ะ (มีเน็ต
     await orderMore(5, 'นมกล่องจืด', 'โซดา');
     await send(5);
     await card(5, 'มีลูกค้า\\s*59.50').waitFor();
-    expect(await where()).toMatchObject({ cart: [], at: null, sent: [] });
+    expect(await where()).toMatchObject({
+      ...{ cart: [], at: null },
+      sent: ['ticket.order', 'ticket.order', 'ticket.order'],
+    });
 
     await startPaying(5, '59.50');
     await payCash('59.50');
@@ -298,18 +306,13 @@ describe('ยกเลิก', () => {
     await confirm.dblclick();
     await notice('ยกเลิกรายการแล้ว').waitFor();
     await card(5, 'มีลูกค้า\\s*22.00').waitFor();
-    const [operation, ...others] = await pending();
-    expect(others).toEqual([]);
-    expect(auditAppendSchema.parse(operation?.payload)).toEqual({
-      action: 'ticket.cancel_item',
-      staffId: CASHIER_ID,
-      tableName: '5',
-      reason: 'out_of_stock',
-      itemName: 'โซดา',
-      unitName: 'ชิ้น',
-      qtyMilli: 2000,
-      totalSatang: 2400,
-    });
+    expect(await cancels()).toEqual([
+      {
+        ...{ tableName: '5', cancelledBy: CASHIER_ID, reason: 'out_of_stock' },
+        ...{ totalSatang: 2400, isWholeTicket: false },
+        items: [expect.objectContaining({ name: 'โซดา', unitName: 'ชิ้น', qtyMilli: 2000 })],
+      },
+    ]);
   });
 
   it('ยกเลิกทั้งโต๊ะแล้วโต๊ะว่าง และประวัติบอกยอด', async () => {
@@ -320,15 +323,16 @@ describe('ยกเลิก', () => {
     await dialogs().getByText('ลูกค้าเปลี่ยนใจ').click();
     await button('ยืนยันยกเลิกทั้งโต๊ะ').dblclick();
     await card(5, 'ว่าง').waitFor();
-    const operations = await pending();
-    expect(operations).toHaveLength(1);
-    expect(auditAppendSchema.parse(operations[0]?.payload)).toMatchObject({
-      action: 'ticket.cancel',
-      staffId: CASHIER_ID,
-      tableName: '5',
-      reason: 'changed_mind',
-      totalSatang: 2200,
-    });
+    expect(await cancels()).toMatchObject([
+      {
+        ...{ tableName: '5', cancelledBy: CASHIER_ID, reason: 'changed_mind' },
+        ...{ totalSatang: 2200, isWholeTicket: true },
+        items: [
+          { name: 'โซดา', qtyMilli: 1000 },
+          { name: 'ปลาเส้น', qtyMilli: 1000 },
+        ],
+      },
+    ]);
   });
 
   it('บันทึกไม่สำเร็จ รายการยังอยู่และไม่มีประวัติ ลองใหม่ได้ครั้งเดียว', async () => {
@@ -345,10 +349,10 @@ describe('ยกเลิก', () => {
     expect((await where()).tickets).toEqual([
       { table: '5', draft: [], items: ['โซดา 1', 'ปลาเส้น 1'] },
     ]);
-    expect(await pending()).toEqual([]);
+    expect(await cancels()).toEqual([]);
     await retry.click();
     await card(5, 'มีลูกค้า\\s*10.00').waitFor();
-    expect(await pending()).toHaveLength(1);
+    expect(await cancels()).toHaveLength(1);
   });
 });
 

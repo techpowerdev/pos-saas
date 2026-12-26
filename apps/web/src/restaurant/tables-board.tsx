@@ -1,5 +1,5 @@
-import { tableLabel } from '@pos/core';
-import { useEffect, useMemo, useState } from 'react';
+import { type TicketClaim, tableLabel } from '@pos/core';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Button, formatBaht, ignoreRepeatTap, Notice, Snackbar } from '../platform/index.ts';
 import {
   type LiveRead,
@@ -7,10 +7,13 @@ import {
   type OpenTables,
   type OpenTicket,
   orderedTotal,
+  timeText,
+  useTicketFreshness,
 } from '../sync/index.ts';
 import type { CancelRequest } from './cancel-dialog.tsx';
 import { STATUS_NAMES, sittingText, statusOf } from './table-text.ts';
 import styles from './tables.module.css';
+import { ClaimedTicket, UncheckedPayment } from './ticket-claimed.tsx';
 import { TicketDetail } from './ticket-detail.tsx';
 
 type Table = { id: string; name: string };
@@ -60,28 +63,37 @@ type TablesBoardProps = {
   /** ครบกำหนดต่อเน็ตหรือค่าสมาชิกหมด โต๊ะที่เปิดอยู่ยังสั่งเพิ่มและคิดเงินได้ */
   canOpenNew: boolean;
   isBusy: boolean;
+  /** กำลังจองคิดเงินกับเซิร์ฟเวอร์ */
+  isClaiming: boolean;
+  /** จองไม่ได้เพราะไม่ได้คำตอบ ต้องให้คนขายยืนยันก่อนคิดเงิน */
+  isUnchecked: boolean;
   sellerId: string;
   message: string | null;
   /** โต๊ะที่เปิดดูรายละเอียดอยู่ */
   ticketId: string | null;
-  onSelect: (ticketId: string | null) => void;
+  onSelect: (ticket: OpenTicket | null) => void;
   onOrder: (table: Table, ticket: OpenTicket | null) => void;
-  onPay: (table: Table, ticket: OpenTicket) => void;
+  /** `takeOver` คือการจองของเครื่องอื่นที่คนขายเห็นแล้วขอคิดเงินแทน */
+  onPay: (table: Table, ticket: OpenTicket, takeOver: TicketClaim | null) => void;
+  /** คิดเงินจากข้อมูลในเครื่องหลังถามเครื่องอื่นแล้ว */
+  onPayUnchecked: (table: Table, ticket: OpenTicket) => void;
+  onLeaveUnchecked: () => void;
   onCancel: (request: CancelRequest, onCancelled: () => void) => void;
   onCounter: () => void;
 };
 
-/** ทุกโต๊ะในเครื่องนี้ แตะโต๊ะว่างเพื่อสั่ง แตะโต๊ะที่มีลูกค้าเพื่อดูรายการ */
+/** ทุกโต๊ะที่ทุกเครื่องในร้านใช้ร่วมกัน แตะโต๊ะว่างเพื่อสั่ง แตะโต๊ะที่มีลูกค้าเพื่อดูรายการ */
 export function TablesBoard(props: TablesBoardProps) {
   const { read, canOpenNew, isBusy, message, ticketId, onSelect, onOrder, onCounter } = props;
   const now = useMinutes();
+  const { isStale, answeredAt } = useTicketFreshness();
   const value = typeof read === 'object' ? read.value : null;
   const zones = useMemo(() => (value ? zonesOf(value) : []), [value]);
   const totals = useMemo(
     () => new Map(value?.tickets.map(({ id, items }) => [id, orderedTotal(mergeOrdered(items))])),
     [value],
   );
-  const selected = value?.tickets.find(({ id }) => id === ticketId) ?? null;
+  const selected = value?.tickets.find(({ ids }) => ticketId && ids.includes(ticketId)) ?? null;
   const counter = (
     <Button
       disabled={isBusy}
@@ -111,10 +123,56 @@ export function TablesBoard(props: TablesBoardProps) {
     );
   }
 
-  const select = selected && {
-    table: { id: selected.tableId, name: selected.tableName },
-    ticket: selected,
-  };
+  let detail: ReactNode = null;
+  if (selected) {
+    const table = { id: selected.tableId, name: selected.tableName };
+    const { claim } = selected;
+    const total = totals.get(selected.id);
+    const step = {
+      tableName: selected.tableName,
+      total: typeof total === 'number' ? formatBaht(total) : '–',
+      isBusy,
+    };
+    const onBack = () => onSelect(null);
+    if (props.isUnchecked) {
+      detail = (
+        <UncheckedPayment
+          {...step}
+          isOffline={isStale}
+          answeredAt={answeredAt}
+          claim={claim}
+          onBack={props.onLeaveUnchecked}
+          onConfirm={() => props.onPayUnchecked(table, selected)}
+        />
+      );
+    } else if (claim && !isStale) {
+      detail = (
+        <ClaimedTicket
+          {...step}
+          claim={claim}
+          now={now}
+          onBack={onBack}
+          onTakeOver={() => props.onPay(table, selected, claim)}
+        />
+      );
+    } else {
+      detail = (
+        <TicketDetail
+          key={selected.id}
+          ticket={selected}
+          staffNames={value.staffNames}
+          hasOtherRegisters={value.hasOtherRegisters}
+          sellerId={props.sellerId}
+          isBusy={isBusy}
+          isClaiming={props.isClaiming}
+          onBack={onBack}
+          onOrder={() => onOrder(table, selected)}
+          onPay={() => props.onPay(table, selected, claim)}
+          onCancel={props.onCancel}
+        />
+      );
+    }
+  }
   return (
     <div className={styles.floor} data-view={selected ? 'detail' : 'board'}>
       <section className={styles.board} aria-label="โต๊ะ">
@@ -126,8 +184,13 @@ export function TablesBoard(props: TablesBoardProps) {
         {!canOpenNew && (
           <Notice tone="error">ยังเปิดโต๊ะใหม่ไม่ได้ โต๊ะที่เปิดอยู่สั่งเพิ่มและคิดเงินได้ตามปกติ</Notice>
         )}
-        {value.hasOtherRegisters && (
-          <Notice>เห็นเฉพาะโต๊ะที่เปิดจากเครื่องนี้ ใช้เครื่องเดียวต่อโต๊ะจนกว่าจะคิดเงิน</Notice>
+        {value.hasOtherRegisters && isStale && (
+          <Notice icon="cloud">
+            {answeredAt === null
+              ? 'ไม่มีเน็ต ยังไม่เห็นโต๊ะของเครื่องอื่น'
+              : `ไม่มีเน็ต โต๊ะของเครื่องอื่นเป็นข้อมูลเมื่อ ${timeText(new Date(answeredAt).toISOString(), new Date(now).toISOString())}`}{' '}
+            ยังสั่งได้ รายการจะส่งเองเมื่อเน็ตกลับมา
+          </Notice>
         )}
         {zones.length === 0 && (
           <p className={styles.empty}>ยังไม่มีโต๊ะ ให้เจ้าของเพิ่มที่แท็บ "ร้าน" แล้วต่อเน็ตเพื่อรับรายการโต๊ะ</p>
@@ -145,12 +208,12 @@ export function TablesBoard(props: TablesBoardProps) {
                       type="button"
                       className={styles.tableCard}
                       data-status={status}
-                      aria-current={ticket?.id === ticketId ? 'true' : undefined}
+                      aria-current={ticket && ticket === selected ? 'true' : undefined}
                       aria-disabled={isBusy || (!ticket && !canOpenNew) ? true : undefined}
                       onClick={({ nativeEvent }) => {
                         if (isBusy || (!ticket && !canOpenNew)) return;
                         ignoreRepeatTap(nativeEvent);
-                        if (ticket) onSelect(ticket.id);
+                        if (ticket) onSelect(ticket);
                         else onOrder(table, null);
                       }}
                     >
@@ -164,7 +227,11 @@ export function TablesBoard(props: TablesBoardProps) {
                               {typeof total === 'number' ? formatBaht(total) : '–'}
                             </span>
                           )}
-                          <span className={styles.detail}>{sittingText(ticket.openedAt, now)}</span>
+                          <span className={styles.detail}>
+                            {ticket.claim
+                              ? `ที่ ${ticket.claim.registerName}`
+                              : sittingText(ticket.openedAt, now)}
+                          </span>
                         </>
                       )}
                     </button>
@@ -175,19 +242,7 @@ export function TablesBoard(props: TablesBoardProps) {
           </section>
         ))}
       </section>
-      {select && (
-        <TicketDetail
-          key={select.ticket.id}
-          ticket={select.ticket}
-          staffNames={value.staffNames}
-          sellerId={props.sellerId}
-          isBusy={isBusy}
-          onBack={() => onSelect(null)}
-          onOrder={() => onOrder(select.table, select.ticket)}
-          onPay={() => props.onPay(select.table, select.ticket)}
-          onCancel={props.onCancel}
-        />
-      )}
+      {detail}
     </div>
   );
 }

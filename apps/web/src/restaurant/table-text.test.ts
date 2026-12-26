@@ -13,11 +13,13 @@ it('บอกเวลาที่นั่งเป็นชั่วโมง�
   ]);
 });
 
-it('รอบที่ยังไม่สั่งขึ้นก่อนการคิดเงิน', () => {
+it('เครื่องอื่นคิดเงินขึ้นก่อนรอบที่ยังไม่สั่ง และรอบที่ยังไม่สั่งขึ้นก่อนการคิดเงินที่ค้างไว้', () => {
   const line = { id: 1 } as never;
   const bill = {} as never;
+  const claim = {} as never;
   expect(statusOf(null)).toBe('free');
-  expect(statusOf({ draft: [], bill: null })).toBe('seated');
-  expect(statusOf({ draft: [], bill })).toBe('paying');
-  expect(statusOf({ draft: [line], bill })).toBe('unsent');
+  expect(statusOf({ draft: [], bill: null, claim: null })).toBe('seated');
+  expect(statusOf({ draft: [], bill, claim: null })).toBe('paying');
+  expect(statusOf({ draft: [line], bill, claim: null })).toBe('unsent');
+  expect(statusOf({ draft: [line], bill, claim })).toBe('claimed');
 });

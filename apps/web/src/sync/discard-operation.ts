@@ -14,21 +14,3 @@ export const newDiscard = (billId: string, audit: DiscardAudit) => ({
   occurredAt: new Date().toISOString(),
   payload: { action: 'held_bill.discard' as const, ...audit },
 });
-
-/** งานประวัติของการยกเลิกรายการที่สั่งเข้าโต๊ะแล้ว รหัสงานเป็นรหัสของการยกเลิกด้วย */
-export const newItemCancel = (ticketId: string, audit: AuditOf<'ticket.cancel_item'>) => ({
-  opId: crypto.randomUUID(),
-  type: 'audit.append',
-  entityId: ticketId,
-  occurredAt: new Date().toISOString(),
-  payload: { action: 'ticket.cancel_item' as const, ...audit },
-});
-
-/** งานประวัติของการยกเลิกทั้งโต๊ะ */
-export const newTicketCancel = (ticketId: string, audit: AuditOf<'ticket.cancel'>) => ({
-  opId: crypto.randomUUID(),
-  type: 'audit.append',
-  entityId: ticketId,
-  occurredAt: new Date().toISOString(),
-  payload: { action: 'ticket.cancel' as const, ...audit },
-});
