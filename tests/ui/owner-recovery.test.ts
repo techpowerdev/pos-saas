@@ -441,6 +441,25 @@ describe('ทีมงาน', () => {
     await heading('อนุมัติคำขอ').waitFor();
   });
 
+  it.each(['ตัดสิน', 'ปฏิเสธคำขอ'])('คำตอบของการ%sหายหลังคำขอจบ กลับไปที่รายการ', async (name) => {
+    api.recovery.submit({ ...objected, absentFrom: api.recovery.at(2) });
+    await openOperator();
+    await openWithKeyboard(/^ร้านสมมติ/);
+    await text('ให้ปิดเลขบัตร ศาสนา และที่อยู่ไว้').waitFor();
+    api.loseReplyTo = `POST /v1/operator/recoveries/${api.recovery.id}/`;
+    if (name === 'ตัดสิน') {
+      await fillSeen(cardName);
+      await fillApproval();
+      await button('ตัดสิน').click();
+    } else {
+      await button('ปฏิเสธคำขอ').click();
+      await field('เหตุผล').fill('ภาพไม่ชัด');
+      await dialog().getByRole('button', { name: 'ปฏิเสธคำขอ' }).click();
+    }
+    await text('คำขอนี้จบแล้ว').waitFor();
+    await text('ไม่มีคำขอที่ค้างอยู่').waitFor();
+  });
+
   it('มีคนคัดค้านก่อนตรวจผู้ขอ ต้องตรวจผู้ขอก่อนจึงตัดสินได้', async () => {
     api.recovery.submit({ ...objected, isChecked: false, absentFrom: api.recovery.at(2) });
     await openOperator();
