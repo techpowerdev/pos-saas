@@ -843,6 +843,52 @@ describe('ใครเรียก API ไหนได้', () => {
       '/v1/owner-phone/change',
       { currentChallengeId: randomUUID(), challengeId: randomUUID(), code: '482915' },
     ],
+    'GET /v1/owner-id-card-name': (shop) => [`/v1/owner-id-card-name?shop_id=${shop.shopId}`],
+    'PUT /v1/owner-id-card-name': (shop) => [
+      `/v1/owner-id-card-name?shop_id=${shop.shopId}`,
+      { name: 'ถูกแก้ สมมติ' },
+    ],
+    'POST /v1/recoveries/code': (shop) => [
+      `/v1/recoveries/code?shop_id=${shop.shopId}`,
+      { phone: newPhone() },
+    ],
+    'POST /v1/recoveries': (shop) => [
+      `/v1/recoveries?device_id=${shop.deviceId}`,
+      { challengeId: randomUUID(), code: '482915' },
+    ],
+    'POST /v1/recoveries/without-device': (shop) => [
+      `/v1/recoveries/without-device?shop_id=${shop.shopId}`,
+    ],
+    'GET /v1/recoveries/current': (shop) => [`/v1/recoveries/current?shop_id=${shop.shopId}`],
+    'POST /v1/recoveries/cancel': (shop) => [`/v1/recoveries/cancel?shop_id=${shop.shopId}`],
+    'POST /v1/recoveries/:id/object': () => [`/v1/recoveries/${randomUUID()}/object`],
+    'POST /v1/recoveries/complete': (shop) => [
+      `/v1/recoveries/complete?shop_id=${shop.shopId}`,
+      { pin: '739154' },
+    ],
+    'GET /v1/operator/recoveries': () => ['/v1/operator/recoveries'],
+    'GET /v1/operator/recoveries/:id': () => [`/v1/operator/recoveries/${randomUUID()}`],
+    'POST /v1/operator/recoveries/approval-code': () => ['/v1/operator/recoveries/approval-code'],
+    'POST /v1/operator/recoveries/:id/link': (shop) => [
+      `/v1/operator/recoveries/${randomUUID()}/link`,
+      { shopId: shop.shopId, reason: 'สมมติ', evidence: ['หนึ่ง', 'สอง'] },
+    ],
+    'POST /v1/operator/recoveries/:id/check': () => [
+      `/v1/operator/recoveries/${randomUUID()}/check`,
+      { code: '12345678', live: true, faceMatches: true, name: 'สมมติ ตัวอย่าง' },
+    ],
+    'POST /v1/operator/recoveries/:id/approve': () => [
+      `/v1/operator/recoveries/${randomUUID()}/approve`,
+      { challengeId: randomUUID(), code: '482915' },
+    ],
+    'POST /v1/operator/recoveries/:id/reject': () => [
+      `/v1/operator/recoveries/${randomUUID()}/reject`,
+      { reason: 'สมมติ' },
+    ],
+    'POST /v1/operator/recoveries/:id/settle': () => [
+      `/v1/operator/recoveries/${randomUUID()}/settle`,
+      { challengeId: randomUUID(), code: '482915', result: 'failed', reason: 'สมมติ' },
+    ],
     'POST /v1/auth/pin': (shop) => ['/v1/auth/pin', { staffId: shop.ownerId, pin: ownerPin }],
     'POST /v1/auth/logout': () => ['/v1/auth/logout'],
     'GET /v1/me': () => ['/v1/me'],

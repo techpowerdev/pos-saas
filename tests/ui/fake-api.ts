@@ -43,6 +43,7 @@ import {
   stockMoveSchema,
   toJsonNames,
   updateCategorySchema,
+  updateIdCardNameSchema,
   updateModifierGroupSchema,
   updateProductSchema,
   updateShopNameSchema,
@@ -107,6 +108,7 @@ export class FakeApi {
   readonly movements: (StockHistory['movements'][number] & { productId: string })[] = [];
   private lastSeq = 0;
   shopName = 'ร้านสมมติ';
+  idCardName: string | null = 'สมมติ ตัวอย่าง';
   registers: Register[] = [{ id: id(1), code: '01', name: 'จุดคิดเงิน 1', device: null }];
   /** คนที่เลิกใช้แล้ว */
   archivedStaff: Staff[] = [];
@@ -683,6 +685,14 @@ export class FakeApi {
 
   /** `null` คือไม่ใช่เส้นทางของเบอร์เจ้าของ กฎจริงทดสอบใน tests/image/phone-change.test.ts */
   private handlePhone({ path, body }: Call): Reply | null {
+    if (path === 'GET /v1/owner-id-card-name') return { json: { name: this.idCardName } };
+    if (path === 'PUT /v1/owner-id-card-name') {
+      if (this.me.owner?.method !== 'otp') {
+        return FakeApi.refuse(403, 'otp_required', 'เรื่องนี้ต้องยืนยันด้วยรหัสทาง SMS');
+      }
+      this.idCardName = updateIdCardNameSchema.parse(body).name;
+      return { json: { name: this.idCardName } };
+    }
     if (path === 'GET /v1/owner-phone') return { json: this.phoneReply() };
     if (path === 'POST /v1/owner-phone/current-code') {
       return { json: { challengeId: id(++this.last) } };
@@ -759,6 +769,7 @@ export class FakeApi {
         const refused = this.legal.accept(body.legalEdition);
         if (refused) return refused;
         this.shopName = String(body.name);
+        this.idCardName = String(body.idCardName);
         this.createTaxProfile(body.vat);
         this.staff = [
           { id: id(11), name: String(body.ownerName), role: 'owner', pin: String(body.pin) },

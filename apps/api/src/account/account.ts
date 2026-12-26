@@ -2,12 +2,15 @@ import type { FastifyInstance } from 'fastify';
 import type { AuthDatabase, BillingDatabase, Database } from '../platform/index.ts';
 import { registerAuditLogs } from './audit-logs.ts';
 import { registerDevices } from './devices.ts';
+import { registerIdCardName } from './id-card-name.ts';
 import { registerAccess } from './identity.ts';
 import { registerLegal } from './legal.ts';
 import { type MembershipOffer, registerMembership } from './membership.ts';
 import { registerOperator } from './operator.ts';
+import { registerOperatorRecoveries } from './operator-recovery.ts';
 import { registerOwnerPhone } from './owner-phone.ts';
 import { registerPromptpay } from './promptpay.ts';
+import { registerRecoveries } from './recovery.ts';
 import { createKeyed, type Keyed } from './secrets.ts';
 import { registerShopName } from './shop-name.ts';
 import { registerShopSettings } from './shop-settings.ts';
@@ -45,6 +48,8 @@ export function registerAccount(app: FastifyInstance, options: AccountOptions): 
   registerAccess(app, deps);
   registerSignIn(app, deps);
   registerOwnerPhone(app, deps);
+  registerIdCardName(app, deps);
+  registerRecoveries(app, deps);
   registerShops(app, deps);
   registerDevices(app, deps);
   registerStaff(app, deps);
@@ -56,5 +61,6 @@ export function registerAccount(app: FastifyInstance, options: AccountOptions): 
   registerAuditLogs(app, deps);
   registerMembership(app, deps);
   registerOperator(app, deps);
+  registerOperatorRecoveries(app, deps);
   registerLegal(app, deps);
 }

@@ -2,6 +2,7 @@ import { phoneEnd } from '@pos/core';
 import type { ShopTransaction } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
 import { audit } from './audit.ts';
+import { isRecovering, objectByRestore } from './recovery-store.ts';
 
 /** การเปลี่ยนเบอร์ที่เบอร์เดิมยังเอากลับได้ */
 export type PhoneChange = {
@@ -13,7 +14,7 @@ export type PhoneChange = {
   restorableUntil: Date;
 };
 
-const RESTORABLE = 'restored_at IS NULL AND restorable_until > now()';
+const RESTORABLE = 'restored_at IS NULL AND closed_at IS NULL AND restorable_until > now()';
 const CHANGE_COLUMNS = `id, account_id AS "accountId", old_phone_e164 AS "oldPhone",
   new_phone_e164 AS "newPhone", changed_at AS "changedAt", restorable_until AS "restorableUntil"`;
 
@@ -52,64 +53,91 @@ export async function lockPhoneChange(
 export async function readLatestChange(tx: ShopTransaction, accountId: string) {
   const { rows } = await tx.query<PhoneChange & { restorable: boolean }>(
     `SELECT ${CHANGE_COLUMNS}, ${RESTORABLE} AS restorable FROM auth.phone_changes
-     WHERE account_id = $1 AND restored_at IS NULL ORDER BY changed_at DESC LIMIT 1`,
+     WHERE account_id = $1 AND restored_at IS NULL AND closed_at IS NULL ORDER BY changed_at DESC LIMIT 1`,
     [accountId],
   );
   return rows[0] ?? null;
 }
 
-/** ประวัติอยู่คนละการเชื่อมต่อ จึงต้องเขียนเป็นขั้นสุดท้าย ถ้าเขียนไม่ได้ เบอร์ไม่เปลี่ยน */
-async function auditPhone(
+type OwnerEntry = {
+  action: string;
+  before?: object;
+  after?: object;
+  deviceId?: string | undefined;
+  /** ทำโดยเจ้าของที่เข้าใช้อยู่ ไม่ใช่ผู้ขอกู้ร้านหรือทีมงาน */
+  isOwner: boolean;
+};
+
+/**
+ * เขียนประวัติในทุกร้านของบัญชี อยู่คนละการเชื่อมต่อ จึงต้องเป็นขั้นสุดท้าย
+ * ถ้าเขียนไม่ได้ สิ่งที่ทำก็ไม่มีผล
+ */
+export async function auditOwner(
   tx: ShopTransaction,
-  { database }: AccountDeps,
+  { database }: Pick<AccountDeps, 'database'>,
   accountId: string,
-  entry: { action: string; before: string; after: string; deviceId: string | undefined },
+  { isOwner, ...entry }: OwnerEntry,
+  work: (shopTx: ShopTransaction, staffId: string) => Promise<unknown> = async () => {},
 ): Promise<void> {
   const { rows } = await tx.query<{ shop_id: string; staff_id: string }>(
     'SELECT shop_id, staff_id FROM auth.memberships WHERE account_id = $1',
     [accountId],
   );
   for (const { shop_id: shopId, staff_id: staffId } of rows) {
-    await database.withShop(shopId, (shopTx) =>
-      audit(shopTx, {
+    await database.withShop(shopId, async (shopTx) => {
+      await work(shopTx, staffId);
+      await audit(shopTx, {
+        ...entry,
         shopId,
-        staffId,
-        deviceId: entry.deviceId,
-        action: entry.action,
+        staffId: isOwner ? staffId : null,
         entity: 'staff',
         entityId: staffId,
-        before: { phone_end: phoneEnd(entry.before) },
-        after: { phone_end: phoneEnd(entry.after) },
-      }),
-    );
+      });
+    });
   }
 }
 
-/** ปล่อยเบอร์ของบัญชีเปล่าที่เกิดจากการลองเข้าใช้ คืน false ถ้าเบอร์นี้เป็นของร้านอื่น */
-async function releasePhone(tx: ShopTransaction, phone: string): Promise<boolean> {
-  if (await findByOldPhone(tx, phone)) return false;
+const phoneEnds = (before: string, after: string) => ({
+  before: { phone_end: phoneEnd(before) },
+  after: { phone_end: phoneEnd(after) },
+});
+
+type PhoneHolder = 'nobody' | 'shop' | { emptyAccountId: string };
+
+/** ใครถือเบอร์นี้อยู่ ผู้เรียกต้องล็อกเบอร์แล้ว */
+export async function lockPhoneHolder(tx: ShopTransaction, phone: string): Promise<PhoneHolder> {
+  if (await findByOldPhone(tx, phone)) return 'shop';
   const { rows } = await tx.query<{ id: string; disabled: boolean }>(
     `SELECT id, disabled_at IS NOT NULL AS disabled FROM auth.accounts
      WHERE phone_e164 = $1 FOR UPDATE`,
     [phone],
   );
   const holder = rows[0];
-  if (!holder) return true;
-  if (holder.disabled) return false;
+  if (!holder) return 'nobody';
+  if (holder.disabled) return 'shop';
   // อ่านหลังได้ล็อกบัญชี ร้านที่กำลังสมัครพร้อมกันจึงเสร็จก่อนหรือถูกปฏิเสธ
   const { rowCount } = await tx.query(
     `SELECT 1 FROM auth.shop_signups WHERE account_id = $1
      UNION ALL SELECT 1 FROM auth.memberships WHERE account_id = $1`,
     [holder.id],
   );
-  if (rowCount) return false;
-  await tx.query('UPDATE auth.accounts SET phone_e164 = NULL, disabled_at = now() WHERE id = $1', [
-    holder.id,
-  ]);
+  return rowCount ? 'shop' : { emptyAccountId: holder.id };
+}
+
+/** ปล่อยเบอร์ของบัญชีเปล่าที่เกิดจากการลองเข้าใช้ คืน false ถ้าเบอร์นี้เป็นของร้านอื่น */
+export async function releasePhone(tx: ShopTransaction, phone: string): Promise<boolean> {
+  const holder = await lockPhoneHolder(tx, phone);
+  if (holder === 'shop') return false;
+  if (holder !== 'nobody') {
+    await tx.query(
+      'UPDATE auth.accounts SET phone_e164 = NULL, disabled_at = now() WHERE id = $1',
+      [holder.emptyAccountId],
+    );
+  }
   return true;
 }
 
-export type ChangeFailure = 'expired' | 'wait' | 'taken';
+export type ChangeFailure = 'expired' | 'wait' | 'taken' | 'recovering';
 
 /** ผู้เรียกตรวจรหัสของทั้งสองเบอร์แล้ว */
 export async function changePhone(
@@ -132,12 +160,13 @@ export async function changePhone(
     [accountId, from],
   );
   if (!isCurrent) return 'expired';
+  if (await isRecovering(tx, { accountId })) return 'recovering';
   if ((await readLatestChange(tx, accountId))?.restorable) return 'wait';
   // ดูหลังได้ล็อก รหัสเบอร์เดิมที่ขอไว้ก่อนการเปลี่ยนหรือการเอากลับครั้งล่าสุดใช้ต่อไม่ได้
   const { rowCount: isStale } = await tx.query(
     `SELECT 1 FROM auth.otp_challenges o
      JOIN auth.phone_changes c ON c.account_id = o.account_id
-     WHERE o.id = $1 AND o.created_at <= greatest(c.changed_at, c.restored_at)`,
+     WHERE o.id = $1 AND o.created_at <= greatest(c.changed_at, c.restored_at, c.closed_at)`,
     [currentChallengeId],
   );
   if (isStale) return 'expired';
@@ -150,11 +179,11 @@ export async function changePhone(
     [accountId, from, to],
   );
   await endSessions();
-  await auditPhone(tx, deps, accountId, {
+  await auditOwner(tx, deps, accountId, {
     action: 'owner.change_phone',
-    before: from,
-    after: to,
+    ...phoneEnds(from, to),
     deviceId,
+    isOwner: true,
   });
   return null;
 }
@@ -175,10 +204,12 @@ export async function restorePhone(
     'UPDATE auth.sessions SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL',
     [accountId],
   );
-  await auditPhone(tx, deps, accountId, {
+  // รับ SMS ที่เบอร์เดิมได้ แปลว่าเหตุผลของคำขอกู้ร้านอาจไม่จริง ทีมงานต้องตัดสินใหม่
+  await objectByRestore(tx, accountId);
+  await auditOwner(tx, deps, accountId, {
     action: 'owner.restore_phone',
-    before: newPhone,
-    after: oldPhone,
+    ...phoneEnds(newPhone, oldPhone),
     deviceId,
+    isOwner: true,
   });
 }

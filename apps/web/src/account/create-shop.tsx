@@ -12,7 +12,7 @@ import { TaxIdField, TaxIdNotice } from './tax-id-field.tsx';
 import { BUSINESS_TYPE_TEXTS } from './texts.ts';
 import { useLegal } from './use-legal.ts';
 
-type Draft = Pick<CreateShop, 'name' | 'businessType' | 'ownerName'> & {
+type Draft = Pick<CreateShop, 'name' | 'businessType' | 'ownerName' | 'idCardName'> & {
   vat: boolean;
   legalName: string;
   taxId: string;
@@ -22,12 +22,13 @@ const EMPTY_DRAFT: Draft = {
   name: '',
   businessType: 'cafe',
   ownerName: '',
+  idCardName: '',
   vat: false,
   legalName: '',
   taxId: '',
   address: '',
 };
-const { name: nameSchema, vat: vatSchema, ownerName: ownerNameSchema } = createShopSchema.shape;
+const shopFields = createShopSchema.shape;
 
 /** ข้อตกลงที่หน้านี้ถืออยู่เก่าแล้ว */
 const LEGAL_CODES = ['legal_changed', 'signup_closed'];
@@ -49,7 +50,7 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
   const [accepted, setAccepted] = useState(false);
 
   const change = (part: Partial<Draft>) => setDraft({ ...draft, ...part });
-  const text = (key: 'name' | 'ownerName' | 'legalName' | 'taxId' | 'address') => ({
+  const text = (key: 'name' | 'ownerName' | 'idCardName' | 'legalName' | 'taxId' | 'address') => ({
     value: draft[key],
     onChange: (event: { target: { value: string } }) => change({ [key]: event.target.value }),
     error: errors[key],
@@ -87,7 +88,9 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
       <Screen step={2} title="ร้านของคุณ" lead="เลือกประเภทที่ใกล้ที่สุด เปลี่ยนทีหลังได้">
         <Form
           submit="ไปต่อ"
-          onSubmit={() => go(3, named('name', fieldErrors(nameSchema.safeParse(draft.name))['']))}
+          onSubmit={() =>
+            go(3, named('name', fieldErrors(shopFields.name.safeParse(draft.name))['']))
+          }
         >
           <TextField
             label="ชื่อร้าน"
@@ -121,7 +124,7 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
         lead="ถ้าไม่แน่ใจ เลือก “ยังไม่จด” ไว้ก่อน เปลี่ยนทีหลังได้ในแท็บ “ร้าน”"
         onBack={() => go(2)}
       >
-        <Form submit="ไปต่อ" onSubmit={() => go(4, fieldErrors(vatSchema.safeParse(vat)))}>
+        <Form submit="ไปต่อ" onSubmit={() => go(4, fieldErrors(shopFields.vat.safeParse(vat)))}>
           <fieldset className={styles.choices}>
             <legend>สถานะ VAT</legend>
             <Choice
@@ -157,18 +160,23 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
   }
 
   const submit = () => {
-    const found = named('ownerName', fieldErrors(ownerNameSchema.safeParse(draft.ownerName))['']);
+    const found = fieldErrors(
+      createShopSchema.pick({ ownerName: true, idCardName: true }).safeParse({
+        ownerName: draft.ownerName,
+        idCardName: draft.idCardName,
+      }),
+    );
     const pin = newPin.check();
     if (legal?.current && !accepted) found.accepted = 'ติ๊กช่องนี้เพื่อยอมรับก่อนสร้างร้าน';
     setErrors(found);
     if (!legal || !pin || Object.keys(found).length > 0) return;
     const legalEdition = legal.current?.edition;
-    const { name, businessType, ownerName } = draft;
+    const { name, businessType, ownerName, idCardName } = draft;
     run(async () => {
       firstPin.current ??= pin;
       let exists = false;
       try {
-        await api.createShop({ name, businessType, ownerName, vat, pin, legalEdition });
+        await api.createShop({ name, businessType, ownerName, idCardName, vat, pin, legalEdition });
       } catch (caught) {
         if (caught instanceof ApiError && LEGAL_CODES.includes(caught.code)) {
           // สิ่งที่ยอมรับไว้ไม่ใช่ฉบับที่ใช้อยู่แล้ว ต้องอ่านและติ๊กใหม่
@@ -191,10 +199,16 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
     >
       <Form submit="สร้างร้าน" busy={busy} disabled={!legal} error={error} onSubmit={submit}>
         <TextField
-          label="ชื่อของคุณ"
-          hint="แสดงบนหน้าเลือกคนขาย"
-          autoComplete="name"
+          label="ชื่อที่แสดงบนเครื่องขาย"
+          hint="ใช้ชื่อเล่นได้ คนขายเห็นชื่อนี้"
+          autoComplete="nickname"
           {...text('ownerName')}
+        />
+        <TextField
+          label="ชื่อ-นามสกุลตามบัตรประชาชน"
+          hint="ใช้ยืนยันว่าเป็นคุณ ถ้าเบอร์นี้หายและต้องขอร้านคืน คนขายไม่เห็นชื่อนี้"
+          autoComplete="name"
+          {...text('idCardName')}
         />
         {newPin.fields}
         {legal?.current && (

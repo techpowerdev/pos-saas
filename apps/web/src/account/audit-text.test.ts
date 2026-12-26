@@ -26,6 +26,18 @@ it.each<[Partial<AuditLog>, string]>([
     'เบอร์เดิมเอาเบอร์กลับ ลงท้ายจาก 9876 เป็น 4567',
   ],
   [
+    {
+      action: 'owner.complete_recovery',
+      before: { phoneEnd: '4567' },
+      after: { phoneEnd: '9876' },
+    },
+    'กู้ร้านด้วยเบอร์ใหม่ ลงท้ายจาก 4567 เป็น 9876',
+  ],
+  [
+    { action: 'owner.settle_recovery', after: { phoneEnd: '9876' } },
+    'ทีมงานตัดสินให้การย้ายร้านไปเบอร์ลงท้าย 9876 เดินต่อ',
+  ],
+  [
     { action: 'product.import', after: { productCount: 1234, categoryNames: [], openingCount: 5 } },
     'นำเข้าสินค้าจาก Excel 1,234 ตัว',
   ],

@@ -18,6 +18,7 @@ import { clientNetwork } from './client-network.ts';
 import { clearCookie } from './cookies.ts';
 import { deviceOf, ownerOf, setDeviceCookie } from './identity.ts';
 import { count, deleteExpired, isFull, type Limit } from './rate-limit.ts';
+import { requireNotRecovering } from './recovery-store.ts';
 import { createToken, randomDigits } from './secrets.ts';
 import { readShopSettings } from './shop-settings.ts';
 import { endSession } from './sign-in.ts';
@@ -72,6 +73,7 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
   app.post('/v1/registers', { config: { access: 'owner-otp' } }, async (request, reply) => {
     const { name } = parse(createRegisterSchema, request.body);
     const { shopId, staffId } = ownerOf(request);
+    await requireNotRecovering(auth, shopId);
     const register = await database.withShop(shopId, async (tx) => {
       // ล็อกสาขาไว้ กดพร้อมกันสองครั้งจึงได้คนละเลข
       const { rows: branches } = await tx.query<{ id: string }>(
@@ -103,6 +105,7 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
   app.post('/v1/devices/enrollment-codes', { config: { access: 'owner-otp' } }, async (request) => {
     const { registerId } = parse(enrollmentCodeRequestSchema, request.body);
     const { shopId, staffId } = ownerOf(request);
+    await requireNotRecovering(auth, shopId);
     await database.withShop(shopId, (tx) => requireRegister(tx, registerId));
 
     // ลบรหัสที่หมดอายุเพื่อให้เลขว่าง
@@ -138,6 +141,7 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
     const target =
       'code' in input ? await useCode(request, input.code) : ownRegister(request, input.registerId);
 
+    await requireNotRecovering(auth, target.shopId);
     const { deviceId, branchId } = await database.withShop(target.shopId, (tx) =>
       replaceDevice(tx, { ...target, label: input.label }),
     );
@@ -209,6 +213,7 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
   app.post('/v1/devices/:id/revoke', { config: { access: 'owner-otp' } }, async (request) => {
     const { id } = parse(idParams, request.params);
     const { shopId, staffId } = ownerOf(request);
+    await requireNotRecovering(auth, shopId);
     await database.withShop(shopId, async (tx) => {
       const { rows } = await tx.query<{ label: string; pending_ops: number; revoked: boolean }>(
         `SELECT label, pending_ops, revoked_at IS NOT NULL AS revoked FROM pos.devices

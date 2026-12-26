@@ -53,6 +53,14 @@ export async function deleteExpired(tx: ShopTransaction): Promise<void> {
        SELECT code_hash FROM auth.device_enrollments WHERE expires_at < now()
        LIMIT 1000 FOR UPDATE SKIP LOCKED)`,
   );
+  // คำขอกู้ร้านที่ไม่สำเร็จไม่มีเหตุให้เก็บเบอร์ไว้ ทุกคำขอจบหรือหมดอายุก่อน 90 วัน
+  await tx.query(
+    `UPDATE auth.owner_recoveries SET new_phone_e164 = NULL WHERE id IN (
+       SELECT id FROM auth.owner_recoveries
+       WHERE new_phone_e164 IS NOT NULL AND outcome IS DISTINCT FROM 'completed'
+         AND opened_at < now() - interval '90 days'
+       LIMIT 1000 FOR UPDATE SKIP LOCKED)`,
+  );
 }
 
 export async function clear(tx: ShopTransaction, buckets: Buffer[]): Promise<void> {

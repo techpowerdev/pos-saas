@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { AppError, type ShopTransaction } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
 import { audit } from './audit.ts';
+import { addIdCardName } from './id-card-name.ts';
 import { recordAcceptance, requireAcceptedEdition } from './legal.ts';
 import { startTrial } from './membership-store.ts';
 import { parse } from './validate.ts';
@@ -51,6 +52,7 @@ export function registerShops(app: FastifyInstance, deps: AccountDeps): void {
         'INSERT INTO auth.memberships (account_id, shop_id, staff_id) VALUES ($1, $2, $3)',
         [accountId, shopId, staffId],
       );
+      await addIdCardName(tx, accountId, input.idCardName, { fromSignup: true });
       if (edition !== null) {
         await recordAcceptance(tx, { shopId, accountId, ownerName: input.ownerName, edition });
       }
