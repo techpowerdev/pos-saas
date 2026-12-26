@@ -43,6 +43,8 @@ export async function startSaleTest(name: string) {
 export async function startWeb() {
   const server = await createServer({
     root,
+    // ไฟล์ทดสอบที่รันพร้อมกันห้ามใช้ที่เก็บเดียวกัน เพราะ Vite ของแต่ละไฟล์ย้ายโฟลเดอร์ทับกัน แล้วแอปโหลดไม่ขึ้น
+    cacheDir: `${root}/node_modules/.vite/ui-${process.env.VITEST_POOL_ID}`,
     server: { port: 0 },
     logLevel: 'error',
   });
