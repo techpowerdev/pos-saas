@@ -18,7 +18,7 @@ import {
   saveTicketsAt,
   type TicketCursor,
 } from './ticket-changes.ts';
-import { othersClaim, pendingOf, rootIn, ticketTables } from './ticket-rows.ts';
+import { pendingOf, rootIn, ticketTables } from './ticket-rows.ts';
 import { countTickets, readClaim } from './tickets.ts';
 
 /** ระหว่างดูโต๊ะ พนักงานต้องเห็นงานของเครื่องอื่นภายใน 5 วินาที (ADR R3-02) */
@@ -94,8 +94,10 @@ const readClosingTables = async (database: DeviceDatabase): Promise<unknown[]> =
     ({ payload }) => (payload as { table?: { id?: unknown } } | null)?.table?.id,
   );
 
+type LeftClaim = { ticketId: string; claimedAt: string };
+
 /** บิลที่เครื่องนี้จองไว้แต่ไม่ได้คิดเงินอยู่ เช่น กดออก หรือคำตอบของการจองมาช้า */
-const readLeftClaims = (database: DeviceDatabase): Promise<string[]> =>
+const readLeftClaims = (database: DeviceDatabase): Promise<LeftClaim[]> =>
   withLocalErrors(() =>
     database.transaction('r', ticketTables(database), async () => {
       const { deviceId } = await database.requireActiveDevice();
@@ -108,16 +110,16 @@ const readLeftClaims = (database: DeviceDatabase): Promise<string[]> =>
       const closing = await readClosingTables(database);
       return claimed
         .filter(({ id, tableId }) => id !== paying && !closing.includes(tableId))
-        .map(({ id }) => id);
+        .flatMap(({ id, claim }) => (claim ? { ticketId: id, claimedAt: claim.claimedAt } : []));
     }),
   );
 
-const forgetClaim = (database: DeviceDatabase, ticketId: string): Promise<void> =>
+const forgetClaim = (database: DeviceDatabase, { ticketId, claimedAt }: LeftClaim): Promise<void> =>
   withLocalErrors(() =>
     database.transaction('rw', database.state, database.tickets, async () => {
       const { deviceId } = await database.requireActiveDevice();
       const ticket = await database.tickets.get(ticketId);
-      if (ticket?.claim && !othersClaim(ticket, deviceId)) {
+      if (ticket?.claim?.deviceId === deviceId && ticket.claim.claimedAt === claimedAt) {
         await database.tickets.put({ ...ticket, claim: null });
       }
     }),
@@ -127,12 +129,13 @@ async function releaseLeft(database: DeviceDatabase): Promise<void> {
   if ((await readLeftClaims(database)).length === 0) return;
   await navigator.locks.request(claimLock(database), { ifAvailable: true }, async (lock) => {
     if (!lock) return;
-    for (const ticketId of await readLeftClaims(database)) {
-      const { ok, status } = await fetchJson('DELETE', `/v1/tickets/${ticketId}/claim`, {
-        timeoutMs: CLAIM_WAIT_MS,
-      });
+    for (const left of await readLeftClaims(database)) {
+      // คำขอที่ไปถึงช้าต้องไม่เลิกการจองครั้งใหม่ของเครื่องนี้
+      const claimedAt = encodeURIComponent(left.claimedAt);
+      const path = `/v1/tickets/${left.ticketId}/claim?claimed_at=${claimedAt}`;
+      const { ok, status } = await fetchJson('DELETE', path, { timeoutMs: CLAIM_WAIT_MS });
       if (!ok) throw new NotFinished(`release ${status}`);
-      await forgetClaim(database, ticketId);
+      await forgetClaim(database, left);
     }
   });
 }

@@ -14,6 +14,7 @@ import type {
 import { MAX_HELD_BILLS } from './held-bills.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 import { addOperations } from './operations.ts';
+import { readStations } from './stations.ts';
 import {
   isSameOrder,
   mergeOrdered,
@@ -56,8 +57,10 @@ export type OpenTables = {
   tables: { id: string; name: string; zone: string | null }[];
   /** เรียงจากที่เปิดก่อน รวมโต๊ะที่เจ้าของเลิกใช้ไปแล้ว */
   tickets: OpenTicket[];
-  /** ร้านมีจุดคิดเงินอื่น ซึ่งอาจสั่งหรือคิดเงินโต๊ะเดียวกัน */
+  /** ร้านมีจุดอื่น ซึ่งอาจสั่งเข้าโต๊ะเดียวกัน */
   hasOtherRegisters: boolean;
+  /** ชื่อจุดอื่นที่คิดเงินโต๊ะเดียวกันได้ */
+  payAt: string[];
   /** ตามรหัส ไม่มีเมื่อพนักงานถูกลบออกจากเครื่องแล้ว */
   staffNames: Record<string, string>;
 };
@@ -114,7 +117,7 @@ export const readCartTable = (database: DeviceDatabase): Promise<CartTable | nul
   readWith(database, async () => (await database.readState('cartTable')) ?? null);
 
 export const countTickets = (database: DeviceDatabase): Promise<number> =>
-  readWith(database, () => countOpenTickets(database));
+  readWith(database, async () => (await readOpenBills(database)).length);
 
 export const hasTicketCancel = (database: DeviceDatabase, id: string): Promise<boolean> =>
   readWith(database, async () => (await database.operations.get({ opId: id })) !== undefined);
@@ -174,9 +177,16 @@ async function readOpenBills(database: DeviceDatabase): Promise<OpenBill[]> {
 const findOpenBill = async (database: DeviceDatabase, tableId: string) =>
   (await readOpenBills(database)).find(({ ticket }) => ticket.tableId === tableId)?.ticket;
 
-/** จำนวนโต๊ะที่ยังไม่คิดเงิน เรียกใน transaction ที่อ่านตารางของโต๊ะได้ */
-export const countOpenTickets = async (database: DeviceDatabase): Promise<number> =>
-  (await readOpenBills(database)).length;
+/**
+ * ปิดกะขณะมีโต๊ะเปิดได้เมื่อจุดอื่นคิดเงินต่อได้ รอบที่ยังไม่สั่งอยู่ในเครื่องนี้เครื่องเดียว
+ * จึงต้องจบก่อน เรียกใน transaction ที่อ่านตารางของโต๊ะและ `registers` ได้
+ */
+export async function canLeaveTables(database: DeviceDatabase): Promise<boolean> {
+  const bills = await readOpenBills(database);
+  if (bills.length === 0) return true;
+  const hasDraft = bills.some(({ ticket }) => ticket.draft.length > 0);
+  return !hasDraft && (await readStations(database)).payAt.length > 0;
+}
 
 /** ทุกโต๊ะที่เครื่องนี้รู้ สถานะและยอดคิดจากแถวทุกครั้ง */
 export function readTables(database: DeviceDatabase): Promise<OpenTables> {
@@ -186,18 +196,17 @@ export function readTables(database: DeviceDatabase): Promise<OpenTables> {
       'r',
       [...ticketTables(database), diningTables, registers, shops, staff],
       async (): Promise<OpenTables> => {
-        const { deviceId, registerId } = await database.requireDevice();
+        const { deviceId } = await database.requireDevice();
         const [shop, dining, bills, stations, people, unsent] = await Promise.all([
           shops.toCollection().first(),
           diningTables.toArray(),
           readOpenBills(database),
-          registers.toArray(),
+          readStations(database),
           staff.toArray(),
           pendingOf(database, 'ticket.order').toArray(),
         ]);
         const rows = shop && usesTables(shop) ? dining : [];
         const unsentRounds = new Set(unsent.map(({ opId }) => opId));
-        const ownName = stations.find(({ id }) => id === registerId)?.name ?? '';
         return {
           tables: rows
             .sort((a, b) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : 1))
@@ -212,11 +221,12 @@ export function readTables(database: DeviceDatabase): Promise<OpenTables> {
                 .filter(({ settledMilli, remainingMilli }) => !settledMilli || remainingMilli > 0)
                 .map((item) => ({
                   ...item,
-                  registerName: item.registerName ?? ownName,
+                  registerName: item.registerName ?? stations.ownName,
                   isUnsent: unsentRounds.has(item.roundId),
                 })),
             })),
-          hasOtherRegisters: stations.length > 1,
+          hasOtherRegisters: stations.hasOthers,
+          payAt: stations.payAt,
           staffNames: Object.fromEntries(people.map(({ id, name }) => [id, name])),
         };
       },

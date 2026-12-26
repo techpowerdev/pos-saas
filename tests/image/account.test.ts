@@ -529,6 +529,56 @@ describe('จับคู่เครื่อง', () => {
     expect(replies.map((reply) => reply.body.code).sort()).toEqual(['02', '03', '04', '05']);
   });
 
+  it('ตั้งจุดเป็นรับออเดอร์อย่างเดียวได้ เครื่องอื่นรู้ และมีประวัติ', async () => {
+    const { owner, registerId, shopId } = await openShop();
+    const { body: added } = await owner.post('/v1/registers', { name: 'จุด 2' });
+    expect(added.takesPayment).toBe(true);
+    const { device } = await enroll(owner, registerId);
+    const path = `/v1/registers/${added.id}`;
+    // ส่งซ้ำได้ผลเดิมและลงประวัติครั้งเดียว
+    for (let i = 0; i < 2; i += 1) {
+      expect((await owner.patch(path, { takesPayment: false })).status).toBe(200);
+    }
+    const listed = async () => {
+      const { registers } = registerListSchema.parse((await owner.get('/v1/registers')).body);
+      return registers.map(({ takesPayment }) => takesPayment);
+    };
+    expect(await listed()).toEqual([true, false]);
+    const { body: pulled } = await device.get('/v1/sync/pull?from=0');
+    const rows = (pulled.registers as { id: string; takesPayment: boolean }[]).map(
+      ({ id, takesPayment }) => [id, takesPayment],
+    );
+    expect(Object.fromEntries(rows)).toEqual({ [registerId]: true, [added.id]: false });
+    expect((await owner.patch(path, { takesPayment: true })).status).toBe(200);
+    expect(await listed()).toEqual([true, true]);
+    const logs = await admin<{ before: unknown; after: unknown }>(
+      `SELECT before, after FROM pos.audit_logs
+       WHERE shop_id = $1 AND action = 'register.update' ORDER BY id`,
+      [shopId],
+    );
+    const at = (takes: boolean) => ({ name: 'จุด 2', takes_payment: takes });
+    expect(logs).toEqual([
+      { before: at(true), after: at(false) },
+      { before: at(false), after: at(true) },
+    ]);
+  });
+
+  it('ร้านเหลือจุดที่รับเงินได้อย่างน้อยหนึ่งจุดเสมอ แม้กดพร้อมกัน', async () => {
+    const { owner, registerId } = await openShop();
+    const orderOnly = (id: string) => owner.patch(`/v1/registers/${id}`, { takesPayment: false });
+    const refused = { status: 409, body: { code: 'last_paying_register' } };
+    expect(await orderOnly(registerId)).toMatchObject(refused);
+    expect(await orderOnly(randomUUID())).toMatchObject({ status: 404 });
+    for (let round = 0; round < 5; round += 1) {
+      const { body } = await owner.post('/v1/registers', { name: `จุด ${round}` });
+      const { registers } = registerListSchema.parse((await owner.get('/v1/registers')).body);
+      const paying = registers.filter(({ takesPayment }) => takesPayment).map(({ id }) => id);
+      expect(paying).toContain(body.id);
+      const replies = await Promise.all(paying.map(orderOnly));
+      expect(replies.map(({ status }) => status).sort()).toEqual([200, 409]);
+    }
+  });
+
   it('เครื่องได้ข้อมูลที่ใช้ตรวจ PIN ตอนไม่มีเน็ต', async () => {
     const { owner, registerId } = await openShop();
     await owner.post('/v1/staff', { name: 'คนขาย', pin: '4829' });
@@ -930,6 +980,10 @@ describe('ใครเรียก API ไหนได้', () => {
     'POST /v1/shops': (shop) => ['/v1/shops', { ...newShop, shopId: shop.shopId }],
     'GET /v1/registers': (shop) => [`/v1/registers?shopId=${shop.shopId}`],
     'POST /v1/registers': (shop) => ['/v1/registers', { name: 'จุด', shopId: shop.shopId }],
+    'PATCH /v1/registers/:id': (shop) => [
+      `/v1/registers/${shop.registerId}`,
+      { takesPayment: false },
+    ],
     'POST /v1/devices/enrollment-codes': (shop) => [
       '/v1/devices/enrollment-codes',
       { registerId: shop.registerId },

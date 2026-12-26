@@ -1,4 +1,4 @@
-import { type ClaimResult, claimTicketSchema } from '@pos/core';
+import { type ClaimResult, claimTicketSchema, releaseTicketQuerySchema } from '@pos/core';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit, deviceOf, parse, parseQuery } from '../account/index.ts';
@@ -104,13 +104,15 @@ export function registerTickets(app: FastifyInstance, database: Database): void 
   app.delete('/v1/tickets/:id/claim', access, (request) => {
     const { shopId, deviceId } = deviceOf(request);
     const { id } = parse(idParams, request.params);
+    const { claimedAt } = parseQuery(releaseTicketQuerySchema, request.query);
     return database.withShop(shopId, async (tx) => {
       const rev = await lockTickets(tx, shopId);
       const { rowCount } = await tx.query(
         `UPDATE pos.tickets SET claimed_device_id = NULL, claimed_staff_id = NULL,
            claimed_at = NULL, rev = $4
-         WHERE shop_id = $1 AND id = $2 AND claimed_device_id = $3`,
-        [shopId, await findRoot(tx, shopId, id), deviceId, rev],
+         WHERE shop_id = $1 AND id = $2 AND claimed_device_id = $3
+           AND ($5::timestamptz IS NULL OR claimed_at = $5)`,
+        [shopId, await findRoot(tx, shopId, id), deviceId, rev, claimedAt],
       );
       return { isReleased: rowCount === 1 };
     });

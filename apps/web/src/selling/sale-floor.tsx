@@ -31,6 +31,8 @@ import { loadCart, settleCart } from './use-saved-cart.ts';
 type SaleFloorProps = Omit<SalePageProps, 'table' | 'isNewTable' | 'onTables'> & {
   savedTable: CartTable | null;
   hasTables: boolean;
+  /** เครื่องนี้สั่งและยกเลิกได้ แต่ไม่มีหน้ารับเงิน */
+  isOrderOnly: boolean;
 };
 
 /** บิลที่ขึ้นจออยู่ `visit` เปลี่ยนทุกครั้งที่เปลี่ยนบิล หน้าขายจึงเริ่มใหม่จากบิลนั้น */
@@ -53,10 +55,10 @@ const hasDiscount = ({ bill }: Pick<OpenTicket, 'bill'>) =>
 
 /** เลือกว่าจะเห็นหน้าโต๊ะหรือหน้าขาย ร้านที่ไม่ใช้โต๊ะได้หน้าขายเสมอ */
 export function SaleFloor(props: SaleFloorProps) {
-  const { savedTable, hasTables, savedCart, savedPayments, ...sale } = props;
+  const { savedTable, hasTables, isOrderOnly, savedCart, savedPayments, ...sale } = props;
   const [place, setPlace] = useState<Place>(() =>
-    // บิลหน้าร้านที่ทำค้างต้องเห็นก่อน
-    hasTables && !savedTable && savedCart.lines.length === 0
+    // บิลหน้าร้านที่ทำค้างต้องเห็นก่อน เว้นแต่เครื่องนี้รับเงินไม่ได้
+    hasTables && !savedTable && (isOrderOnly || savedCart.lines.length === 0)
       ? { name: 'tables', message: null }
       : {
           ...{ name: 'sale', visit: 0, cart: savedCart, payments: savedPayments },
@@ -68,6 +70,7 @@ export function SaleFloor(props: SaleFloorProps) {
     return (
       <Tables
         {...sale}
+        isOrderOnly={isOrderOnly}
         message={place.message}
         onSell={(next) => setPlace({ name: 'sale', visit: Date.now(), ...next })}
       />
@@ -188,6 +191,7 @@ function Tables(props: TablesProps) {
     takeOver: TicketClaim | null,
   ) => {
     if (isClaiming || billSwitch.isRunningNow()) return;
+    // นับเครื่องรับออเดอร์ด้วย เพราะอาจสั่งเพิ่มไปแล้ว หรือยังรับเงินได้จนปิดกะ
     const isAlone = typeof result === 'object' && !result.value.hasOtherRegisters;
     setMessage(null);
     setIsClaiming(true);
@@ -238,6 +242,7 @@ function Tables(props: TablesProps) {
           retry();
         }}
         canOpenNew={!isBlocked}
+        isOrderOnly={props.isOrderOnly}
         isBusy={billSwitch.isRunning || isClaiming}
         isClaiming={isClaiming}
         isUnchecked={isUnchecked}

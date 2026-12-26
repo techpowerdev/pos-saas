@@ -50,6 +50,7 @@ export const testRegister = (code: string): PullResponse['registers'][number] =>
   taxMode: 'receipt_only',
   rdMachineCode: null,
   rdApprovedFrom: null,
+  takesPayment: true,
 });
 
 export const testProduct = (n: number, rev = n): PullResponse['products'][number] => ({

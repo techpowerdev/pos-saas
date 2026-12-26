@@ -10,6 +10,7 @@ import {
   type OpenShift,
   readCartTable,
   readCatalog,
+  readIsOrderOnly,
   readPayments,
   readPullProgress,
   readShift,
@@ -41,6 +42,8 @@ type State =
       savedTable: CartTable | null;
       /** เจ้าของเปิดใช้โต๊ะ หรือยังมีโต๊ะที่เปิดค้างจากก่อนปิดสวิตช์ */
       hasTables: boolean;
+      /** รับออเดอร์อย่างเดียว ไม่ต้องเปิดกะ */
+      isOrderOnly: boolean;
       /** `null` คือต้องเปิดกะก่อนขาย */
       shift: OpenShift | null;
     };
@@ -49,15 +52,23 @@ async function load(database: DeviceDatabase): Promise<State> {
   const { complete } = await readPullProgress(database);
   if (!complete) return { name: 'not-ready' };
   const savedCart = await loadCart(database);
-  const [rows, { shop, taxProfiles, context }, savedPayments, savedTable, tickets, shift] =
-    await Promise.all([
-      readCatalog(database),
-      readShop(database),
-      readPayments(database),
-      readCartTable(database),
-      countTickets(database),
-      readShift(database),
-    ]);
+  const [
+    rows,
+    { shop, taxProfiles, context },
+    savedPayments,
+    savedTable,
+    tickets,
+    shift,
+    isOrderOnly,
+  ] = await Promise.all([
+    readCatalog(database),
+    readShop(database),
+    readPayments(database),
+    readCartTable(database),
+    countTickets(database),
+    readShift(database),
+    readIsOrderOnly(database),
+  ]);
   if (!shop || !context) return { name: 'not-ready' };
   if (!context.docSeries.some(({ docType }) => docType === 'receipt')) {
     return { name: 'no-doc-series' };
@@ -71,7 +82,8 @@ async function load(database: DeviceDatabase): Promise<State> {
     savedCart,
     savedPayments,
     savedTable,
-    hasTables: usesTables(shop) || tickets > 0,
+    hasTables: usesTables(shop) || tickets > 0 || isOrderOnly,
+    isOrderOnly,
     shift,
   };
 }
@@ -118,6 +130,8 @@ function LoadedSale(props: LoadedSaleProps) {
         if (now.name !== 'ready') return loaded;
         // ขายอยู่แล้วรับสินค้าและภาษีชุดใหม่ ส่วนบิลที่ทำอยู่คงราคาเดิม
         if (loaded.name !== 'ready') return now;
+        // ก่อนหน้านี้อยู่หน้าเปิดกะ ไม่มีบิลบนจอ
+        if (loaded.isOrderOnly && !now.isOrderOnly && !now.shift) return loaded;
         // การอ่านที่เริ่มก่อนเปิดกะยังไม่เห็นกะที่เพิ่งเปิด
         const { savedCart, savedPayments, savedTable } = now;
         return {
@@ -142,16 +156,21 @@ function LoadedSale(props: LoadedSaleProps) {
 
   if (state.name === 'ready') {
     const { name: _name, shift, ...shop } = state;
-    if (!shift) {
+    if (!shift && !shop.isOrderOnly) {
       return (
         <OpenShiftPage
           database={database}
           seller={person.seller}
           onRenew={person.onRenew}
           hasCart={shop.savedCart.lines.length > 0}
-          onOpened={(opened) =>
-            setState((now) => (now.name === 'ready' ? { ...now, shift: opened } : now))
-          }
+          onOpened={async (opened) => {
+            // เครื่องที่เพิ่งเปลี่ยนจากรับออเดอร์อย่างเดียวอาจมีรอบที่ยังไม่สั่งซึ่งใหม่กว่าที่อ่านไว้
+            const latest = await load(database).catch(() => null);
+            setState((now) => {
+              const shown = latest?.name === 'ready' ? latest : now;
+              return shown.name === 'ready' ? { ...shown, isOrderOnly: false, shift: opened } : now;
+            });
+          }}
           onTabReplaced={onTabReplaced}
         />
       );

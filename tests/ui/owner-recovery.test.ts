@@ -174,6 +174,7 @@ describe('รับร้านคืน', () => {
       id: '00000000-0000-4000-8000-000000000703',
       code: '02',
       name: 'จุดคิดเงิน 2',
+      takesPayment: true,
       device: { ...suspect, enrolledAt: api.recovery.at(-10) },
       previousDevices: [],
     });

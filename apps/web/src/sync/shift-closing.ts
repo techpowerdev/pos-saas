@@ -23,7 +23,7 @@ import { describeRefund, type LocalRefund } from './refund.ts';
 import { lastShiftClose, nameOf, openShiftSeq } from './shift.ts';
 import { newShiftClose, type ShiftClosing } from './shift-close.ts';
 import { ticketTables } from './ticket-rows.ts';
-import { countOpenTickets } from './tickets.ts';
+import { canLeaveTables } from './tickets.ts';
 
 /** การใช้ PIN เจ้าของหนึ่งครั้ง งานใหม่ที่ให้เจ้าของอนุมัติต้องเพิ่มที่นี่และใน `buildReport` */
 export type OwnerApproval = {
@@ -167,7 +167,7 @@ async function requireReadyShift(database: DeviceDatabase, shiftId: string): Pro
     (await database.readState('heldBills'))?.length ||
     (await database.readState('cart'))?.length ||
     (await readPaymentRows(database)).length ||
-    (await countOpenTickets(database));
+    !(await canLeaveTables(database));
   if (isBusy) throw new LocalError('bills_left');
   return shift;
 }
@@ -185,24 +185,28 @@ export function confirmCount(
   database: DeviceDatabase,
   { id, shiftId, countedSatang }: { id: string; shiftId: string; countedSatang: number },
 ): Promise<CountResult> {
-  const { staff, products } = database;
+  const { staff, products, registers } = database;
   return withLocalErrors(() =>
-    database.transaction('rw', [...ticketTables(database), staff, products], async () => {
-      await database.requireSaleTab();
-      const report = await buildReport(database, await requireReadyShift(database, shiftId));
-      const before = await readCount(database, shiftId);
-      if (before?.lastId === id) return { report, count: before };
-      const count: ShiftCount = {
-        firstCountedSatang: countedSatang,
-        firstExpectedSatang: report.expectedSatang,
-        ...before,
-        shiftId,
-        countTimes: (before?.countTimes ?? 0) + 1,
-        lastId: id,
-      };
-      await database.writeState('shiftCount', count);
-      return { report, count };
-    }),
+    database.transaction(
+      'rw',
+      [...ticketTables(database), staff, products, registers],
+      async () => {
+        await database.requireSaleTab();
+        const report = await buildReport(database, await requireReadyShift(database, shiftId));
+        const before = await readCount(database, shiftId);
+        if (before?.lastId === id) return { report, count: before };
+        const count: ShiftCount = {
+          firstCountedSatang: countedSatang,
+          firstExpectedSatang: report.expectedSatang,
+          ...before,
+          shiftId,
+          countTimes: (before?.countTimes ?? 0) + 1,
+          lastId: id,
+        };
+        await database.writeState('shiftCount', count);
+        return { report, count };
+      },
+    ),
   );
 }
 
@@ -254,24 +258,28 @@ export const readLatestClosedShift = (database: DeviceDatabase) =>
  */
 export function closeShift(database: DeviceDatabase, closing: ShiftClosing): Promise<void> {
   const { opId, shiftId, expectedSatang } = closing;
-  const { state, operations, staff, products } = database;
+  const { state, operations, staff, products, registers } = database;
   return withLocalErrors(() =>
-    database.transaction('rw', [...ticketTables(database), staff, products], async () => {
-      await database.requireSaleTab();
-      if (await operations.get({ opId })) return;
-      const shift = await requireReadyShift(database, shiftId);
-      const count = await readCount(database, shiftId);
-      const report = await buildReport(database, shift);
-      if (!count || report.expectedSatang !== expectedSatang) {
-        throw new LocalError('amount_changed');
-      }
-      const operation = newShiftClose(closing, count);
-      // งานที่เซิร์ฟเวอร์อ่านไม่ได้จะถูกกัก จึงต้องหยุดก่อนบันทึก
-      const { success, error } = shiftCloseSchema.safeParse(operation.payload);
-      if (!success) throw new LocalError('invalid_data', { cause: error });
-      await addOperations(database, [operation]);
-      // เปิดโต๊ะว่างค้างไว้โดยไม่ใส่อะไร กะถัดไปเริ่มที่หน้าโต๊ะ
-      await state.bulkDelete(['shift', 'shiftCount', 'cartTable']);
-    }),
+    database.transaction(
+      'rw',
+      [...ticketTables(database), staff, products, registers],
+      async () => {
+        await database.requireSaleTab();
+        if (await operations.get({ opId })) return;
+        const shift = await requireReadyShift(database, shiftId);
+        const count = await readCount(database, shiftId);
+        const report = await buildReport(database, shift);
+        if (!count || report.expectedSatang !== expectedSatang) {
+          throw new LocalError('amount_changed');
+        }
+        const operation = newShiftClose(closing, count);
+        // งานที่เซิร์ฟเวอร์อ่านไม่ได้จะถูกกัก จึงต้องหยุดก่อนบันทึก
+        const { success, error } = shiftCloseSchema.safeParse(operation.payload);
+        if (!success) throw new LocalError('invalid_data', { cause: error });
+        await addOperations(database, [operation]);
+        // เปิดโต๊ะว่างค้างไว้โดยไม่ใส่อะไร กะถัดไปเริ่มที่หน้าโต๊ะ
+        await state.bulkDelete(['shift', 'shiftCount', 'cartTable']);
+      },
+    ),
   );
 }

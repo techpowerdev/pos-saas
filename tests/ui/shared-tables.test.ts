@@ -37,7 +37,15 @@ afterEach(async () => {
 
 const staffId = (n: number) => `00000000-0000-4000-8000-00000000002${n}`;
 
-type StationOptions = { width?: number; registerCount?: number; tableCount?: number };
+type StationOptions = {
+  width?: number;
+  registerCount?: number;
+  tableCount?: number;
+  /** จุดที่รับออเดอร์อย่างเดียว */
+  orderOnly?: number;
+  /** เปิดกะผ่านหน้าจอ ใช้กับข้อที่ปิดกะ ข้ออื่นข้ามขั้นนี้ */
+  hasRealShift?: boolean;
+};
 
 /** เครื่องขายหนึ่งเครื่องของร้านเดียวกัน แต่ละเครื่องมีเบราว์เซอร์ เน็ต และฐานข้อมูลของตัวเอง */
 class Station {
@@ -65,7 +73,8 @@ class Station {
   }
 
   static async start(n: number, staff: string, options: StationOptions = {}): Promise<Station> {
-    const { width = 1280, registerCount = 2, tableCount = 6 } = options;
+    const { width = 1280, registerCount = 2, tableCount = 6, orderOnly = 0 } = options;
+    const { hasRealShift = false } = options;
     const context = await web.browser.newContext({
       viewport: { width, height: 800 },
       reducedMotion: 'reduce',
@@ -80,7 +89,7 @@ class Station {
     await page.getByLabel('รหัสจับคู่ 8 หลัก', { exact: true }).fill(pairingCode);
     await station.button('จับคู่เครื่อง').click();
     await station.button(new RegExp(`^${staff}`)).waitFor();
-    await station.run('await skipOpenShift(database);');
+    if (n !== orderOnly && !hasRealShift) await station.run('await skipOpenShift(database);');
     api.shopData = await station.run(`
       const shop = tables.withTables(shopData('vat', data.testId(1, 1), 0), ${tableCount});
       const { registerId, branchId } = await sync.readShop(database).then(({ device }) => device);
@@ -97,10 +106,11 @@ class Station {
         registers: [
           { ...own, id: registerId, branchId, name: 'จุด ${n}' },
           ...others.map((name, index) => ({ ...own, id: data.testId(40, index), branchId, name })),
-        ],
+        ].map((row) => ({ ...row, takesPayment: row.name !== 'จุด ${orderOnly}' })),
       };`);
     await station.run('await sync.syncNow();');
     await station.enter();
+    if (hasRealShift) await station.openShift();
     await station.board().waitFor();
     return station;
   }
@@ -135,6 +145,37 @@ class Station {
   async enter() {
     await this.button(new RegExp(`^${this.staff}`)).click();
     for (const digit of PIN) await this.button(digit).click();
+  }
+  /** เจ้าของเปลี่ยนจากเครื่องอื่น แล้วเครื่องนี้รับข้อมูลร้าน */
+  async setTakesPayment(n: number, takesPayment: boolean) {
+    const { shopData } = this.api;
+    if (!shopData) throw new Error('ยังไม่มีข้อมูลร้าน');
+    const rev = shopData.to + 1;
+    const registers = shopData.registers.map((row) =>
+      row.name === `จุด ${n}` ? { ...row, rev, takesPayment } : row,
+    );
+    this.api.shopData = { ...shopData, to: rev, registers };
+    await this.run('await sync.syncNow();');
+  }
+  tabs = () => this.page.getByRole('navigation').getByRole('button').allInnerTexts();
+  goTo = (tab: string) =>
+    this.page.getByRole('navigation').getByRole('button', { name: tab, exact: true }).click();
+  async openShift() {
+    await this.page.getByRole('heading', { name: 'เปิดกะ' }).waitFor();
+    await this.pauseTaps();
+    for (const digit of ['1', '0', '00']) await this.button(digit).click();
+    await this.button('เปิดกะและเริ่มขาย').click();
+  }
+  /** นับเงินให้ครบพอดีแล้วปิดกะ */
+  async closeShift(cash: Record<string, number>) {
+    for (const [name, pieces] of Object.entries(cash)) {
+      const field = this.page.getByLabel(`จำนวน ${name} บาท`, { exact: true });
+      await field.fill(String(pieces));
+    }
+    await this.button('ยืนยันยอดที่นับ').click();
+    await this.pauseTaps();
+    await this.page.getByRole('main').getByRole('button', { name: 'ปิดกะ' }).click();
+    await this.page.getByRole('heading', { name: 'ปิดกะแล้ว' }).waitFor();
   }
   async setOnline(online: boolean) {
     this.api.online = online;
@@ -593,6 +634,157 @@ describe('เน็ตหลุด', () => {
   });
 });
 
+describe('เครื่องรับออเดอร์อย่างเดียว', () => {
+  it('สั่งและยกเลิกได้โดยไม่เปิดกะ ไม่มีหน้ารับเงินกับกะ แล้วจุดรับเงินคิดเงินต่อ', async () => {
+    const [first, phone] = await startTwo({ orderOnly: 2 });
+    expect(await phone.tabs()).toEqual(['โต๊ะ', 'สินค้า']);
+    expect(await phone.button('ขายหน้าร้าน').count()).toBe(0);
+    await phone.order(5, 'โซดา', 'ปลาเส้น');
+    await first.card(5, 'มีลูกค้า\\s*22.00').waitFor();
+    await phone.card(5).click();
+    const detail = phone.detail(5);
+    await detail.getByText('เครื่องนี้รับออเดอร์อย่างเดียว คิดเงินที่ จุด 1').waitFor();
+    expect(await detail.innerText()).toMatch(/ยอดตอนนี้\s*22\.00/);
+    expect(await detail.getByRole('button', { name: /^คิดเงิน/ }).count()).toBe(0);
+
+    await phone.button('ยกเลิก ปลาเส้น รอบที่ 1').click();
+    await phone.page.getByRole('dialog').getByText('สั่งผิด').click();
+    await phone.button('ยืนยันยกเลิกรายการ').click();
+    await first.card(5, 'มีลูกค้า\\s*12.00').waitFor();
+    await first.startPaying(5, '12.00');
+    // จองที่จุดรับเงินแล้ว เครื่องนี้แย่งไปคิดเงินไม่ได้
+    await phone.text('กำลังคิดเงินที่ จุด 1').waitFor();
+    expect(await phone.button('คิดเงินที่เครื่องนี้แทน').count()).toBe(0);
+    await first.payCash('12.00');
+    await phone.card(5, 'ว่าง').waitFor();
+    expect(await phone.orders()).toEqual([]);
+  });
+
+  it('จุดรับเงินที่ไม่มีเน็ตต้องยืนยันก่อน เพราะเครื่องรับออเดอร์อาจสั่งเพิ่มไปแล้ว', async () => {
+    const [first, phone] = await startTwo({ orderOnly: 2 });
+    await phone.setOnline(false);
+    await phone.order(5, 'โซดา');
+    await phone.setOnline(true);
+    await first.card(5, 'มีลูกค้า\\s*12.00').waitFor({ timeout: 20_000 });
+    await first.setOnline(false);
+    await phone.order(5, 'ปลาเส้น');
+    await expect.poll(() => tickets.left('5')).toEqual(['โซดา 1', 'ปลาเส้น 1']);
+    await first.askToPay(5, '12.00');
+    await first.button('ถามแล้ว คิดเงินต่อ').waitFor();
+    expect(await first.button('รับเงิน 12.00').count()).toBe(0);
+  });
+
+  it('จุดที่เพิ่งเปลี่ยนยังรับเงินได้จนปิดกะ จุดรับเงินที่ไม่มีเน็ตจึงต้องยืนยันก่อน', async () => {
+    const [first, second] = await startTwo();
+    for (const station of [first, second]) await station.setTakesPayment(2, false);
+    await first.order(5, 'โซดา');
+    await second.card(5, 'มีลูกค้า\\s*12.00').waitFor();
+    await first.setOnline(false);
+    await second.startPaying(5, '12.00');
+    await second.payCash('12.00');
+    await first.askToPay(5, '12.00');
+    await first.button('ถามแล้ว คิดเงินต่อ').waitFor();
+  });
+
+  it('เปลี่ยนขณะเปิดกะ ยังรับเงินได้จนปิดกะ แล้วสลับกลับได้โดยรอบที่เลือกค้างไม่หาย', async () => {
+    const station = await Station.start(2, 'บอย', { hasRealShift: true });
+    await station.order(5, 'โซดา');
+    await station.setTakesPayment(2, false);
+    expect(await station.tabs()).toContain('กะ');
+    await station.startPaying(5, '12.00');
+    await station.payCash('12.00');
+    await station.button('กลับไปหน้าโต๊ะ').click();
+
+    await station.goTo('กะ');
+    await station.closeShift({ 'ธนบัตร 1,000': 1, 'เหรียญ 10': 1, 'เหรียญ 1': 2 });
+    expect(await station.button('เปิดกะใหม่').count()).toBe(0);
+    await station.button('ไปที่โต๊ะ').click();
+    await station.board().waitFor();
+    await expect.poll(station.tabs).toEqual(['โต๊ะ', 'สินค้า']);
+
+    await station.pick(1, 'โซดา', 'ปลาเส้น');
+    await station.setTakesPayment(2, true);
+    await station.openShift();
+    await station.text('กำลังสั่ง').waitFor();
+    expect(await station.where()).toMatchObject({ cart: ['โซดา 1', 'ปลาเส้น 1'], at: '1 order' });
+    await expect.poll(station.tabs).toEqual(['ขาย', 'บิล', 'สินค้า', 'กะ']);
+    await station.pauseTaps();
+    await station.send(1);
+  });
+});
+
+describe('ปิดกะขณะมีโต๊ะเปิด', () => {
+  const shiftHeading = (station: Station, name: string) =>
+    station.page.getByRole('heading', { name, exact: true });
+
+  it('จุดอื่นรับเงินได้ เห็นคำเตือนแล้วปิดได้ และจุดอื่นคิดเงินต่อ', async () => {
+    const [first, second] = await startTwo({ hasRealShift: true });
+    await first.order(5, 'โซดา', 'ปลาเส้น');
+    await first.order(1, 'โซดา');
+    await second.card(5, 'มีลูกค้า\\s*22.00').waitFor();
+    await first.goTo('กะ');
+    await shiftHeading(first, 'ยังมีโต๊ะเปิดอยู่ 2 โต๊ะ').waitFor();
+    const text = await first.page.getByRole('main').innerText();
+    expect(text).toMatch(/โต๊ะ 5\s+22\.00/);
+    expect(text).toMatch(/โต๊ะ 1\s+12\.00/);
+    expect(text).toContain('จุด 2 คิดเงินโต๊ะเหล่านี้ต่อ เงินจะเข้าลิ้นชักของ จุด 2');
+    expect(text).not.toContain('ยังไม่ส่ง');
+    await first.button('นับเงินต่อ').click();
+    await first.pauseTaps();
+    await first.closeShift({ 'ธนบัตร 1,000': 1 });
+    await second.startPaying(5, '22.00');
+    await second.payCash('22.00');
+    await expect.poll(() => tickets.left('5')).toEqual([]);
+    expect(tickets.left('1')).toEqual(['โซดา 1']);
+  });
+
+  it('รอบที่ยังไม่สั่งต้องจบก่อน และบอกเมื่อรายการยังไม่ส่ง', async () => {
+    const first = await Station.start(1, 'ฝน');
+    await first.setOnline(false);
+    await first.order(1, 'โซดา');
+    await first.pick(5, 'โซดา');
+    await first.button('หน้าโต๊ะ').click();
+    await first.card(5, 'ยังไม่สั่ง').waitFor();
+    await first.goTo('กะ');
+    await first.text('มีโต๊ะที่ยังไม่ได้กดสั่ง 1 โต๊ะ').waitFor();
+    expect(await first.button('นับเงินต่อ').count()).toBe(0);
+    await first.button('ไปหน้าขาย').click();
+    await first.pick(5);
+    await first.send(5);
+    await first.goTo('กะ');
+    await first.text(/มีรายการที่ยังไม่ส่ง/).waitFor();
+    await first.button('กลับไปที่โต๊ะ').click();
+    await first.board().waitFor();
+  });
+
+  it('จุดอื่นรับออเดอร์อย่างเดียว ยังปิดไม่ได้จนคิดเงินครบ', async () => {
+    const first = await Station.start(1, 'ฝน', { orderOnly: 2 });
+    await first.order(5, 'โซดา');
+    await first.goTo('กะ');
+    await first.text('มีโต๊ะที่ยังไม่คิดเงิน 1 โต๊ะ').waitFor();
+    expect(await first.button('นับเงินต่อ').count()).toBe(0);
+    const closing = `return sync.confirmCount(database, {
+      id: crypto.randomUUID(), shiftId: (await sync.readShift(database)).id, countedSatang: 0,
+    }).then(() => 'นับได้', ({ code }) => code);`;
+    expect(await first.run(closing)).toBe('bills_left');
+  });
+});
+
+it('คำขอเลิกจองที่ไปถึงช้าไม่เลิกการจองครั้งใหม่ของเครื่องเดิม', async () => {
+  const first = await Station.start(1, 'ฝน');
+  await first.order(5, 'โซดา');
+  await first.startPaying(5, '12.00');
+  const [releasing] = await Promise.all([
+    first.page.waitForRequest((request) => request.method() === 'DELETE'),
+    first.button('หน้าโต๊ะ').click(),
+  ]);
+  await expect.poll(() => tickets.claims).toEqual(['5 จุด 1', '5 เลิก']);
+  await first.pauseTaps();
+  await first.startPaying(5, '12.00');
+  await first.page.evaluate((url) => fetch(url, { method: 'DELETE' }), releasing.url());
+  expect(tickets.claims).toEqual(['5 จุด 1', '5 เลิก', '5 จุด 1']);
+});
+
 it('คำตอบเก่าที่มาทีหลังไม่ทำให้โต๊ะที่ปิดบิลแล้วเปิดกลับมา', async () => {
   const [first] = await startTwo();
   await first.order(5, 'โซดา');
@@ -697,25 +889,40 @@ it('โต๊ะที่เปิดค้างก่อนอัปเดต�
   await expect.poll(() => tickets.left('5')).toEqual([]);
 }, 60_000);
 
+/** จอ 360, 600 และ 1280 px ทั้งตัวหนังสือปกติและใหญ่ */
+async function expectEverySize({ page }: Station, name: string) {
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [360, 600, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const size of ['large', '']) {
+      await page.evaluate((value) => {
+        if (value) document.documentElement.dataset.textSize = value;
+        else delete document.documentElement.dataset.textSize;
+      }, size);
+      await expectAccessible(page);
+      const file = `test-results/ui/shared-tables-${name}-${width}${size && '-large'}.png`;
+      await page.screenshot({ path: file });
+    }
+  }
+}
+
+it('หน้าของเครื่องรับออเดอร์และปิดกะไม่ล้นจอและเข้าถึงได้', async () => {
+  const [first, phone] = await startTwo({ orderOnly: 2 });
+  await phone.order(5, 'โซดา', 'ปลาเส้น');
+  await phone.order(1, 'โซดา');
+  await expectEverySize(phone, 'order-only');
+  await phone.card(5).click();
+  await expectEverySize(phone, 'order-only-ticket');
+  await first.setTakesPayment(2, true);
+  await first.card(5, 'มีลูกค้า').waitFor();
+  await first.goTo('กะ');
+  await first.button('นับเงินต่อ').waitFor();
+  await expectEverySize(first, 'close-shift');
+}, 60_000);
+
 it('หน้าใหม่ไม่ล้นจอและเข้าถึงได้ ทั้งตัวหนังสือปกติและใหญ่', async () => {
   const [first, second] = await startTwo();
-  /** จอ 360, 600 และ 1280 px */
-  const everySize = async (name: string) => {
-    const { page } = first;
-    await page.evaluate(() => document.fonts.ready);
-    for (const width of [360, 600, 1280]) {
-      await page.setViewportSize({ width, height: 800 });
-      for (const size of ['large', '']) {
-        await page.evaluate((value) => {
-          if (value) document.documentElement.dataset.textSize = value;
-          else delete document.documentElement.dataset.textSize;
-        }, size);
-        await expectAccessible(page);
-        const file = `test-results/ui/shared-tables-${name}-${width}${size && '-large'}.png`;
-        await page.screenshot({ path: file });
-      }
-    }
-  };
+  const everySize = (name: string) => expectEverySize(first, name);
   await first.order(5, 'โซดา', 'ปลาเส้น');
   await first.order(1, 'โซดา');
   await second.order(5, 'โซดา');

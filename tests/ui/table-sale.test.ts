@@ -105,7 +105,10 @@ async function openTables(scenario = 'vat', count = 6) {
   await button(/^ฝน/).waitFor();
   await run('await skipOpenShift(database);');
   api.shopData = await run(`
-    const shop = shopData('${scenario}', data.testId(1, 1), 0);
+    const { device } = await sync.readShop(database);
+    const page = shopData('${scenario}', data.testId(1, 1), 0);
+    const registers = page.registers.map((row) => ({ ...row, id: device.registerId }));
+    const shop = { ...page, registers };
     return ${count > 0 ? `tables.withTables(shop, ${count})` : 'shop'};`);
   await run('await sync.syncNow();');
   await enter();

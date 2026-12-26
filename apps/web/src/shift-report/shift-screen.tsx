@@ -9,33 +9,45 @@ import {
   type ClosedShift,
   closeShift,
   confirmCount,
-  countTickets,
   type DeviceDatabase,
   hasCashMovement,
   LocalError,
   type LocalErrorCode,
+  type OpenTicket,
   readCashMovements,
   readClosedShift,
   readHeldBills,
   readLatestClosedShift,
   readPayments,
   readShift,
+  readTables,
   recordCashMovement,
   type ShiftReport,
+  useIsOrderOnly,
 } from '../sync/index.ts';
 import { CashMovePage, type CashMoveValues } from './cash-move-page.tsx';
 import { CashMovementsCard } from './cash-movements.tsx';
 import { ClosedShiftPage } from './closed-shift-page.tsx';
 import { type CashCounts, CountPage } from './count-page.tsx';
+import { OpenTablesPage } from './open-tables-page.tsx';
 import { ResultPage } from './result-page.tsx';
 import styles from './shift.module.css';
 
-type Unfinished = { heldBills: number; tables: number; cartLines: number; hasPayments: boolean };
+type Unfinished = {
+  heldBills: number;
+  tables: number;
+  /** โต๊ะที่มีรอบยังไม่สั่ง เครื่องอื่นไม่เห็นรอบนั้น */
+  unordered: number;
+  cartLines: number;
+  hasPayments: boolean;
+};
 type View =
   | { name: 'loading' | 'no-shift' }
   | { name: 'failed'; code: LocalErrorCode }
   /** บิลที่ยังไม่จบจะข้ามไปอยู่กะของคนถัดไปไม่ได้ */
   | ({ name: 'blocked'; shiftId: string } & Unfinished)
+  /** จุดอื่นคิดเงินโต๊ะที่เปิดอยู่ต่อได้ */
+  | { name: 'open-tables'; shiftId: string; tickets: OpenTicket[]; payAt: string[] }
   | { name: 'count' | 'cash-move'; shiftId: string }
   | { name: 'result'; shiftId: string; closeId: string; countedSatang: number; report: ShiftReport }
   | { name: 'closed'; closed: ClosedShift };
@@ -62,10 +74,10 @@ function errorText(code: LocalErrorCode, failed: string): string {
 
 async function load(database: DeviceDatabase, isResumed: boolean): Promise<View> {
   const cart = await settleCart(database, isResumed);
-  const [shift, heldBills, tables, payments] = await Promise.all([
+  const [shift, heldBills, { tickets, payAt }, payments] = await Promise.all([
     readShift(database),
     readHeldBills(database),
-    countTickets(database),
+    readTables(database),
     readPayments(database),
   ]);
   if (!shift) {
@@ -74,13 +86,16 @@ async function load(database: DeviceDatabase, isResumed: boolean): Promise<View>
   }
   const blocked = {
     heldBills: heldBills.length,
-    tables,
+    // คนที่ปิดกะต้องไม่เห็นว่าปิดได้ แล้วตัวบันทึกในเครื่องไม่ยอม (canLeaveTables)
+    tables: payAt.length === 0 ? tickets.length : 0,
+    unordered: tickets.filter(({ draft }) => draft.length > 0).length,
     cartLines: cart.lines.length,
     hasPayments: payments.length > 0,
   };
-  if (blocked.heldBills || tables || blocked.cartLines || blocked.hasPayments) {
+  if (Object.values(blocked).some(Boolean)) {
     return { name: 'blocked', shiftId: shift.id, ...blocked };
   }
+  if (tickets.length > 0) return { name: 'open-tables', shiftId: shift.id, tickets, payAt };
   return { name: 'count', shiftId: shift.id };
 }
 
@@ -117,6 +132,7 @@ function LoadedShift(props: LoadedShiftProps) {
   /** รายการที่ยังไม่รู้ว่าบันทึกแล้วหรือยัง ลองซ้ำด้วยรหัสและเวลาเดิมจึงไม่ได้สองรายการ */
   const [unconfirmed, setUnconfirmed] = useState<CashMoveRequest | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const isOrderOnly = useIsOrderOnly(database);
   useScanner(ignoreScan);
 
   /** ปุ่มของหน้าใหม่อยู่ที่เดิม การแตะซ้ำจึงต้องไม่ไปกด */
@@ -282,6 +298,15 @@ function LoadedShift(props: LoadedShiftProps) {
         );
       case 'blocked':
         return <Blocked {...view} movements={movementsCard(view.shiftId)} onSell={onSell} />;
+      case 'open-tables':
+        return (
+          <OpenTablesPage
+            {...view}
+            movements={movementsCard(view.shiftId)}
+            onBack={onSell}
+            onCount={() => show({ name: 'count', shiftId: view.shiftId })}
+          />
+        );
       case 'count':
         return (
           <CountPage
@@ -315,7 +340,7 @@ function LoadedShift(props: LoadedShiftProps) {
           />
         );
       case 'closed':
-        return <ClosedShiftPage closed={view.closed} onOpenNew={onSell} />;
+        return <ClosedShiftPage closed={view.closed} isOrderOnly={isOrderOnly} onSell={onSell} />;
     }
   };
   return (
@@ -338,6 +363,7 @@ type BlockedProps = Unfinished & {
 const Blocked = ({
   heldBills,
   tables,
+  unordered,
   cartLines,
   hasPayments,
   movements,
@@ -356,6 +382,12 @@ const Blocked = ({
       <Notice tone="error">
         <strong>มีโต๊ะที่ยังไม่คิดเงิน {tables} โต๊ะ</strong>
         <p>คิดเงินหรือยกเลิกให้หมดก่อน</p>
+      </Notice>
+    )}
+    {tables === 0 && unordered > 0 && (
+      <Notice tone="error">
+        <strong>มีโต๊ะที่ยังไม่ได้กดสั่ง {unordered} โต๊ะ</strong>
+        <p>เครื่องอื่นไม่เห็นรายการนั้น กดสั่งหรือลบออกก่อน</p>
       </Notice>
     )}
     {(cartLines > 0 || hasPayments) && (

@@ -183,6 +183,8 @@ export const api = {
   },
   registers: async () => (await call(registerListSchema, 'GET', '/v1/registers')).registers,
   addRegister: (name: string) => call(registerSchema, 'POST', '/v1/registers', { name }),
+  setTakesPayment: (id: string, takesPayment: boolean) =>
+    call(done, 'PATCH', `/v1/registers/${id}`, { takesPayment }),
   enrollmentCode: (registerId: string) =>
     call(enrollmentCodeSchema, 'POST', '/v1/devices/enrollment-codes', { registerId }),
   revokeDevice: (id: string) => call(done, 'POST', `/v1/devices/${id}/revoke`),

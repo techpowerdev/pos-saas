@@ -29,10 +29,15 @@ function approvalText(approval: OwnerApproval): { what: string; value: string } 
   };
 }
 
-type ClosedShiftPageProps = { closed: ClosedShift; onOpenNew: () => void };
+type ClosedShiftPageProps = {
+  closed: ClosedShift;
+  /** เจ้าของเปลี่ยนเครื่องนี้เป็นรับออเดอร์อย่างเดียวแล้ว จึงเปิดกะใหม่ไม่ได้ */
+  isOrderOnly: boolean;
+  onSell: () => void;
+};
 
 /** สรุปของกะที่บันทึกแล้ว ใช้ข้อมูลในเครื่องเท่านั้น */
-export function ClosedShiftPage({ closed, onOpenNew }: ClosedShiftPageProps) {
+export function ClosedShiftPage({ closed, isOrderOnly, onSell }: ClosedShiftPageProps) {
   const { opened, closing, report } = closed;
   const { sales, approvals, movements, refunds } = report;
   const now = new Date().toISOString();
@@ -95,8 +100,8 @@ export function ClosedShiftPage({ closed, onOpenNew }: ClosedShiftPageProps) {
           </dl>
         )}
       </Card>
-      <Button variant="next" onClick={onOpenNew}>
-        เปิดกะใหม่
+      <Button variant="next" onClick={onSell}>
+        {isOrderOnly ? 'ไปที่โต๊ะ' : 'เปิดกะใหม่'}
       </Button>
     </div>
   );

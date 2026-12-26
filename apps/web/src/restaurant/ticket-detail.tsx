@@ -17,6 +17,8 @@ type TicketDetailProps = {
   staffNames: Record<string, string>;
   /** ร้านมีเครื่องเดียวไม่ต้องบอกว่าสั่งจากจุดไหนหรือรอส่งให้ใครเห็น */
   hasOtherRegisters: boolean;
+  /** จุดที่คิดเงินได้ เมื่อเครื่องนี้รับออเดอร์อย่างเดียว `null` คือคิดเงินที่เครื่องนี้ได้ */
+  payAt: readonly string[] | null;
   sellerId: string;
   isBusy: boolean;
   /** กำลังจองคิดเงินกับเซิร์ฟเวอร์ */
@@ -42,7 +44,7 @@ const totalText = (satang: number | null) => (satang === null ? '–' : formatBa
 
 /** รายการของโต๊ะแยกตามรอบ */
 export function TicketDetail(props: TicketDetailProps) {
-  const { ticket, staffNames, hasOtherRegisters, sellerId, isBusy, isClaiming } = props;
+  const { ticket, staffNames, hasOtherRegisters, payAt, sellerId, isBusy, isClaiming } = props;
   const { onBack, onOrder, onPay, onCancel } = props;
   /** `null` ข้างในคือทั้งโต๊ะ */
   const [cancelling, setCancelling] = useState<{ item: ShownItem | null } | null>(null);
@@ -52,6 +54,18 @@ export function TicketDetail(props: TicketDetailProps) {
   const opener = staffNames[ticket.openedBy];
   const title = tableLabel(ticket.tableName);
   const hasDraft = ticket.draft.length > 0;
+  const orderButton = (
+    <Button
+      variant={hasDraft || payAt ? 'next' : 'secondary'}
+      disabled={isBusy}
+      onClick={({ nativeEvent }) => {
+        ignoreRepeatTap(nativeEvent);
+        onOrder();
+      }}
+    >
+      {hasDraft ? 'สั่งต่อ' : 'สั่งเพิ่ม'}
+    </Button>
+  );
 
   return (
     <section className={styles.detailPane} aria-label={title}>
@@ -147,17 +161,18 @@ export function TicketDetail(props: TicketDetailProps) {
           <Notice>ข้อมูลล่าสุดคือ {ticket.claim.registerName} กำลังคิดเงินโต๊ะนี้ ถามก่อนสั่งเพิ่มหรือยกเลิก</Notice>
         )}
         {hasDraft && <Notice>รอบนี้ยังไม่ได้สั่ง กดสั่งต่อเพื่อสั่งหรือลบออก แล้วจึงคิดเงินได้</Notice>}
+        {payAt && (
+          <>
+            <p className={styles.item}>
+              ยอดตอนนี้ <strong>{totalText(total)}</strong>
+            </p>
+            <Notice>
+              เครื่องนี้รับออเดอร์อย่างเดียว {payAt.length > 0 && `คิดเงินที่ ${payAt.join(' หรือ ')}`}
+            </Notice>
+          </>
+        )}
         <div className={styles.actions}>
-          <Button
-            variant={hasDraft ? 'next' : 'secondary'}
-            disabled={isBusy}
-            onClick={({ nativeEvent }) => {
-              ignoreRepeatTap(nativeEvent);
-              onOrder();
-            }}
-          >
-            {hasDraft ? 'สั่งต่อ' : 'สั่งเพิ่ม'}
-          </Button>
+          {!payAt && orderButton}
           {lines.length > 0 && (
             <Button
               variant="danger"
@@ -168,7 +183,8 @@ export function TicketDetail(props: TicketDetailProps) {
             </Button>
           )}
         </div>
-        {!hasDraft && (
+        {payAt && orderButton}
+        {!payAt && !hasDraft && (
           <Button
             variant="next"
             disabled={isBusy || lines.length === 0}

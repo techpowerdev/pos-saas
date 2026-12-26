@@ -49,7 +49,12 @@ function Frame(props: FrameProps) {
   );
 }
 
-type ClaimedTicketProps = StepProps & { claim: TicketClaim; now: number; onTakeOver: () => void };
+type ClaimedTicketProps = StepProps & {
+  claim: TicketClaim;
+  now: number;
+  /** `null` คือเครื่องนี้รับเงินไม่ได้ */
+  onTakeOver: (() => void) | null;
+};
 
 /** เครื่องอื่นกำลังคิดเงินโต๊ะนี้ จึงสั่งเพิ่มหรือยกเลิกไม่ได้ */
 export function ClaimedTicket({ claim, now, onTakeOver, ...step }: ClaimedTicketProps) {
@@ -61,15 +66,17 @@ export function ClaimedTicket({ claim, now, onTakeOver, ...step }: ClaimedTicket
       detail={`ยอด ${step.total}`}
       actions={
         <>
-          <Button
-            disabled={step.isBusy}
-            onClick={({ nativeEvent }) => {
-              ignoreRepeatTap(nativeEvent);
-              onTakeOver();
-            }}
-          >
-            {step.isBusy ? 'กำลังเช็กกับเครื่องอื่น' : 'คิดเงินที่เครื่องนี้แทน'}
-          </Button>
+          {onTakeOver && (
+            <Button
+              disabled={step.isBusy}
+              onClick={({ nativeEvent }) => {
+                ignoreRepeatTap(nativeEvent);
+                onTakeOver();
+              }}
+            >
+              {step.isBusy ? 'กำลังเช็กกับเครื่องอื่น' : 'คิดเงินที่เครื่องนี้แทน'}
+            </Button>
+          )}
           <Button variant="next" disabled={step.isBusy} onClick={step.onBack}>
             กลับไปที่โต๊ะ
           </Button>
@@ -92,7 +99,9 @@ export function ClaimedTicket({ claim, now, onTakeOver, ...step }: ClaimedTicket
         </dl>
       </Card>
       <Notice>สั่งเพิ่มหรือยกเลิกได้หลัง {registerName} คิดเงินเสร็จ</Notice>
-      <Notice>คิดเงินแทนเฉพาะเมื่อเครื่องนั้นเสียหรือค้าง ถาม{staffName}ก่อนว่ารับเงินลูกค้าไปแล้วหรือยัง</Notice>
+      {onTakeOver && (
+        <Notice>คิดเงินแทนเฉพาะเมื่อเครื่องนั้นเสียหรือค้าง ถาม{staffName}ก่อนว่ารับเงินลูกค้าไปแล้วหรือยัง</Notice>
+      )}
     </Frame>
   );
 }

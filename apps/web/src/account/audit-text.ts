@@ -326,6 +326,11 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   'register.create': (_, after) => ({
     what: `เพิ่มจุดคิดเงิน ${text(after, 'code')} ${text(after, 'name')}`,
   }),
+  'register.update': (_, after) => ({
+    what: after.takesPayment
+      ? `ให้ ${text(after, 'name')} รับเงินได้`
+      : `ให้ ${text(after, 'name')} รับออเดอร์อย่างเดียว`,
+  }),
   'device.enroll': (_, after) => ({ what: `จับคู่เครื่อง ${text(after, 'label')}` }),
   'device.revoke': (before) => ({ what: `ถอดเครื่อง ${text(before, 'label')}` }),
   'product.create': (_, after) => ({

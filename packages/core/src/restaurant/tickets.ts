@@ -102,6 +102,9 @@ export const claimTicketSchema = z.strictObject({
   takeOver: z.strictObject({ deviceId: id, claimedAt: time }).nullable(),
 });
 
+/** การจองที่เครื่องต้องการเลิก คำขอที่มาช้าจึงไม่ไปเลิกการจองครั้งใหม่ แอปรุ่นก่อนไม่ส่งมา */
+export const releaseTicketQuerySchema = z.object({ claimedAt: time.optional() });
+
 /** `isClaimed` เป็นเท็จเมื่อเครื่องอื่นจองอยู่หรือโต๊ะจ่ายแล้ว ดูสาเหตุได้จาก `changes` */
 export const claimResultSchema = z.object({
   isClaimed: z.boolean(),
