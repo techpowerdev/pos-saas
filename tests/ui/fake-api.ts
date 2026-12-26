@@ -114,7 +114,15 @@ export class FakeApi {
   private lastSeq = 0;
   shopName = 'ร้านสมมติ';
   idCardName: string | null = 'สมมติ ตัวอย่าง';
-  registers: Register[] = [{ id: id(1), code: '01', name: 'จุดคิดเงิน 1', device: null }];
+  registers: Register[] = [
+    { id: id(1), code: '01', name: 'จุดคิดเงิน 1', device: null, previousDevices: [] },
+  ];
+  /** เครื่องที่เบราว์เซอร์นี้เคยเป็น เซิร์ฟเวอร์จำตอนจับคู่ */
+  readonly previousDeviceIds: string[] = [];
+  /** ร้านที่จะจับคู่ครั้งต่อไป */
+  shopId = id(90);
+  /** คำขอส่งงานที่รับแล้ว ตามรหัสเครื่อง */
+  readonly pushedDevices: string[] = [];
   /** คนที่เลิกใช้แล้ว */
   archivedStaff: Staff[] = [];
   staff: (Staff & { pin: string })[] = [
@@ -204,17 +212,19 @@ export class FakeApi {
     if (!device) return reply(FakeApi.refuse(401, 'device_required', 'ต้องจับคู่ก่อน'));
     if (path === 'POST /v1/sync/push') {
       const body = pushRequestSchema.parse(fromJsonNames(route.request().postDataJSON()));
-      if (body.deviceId !== device.deviceId) {
+      const isPrevious = this.previousDeviceIds.includes(body.deviceId);
+      if (body.deviceId !== device.deviceId && !isPrevious) {
         return reply(FakeApi.refuse(409, 'wrong_device', 'เครื่องนี้ถูกเปลี่ยนการจับคู่แล้ว'));
       }
       this.pushSizes.push(body.operations.length);
+      this.pushedDevices.push(body.deviceId);
       const refused = this.refusePush(body.operations);
       if (refused) return reply(refused);
       const results = body.operations.map((operation): PushResponse['results'][number] => {
         const isDuplicate = this.received.has(operation.opId);
         if (!isDuplicate) this.receive(operation);
         if (isDuplicate) return { opId: operation.opId, status: 'duplicate', errorCode: null };
-        return device.status === 'revoked'
+        return device.status === 'revoked' || isPrevious
           ? { opId: operation.opId, status: 'quarantined', errorCode: 'device_revoked' }
           : { opId: operation.opId, status: 'applied', errorCode: null };
       });
@@ -475,8 +485,13 @@ export class FakeApi {
           }
         : register,
     );
-    this.me = { device: { status: 'active', shopId: id(90), deviceId, registerId }, owner: null };
-    return { status: 201, json: { shopId: id(90), branchId: id(80), registerId, deviceId } };
+    const { device: previous } = this.me;
+    const { shopId } = this;
+    if (previous?.status === 'revoked' && previous.shopId === shopId) {
+      this.previousDeviceIds.push(previous.deviceId);
+    } else this.previousDeviceIds.length = 0;
+    this.me = { device: { status: 'active', shopId, deviceId, registerId }, owner: null };
+    return { status: 201, json: { shopId, branchId: id(80), registerId, deviceId } };
   }
 
   private async profile(): Promise<DeviceProfile> {
@@ -484,7 +499,7 @@ export class FakeApi {
     if (!register) throw new Error('ไม่มีจุดคิดเงิน');
     return {
       shop: {
-        id: id(90),
+        id: this.shopId,
         name: this.shopName,
         businessType: this.businessType,
         discountCapBp: this.discountCapBp,
@@ -948,7 +963,13 @@ export class FakeApi {
     }
     if (path === 'POST /v1/registers') {
       const code = String(this.registers.length + 1).padStart(2, '0');
-      const added = { id: id(++this.last), code, name: String(body.name), device: null };
+      const added = {
+        id: id(++this.last),
+        code,
+        name: String(body.name),
+        device: null,
+        previousDevices: [],
+      };
       this.registers.push(added);
       return { status: 201, json: added };
     }

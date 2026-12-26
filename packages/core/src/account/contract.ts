@@ -153,6 +153,19 @@ export const registerSchema = z.object({
       pendingOps: z.number().int(),
     })
     .nullable(),
+  /** เครื่องที่ถูกถอดแล้วและยังไม่ยืนยันว่าส่งบิลครบ ล่าสุดอยู่ก่อน */
+  previousDevices: z
+    .array(
+      z.object({
+        id,
+        label: z.string(),
+        lastSeenAt: z.iso.datetime().nullable(),
+        pendingOps: z.number().int(),
+        /** หลังเวลานี้เซิร์ฟเวอร์ไม่รับบิลค้าง */
+        acceptedUntil: z.iso.datetime(),
+      }),
+    )
+    .default([]),
 });
 export const registerListSchema = z.object({ registers: z.array(registerSchema) });
 

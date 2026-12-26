@@ -7,8 +7,10 @@ import { momentText } from './membership-text.ts';
 import { useOwnerTask } from './owner-task.tsx';
 import { needsCheck } from './recovery-text.ts';
 import { Form } from './screen.tsx';
-import { clockText, lastSeenText, pendingText } from './texts.ts';
+import { clockText, lastContactText, lastSeenText, pendingText } from './texts.ts';
 import { UnsentBeforePairing } from './unsent-notice.tsx';
+
+const LATE_BILLS_TEXT = 'บิลที่ค้างอยู่ในเครื่องยังส่งต่อได้อีก 30 วัน และเจ้าของต้องกดรับที่เมนูบิลที่ต้องตรวจ';
 
 type Open =
   | { type: 'replace' | 'revoke'; register: Register; device: NonNullable<Register['device']> }
@@ -87,6 +89,7 @@ export function DevicesPage(props: DevicesPageProps) {
                 ) : (
                   <p className={styles.detail}>ยังไม่มีเครื่อง</p>
                 )}
+                <PreviousDevices devices={register.previousDevices} />
               </div>
               <div className={styles.actions}>
                 {device ? (
@@ -142,8 +145,8 @@ export function DevicesPage(props: DevicesPageProps) {
             เครื่องเดิม: {lastSeenText(open.device.lastSeenAt)} {pendingText(open.device.pendingOps)}
           </p>
           <Notice>
-            ให้เครื่องเดิมต่อเน็ตและส่งบิลให้ครบก่อน บิลที่ยังไม่ส่งจะไม่ย้ายไปเครื่องใหม่
-            เครื่องเดิมขายต่อได้จนกว่าเครื่องใหม่จะใส่รหัส
+            ควรให้เครื่องเดิมส่งบิลให้ครบก่อน เครื่องเดิมหยุดขายเมื่อเครื่องใหม่ใส่รหัส บิลที่ยังไม่ส่งจะไม่ย้ายไปเครื่องใหม่{' '}
+            {LATE_BILLS_TEXT}
           </Notice>
           <Button variant="next" disabled={busy} onClick={() => createCode(open.register)}>
             สร้างรหัสสำหรับเครื่องใหม่
@@ -156,9 +159,7 @@ export function DevicesPage(props: DevicesPageProps) {
             {open.device.label}: {lastSeenText(open.device.lastSeenAt)}{' '}
             {pendingText(open.device.pendingOps)}
           </p>
-          <Notice tone="error">
-            เครื่องนี้จะส่งบิลขึ้นระบบไม่ได้อีก และต้องจับคู่ใหม่จึงใช้ขายได้ บิลที่ค้างยังอยู่ในเครื่องนั้น
-          </Notice>
+          <Notice tone="error">เครื่องนี้จะหยุดขาย และต้องจับคู่ใหม่จึงใช้ขายได้ {LATE_BILLS_TEXT}</Notice>
           <Button
             variant="danger"
             disabled={busy}
@@ -214,6 +215,27 @@ export function DevicesPage(props: DevicesPageProps) {
         </Dialog>
       )}
       {confirm}
+    </>
+  );
+}
+
+/** เครื่องที่ถูกถอดแล้วแต่อาจยังมีบิลค้าง หายไปเองเมื่อส่งครบ */
+function PreviousDevices({ devices }: { devices: Register['previousDevices'] }) {
+  if (devices.length === 0) return null;
+  return (
+    <>
+      <h3>เครื่องเดิมที่ยังไม่ยืนยันว่าส่งบิลครบ</h3>
+      <ul className={styles.previous}>
+        {devices.map(({ id, label, lastSeenAt, pendingOps, acceptedUntil }) => (
+          <li key={id} className={styles.detail}>
+            {label}
+            <br />
+            {lastContactText(lastSeenAt)} {pendingText(pendingOps)}
+            <br />
+            เปิดแอปในเครื่องนั้นและต่อเน็ต ส่งได้ถึง {momentText(acceptedUntil)}
+          </li>
+        ))}
+      </ul>
     </>
   );
 }

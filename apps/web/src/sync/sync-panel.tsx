@@ -4,7 +4,7 @@ import type { Attention } from './attention.ts';
 import type { SyncStatus } from './contact.ts';
 import type { DeviceDatabase } from './database.ts';
 import { type PendingBill, readPendingBills } from './pending-bills.ts';
-import { sendNow } from './sync-loop.ts';
+import { sendNow, sendPreviousNow } from './sync-loop.ts';
 import styles from './sync-panel.module.css';
 
 const BILL_LIMIT = 20;
@@ -20,7 +20,10 @@ const timeFormat = new Intl.DateTimeFormat('th-TH', {
 const count = (value: number) => value.toLocaleString('en');
 
 /** บอกว่าเกิดอะไร และต้องทำอะไรต่อ */
-function attentionText(name: Attention, { clockSkewMs, stuck, quarantined }: SyncStatus): string {
+function attentionText(
+  name: Attention,
+  { clockSkewMs, stuck, quarantined, previous }: SyncStatus,
+): string {
   const skew = clockSkewMs ?? 0;
   switch (name) {
     case 'pending_too_long':
@@ -29,6 +32,8 @@ function attentionText(name: Attention, { clockSkewMs, stuck, quarantined }: Syn
       return `นาฬิกาเครื่องนี้${skew > 0 ? 'เร็ว' : 'ช้า'}ไป ${count(Math.round(Math.abs(skew) / MINUTE_MS))} นาที เปิดการตั้งเวลาอัตโนมัติในการตั้งค่าของเครื่อง ไม่งั้นเวลาในบิลจะผิด`;
     case 'stuck':
       return `ระบบยังไม่รับ ${count(stuck)} รายการ แอปลองส่งให้เองเรื่อย ๆ ถ้ายังไม่หายให้ติดต่อผู้ดูแลระบบ`;
+    case 'previous_refused':
+      return `ระบบไม่รับ ${count(previous.refused)} รายการจากการจับคู่ครั้งก่อน ยังอยู่ในเครื่องนี้ อย่าลบแอปหรือล้างข้อมูลเบราว์เซอร์ และติดต่อผู้ดูแลระบบ`;
     case 'storage_low':
       return 'พื้นที่ในเครื่องเหลือน้อย ลบไฟล์หรือแอปอื่นที่ไม่ใช้ ถ้าเต็มจะปิดบิลไม่ได้';
     case 'quarantined':
@@ -49,6 +54,9 @@ export function SyncPanel(props: SyncPanelProps) {
   const [latestBills, setLatestBills] = useState<PendingBill[]>([]);
   // รายการอ่านตามหลังสถานะ ส่งครบแล้วจึงต้องไม่เหลือบิลค้างบนจอ
   const bills = status.pending > 0 ? latestBills : [];
+  const { previous } = status;
+  const waiting = status.pending + previous.waiting;
+  const canRetry = waiting + previous.refused > 0;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: สถานะเปลี่ยนทุกครั้งที่คิวเปลี่ยน
@@ -64,14 +72,18 @@ export function SyncPanel(props: SyncPanelProps) {
   }, [database, status]);
   const retry = async () => {
     setBusy(true);
-    setFailed(!(await sendNow()));
+    const sent = await Promise.all([
+      sendNow(),
+      previous.waiting + previous.refused === 0 || sendPreviousNow(),
+    ]);
+    setFailed(!sent.every(Boolean));
     setBusy(false);
   };
 
   return (
     <Dialog title="การส่งข้อมูล" onClose={onClose}>
       <div role="status">
-        <strong>{status.pending > 0 ? `รอส่ง ${count(status.pending)} รายการ` : 'ส่งครบแล้ว'}</strong>
+        <strong>{waiting > 0 ? `รอส่ง ${count(waiting)} รายการ` : 'ส่งครบแล้ว'}</strong>
         <p className={styles.detail}>ติดต่อระบบล่าสุด {timeFormat.format(status.contactAt)}</p>
       </div>
       {attention.map((name) => (
@@ -79,7 +91,23 @@ export function SyncPanel(props: SyncPanelProps) {
           {attentionText(name, status)}
         </Notice>
       ))}
-      {status.pending > 0 && (
+      {(previous.waiting > 0 || previous.otherShop > 0) && (
+        <section aria-label="จากการจับคู่ครั้งก่อน">
+          <strong>จากการจับคู่ครั้งก่อน</strong>
+          {previous.waiting > 0 && (
+            <p className={styles.detail}>
+              รอส่ง {count(previous.waiting)} รายการ แอปส่งให้เอง
+              แล้วเจ้าของกดรับที่เมนูบิลที่ต้องตรวจจึงจะนับในยอดขาย
+            </p>
+          )}
+          {previous.otherShop > 0 && (
+            <p className={styles.detail}>
+              ของร้านอื่น {count(previous.otherShop)} รายการ ส่งจากร้านนี้ไม่ได้ ยังเก็บไว้ในเครื่อง
+            </p>
+          )}
+        </section>
+      )}
+      {waiting > 0 && (
         <Notice icon="cloud">
           รายการที่รอส่งอยู่ในเครื่องนี้ที่เดียว ขายต่อได้ แต่อย่าลบแอปหรือล้างข้อมูลเบราว์เซอร์
         </Notice>
@@ -87,10 +115,10 @@ export function SyncPanel(props: SyncPanelProps) {
       {!isPersisted && (
         <Notice icon="cloud">เบราว์เซอร์อาจล้างข้อมูลเองเมื่อเครื่องใกล้เต็ม ต่อเน็ตส่งบิลบ่อย ๆ</Notice>
       )}
-      {failed && !busy && status.pending > 0 && (
+      {failed && !busy && canRetry && (
         <Notice tone="error">ยังส่งไม่สำเร็จ รายการยังอยู่ครบ ตรวจอินเทอร์เน็ตแล้วลองใหม่</Notice>
       )}
-      {status.pending > 0 && (
+      {canRetry && (
         <Button variant="next" disabled={busy} onClick={retry}>
           {busy ? 'กำลังส่ง' : 'ลองส่งอีกครั้ง'}
         </Button>

@@ -5,6 +5,7 @@ import { markDeviceRevoked, readDeviceAccess } from './device-access.ts';
 import { pullAll, pullStock, pushAll } from './exchange.ts';
 import { LocalError } from './local-error.ts';
 import { countPending } from './operations.ts';
+import { pushLockName, sendPrevious } from './previous.ts';
 import { repeat } from './repeat.ts';
 import { readPullProgress } from './shop-data.ts';
 
@@ -19,7 +20,8 @@ type SyncOptions = {
   onRevoked: () => void;
 };
 
-let current: Record<'sendNow' | 'syncNow', () => Promise<boolean>> | null = null;
+let current: Record<'sendNow' | 'syncNow' | 'sendPreviousNow', () => Promise<boolean>> | null =
+  null;
 
 /**
  * ส่งและดึงทันที คืนจริงเมื่อสำเร็จทั้งคู่ รอบนั้นเริ่มหลังเรียกเสมอ
@@ -30,9 +32,13 @@ export const syncNow = (): Promise<boolean> => current?.syncNow() ?? Promise.res
 /** ส่งงานที่ค้างทันทีโดยไม่รอการดึง คืนจริงเมื่อส่งสำเร็จ */
 export const sendNow = (): Promise<boolean> => current?.sendNow() ?? Promise.resolve(false);
 
+/** ส่งงานจากการจับคู่ครั้งก่อนทันที รวมเครื่องที่เคยถูกปฏิเสธ คืนจริงเมื่อไม่มีอะไรต้องลองใหม่ */
+export const sendPreviousNow = (): Promise<boolean> =>
+  current?.sendPreviousNow() ?? Promise.resolve(false);
+
 /**
  * ส่งงานและดึงข้อมูลร้านเองตลอดที่เปิดแอป คืนฟังก์ชันสำหรับหยุด
- * สองอย่างแยกกันทั้ง lock และการลองใหม่ การดึงที่ช้าหรือล้มจึงไม่ทำให้บิลต้องรอ
+ * แต่ละอย่างแยก lock และการลองใหม่ การดึงหรือคิวของการจับคู่ครั้งก่อนที่ช้าจึงไม่ทำให้บิลใหม่ต้องรอ
  */
 export function startSync(database: DeviceDatabase, { onRevoked }: SyncOptions): () => void {
   const stopWhenOver = (work: (isFull: boolean) => Promise<void>) => async (isFull: boolean) => {
@@ -63,7 +69,7 @@ export function startSync(database: DeviceDatabase, { onRevoked }: SyncOptions):
     }),
   });
   const pushing = repeat({
-    lockName: `pos-sync-push-${database.name}`,
+    lockName: pushLockName(database),
     intervalMs: INTERVAL_MS,
     work: stopWhenOver(async (isFull) => {
       // พื้นที่เต็มจนเขียนไม่ได้ก็ยังต้องส่งบิลออกไป
@@ -75,13 +81,23 @@ export function startSync(database: DeviceDatabase, { onRevoked }: SyncOptions):
     }),
   });
 
+  const refused = new Set<string>();
+  const sendingPrevious = repeat({
+    lockName: `pos-sync-previous-${database.name}`,
+    intervalMs: INTERVAL_MS,
+    work: stopWhenOver(() => sendPrevious(database, refused)),
+  });
+
   const syncAll = async () => {
     const results = await Promise.all([pushing.now(), pulling.now()]);
     return results.every(Boolean);
   };
-  const onOnline = () => void syncAll();
+  const syncEverything = () => {
+    void syncAll();
+    void sendingPrevious.now();
+  };
   const onVisible = () => {
-    if (document.visibilityState === 'visible') void syncAll();
+    if (document.visibilityState === 'visible') syncEverything();
   };
   const newWork = liveQuery(() => database.operations.orderBy('pendingSeq').lastKey()).subscribe({
     next: (last) => {
@@ -91,17 +107,25 @@ export function startSync(database: DeviceDatabase, { onRevoked }: SyncOptions):
     error: () => {},
   });
 
-  const handle = { sendNow: pushing.now, syncNow: syncAll };
+  const handle = {
+    sendNow: pushing.now,
+    syncNow: syncAll,
+    sendPreviousNow: () => {
+      refused.clear();
+      return sendingPrevious.now();
+    },
+  };
   const stop = () => {
     if (current === handle) current = null;
     pushing.stop();
     pulling.stop();
+    sendingPrevious.stop();
     newWork.unsubscribe();
-    window.removeEventListener('online', onOnline);
+    window.removeEventListener('online', syncEverything);
     document.removeEventListener('visibilitychange', onVisible);
   };
 
-  window.addEventListener('online', onOnline);
+  window.addEventListener('online', syncEverything);
   document.addEventListener('visibilitychange', onVisible);
   current = handle;
   return stop;

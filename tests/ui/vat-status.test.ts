@@ -255,6 +255,7 @@ it('บอกชื่อเครื่องที่ยังไม่ได�
   });
   const register = (code: string, item: ReturnType<typeof device> | null) => ({
     ...{ id: `00000000-0000-4000-8000-0000000000${code}`, code, name: `จุด ${code}`, device: item },
+    previousDevices: [],
   });
   api.registers = [
     register('01', device('แท็บเล็ต', 60)),

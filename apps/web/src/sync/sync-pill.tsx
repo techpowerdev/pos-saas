@@ -49,7 +49,7 @@ export function SyncPill({ database }: { database: DeviceDatabase }) {
     <>
       <SyncStatus
         isOffline={isOffline}
-        waiting={status.pending}
+        waiting={status.pending + status.previous.waiting}
         needsAttention={attention.length > 0}
         onClick={() => setIsOpen(true)}
       />

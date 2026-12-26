@@ -7,6 +7,7 @@ export {
   deviceOf,
   memberOf,
   ownerOf,
+  REVOKED_GRACE_DAYS,
 } from './identity.ts';
 export type { MembershipOffer } from './membership.ts';
 export { readShopSettings } from './shop-settings.ts';

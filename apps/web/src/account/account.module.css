@@ -339,6 +339,16 @@
   gap: 10px;
 }
 
+.previous {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.previous > li + li {
+  margin-top: 8px;
+}
+
 .check {
   color: var(--bad);
 }

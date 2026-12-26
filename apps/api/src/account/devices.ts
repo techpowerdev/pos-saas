@@ -16,7 +16,7 @@ import type { AccountDeps } from './account.ts';
 import { audit } from './audit.ts';
 import { clientNetwork } from './client-network.ts';
 import { clearCookie } from './cookies.ts';
-import { deviceOf, ownerOf, setDeviceCookie } from './identity.ts';
+import { deviceOf, ownerOf, REVOKED_GRACE_DAYS, setDeviceCookie } from './identity.ts';
 import { count, deleteExpired, isFull, type Limit } from './rate-limit.ts';
 import { requireNotRecovering } from './recovery-store.ts';
 import { createToken, randomDigits } from './secrets.ts';
@@ -42,13 +42,26 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
         enrolled_at: Date;
         last_seen_at: Date | null;
         pending_ops: number;
+        previous_devices: Register['previousDevices'];
       }>(
         `SELECT r.id, r.code, r.name, d.id AS device_id, d.label, d.enrolled_at, d.last_seen_at,
-                d.pending_ops
+                d.pending_ops,
+                (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                   'id', p.id, 'label', p.label, 'lastSeenAt', p.last_seen_at,
+                   'pendingOps', p.pending_ops,
+                   'acceptedUntil', p.revoked_at + make_interval(days => $1))
+                   ORDER BY p.revoked_at DESC), '[]')
+                 FROM pos.devices p
+                 WHERE p.shop_id = r.shop_id AND p.register_id = r.id
+                   AND p.revoked_at > now() - make_interval(days => $1)
+                   -- ส่งครบคือแจ้งหลังถูกถอดว่าไม่เหลือแล้ว
+                   AND NOT (p.pending_ops = 0 AND p.last_seen_at >= p.revoked_at)
+                ) AS previous_devices
          FROM pos.registers r
          LEFT JOIN pos.devices d ON d.shop_id = r.shop_id AND d.register_id = r.id
            AND d.revoked_at IS NULL
          WHERE r.archived_at IS NULL ORDER BY r.code`,
+        [REVOKED_GRACE_DAYS],
       );
       return rows.map(
         (row): Register => ({
@@ -64,6 +77,11 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
                 pendingOps: row.pending_ops,
               }
             : null,
+          previousDevices: row.previous_devices.map((device) => ({
+            ...device,
+            lastSeenAt: device.lastSeenAt && new Date(device.lastSeenAt).toISOString(),
+            acceptedUntil: new Date(device.acceptedUntil).toISOString(),
+          })),
         }),
       );
     });
@@ -97,7 +115,7 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
         entityId: added.id,
         after: { code: added.code, name },
       });
-      return { ...added, name, device: null } satisfies Register;
+      return { ...added, name, device: null, previousDevices: [] } satisfies Register;
     });
     return reply.status(201).send(register);
   });
@@ -142,8 +160,11 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
       'code' in input ? await useCode(request, input.code) : ownRegister(request, input.registerId);
 
     await requireNotRecovering(auth, target.shopId);
+    // คุกกี้พิสูจน์ว่าเบราว์เซอร์นี้เคยเป็นเครื่องนั้น เครื่องที่ยังใช้อยู่ถูกปฏิเสธไปแล้วข้างบน
+    const { device: previous } = request.identity;
+    const previousDeviceId = previous?.shopId === target.shopId ? previous.deviceId : null;
     const { deviceId, branchId } = await database.withShop(target.shopId, (tx) =>
-      replaceDevice(tx, { ...target, label: input.label }),
+      replaceDevice(tx, { ...target, label: input.label, previousDeviceId }),
     );
     const { token, hash } = createToken();
     await auth.withAuth(async (tx) => {
@@ -277,9 +298,15 @@ async function requireRegister(tx: ShopTransaction, registerId: string, lock = f
 /** จุดคิดเงินมีเครื่องที่ใช้งานได้เครื่องเดียว เครื่องเดิมจึงถูกถอดในการบันทึกเดียวกัน */
 async function replaceDevice(
   tx: ShopTransaction,
-  target: { shopId: string; registerId: string; staffId: string | null; label: string },
+  target: {
+    shopId: string;
+    registerId: string;
+    staffId: string | null;
+    label: string;
+    previousDeviceId: string | null;
+  },
 ): Promise<{ deviceId: string; branchId: string }> {
-  const { shopId, registerId, staffId, label } = target;
+  const { shopId, registerId, staffId, label, previousDeviceId } = target;
   const branchId = await requireRegister(tx, registerId, true);
   const { rows: replaced } = await tx.query<{ id: string; label: string; pending_ops: number }>(
     `UPDATE pos.devices SET revoked_at = now() WHERE register_id = $1 AND revoked_at IS NULL
@@ -287,9 +314,9 @@ async function replaceDevice(
     [registerId],
   );
   const { rows } = await tx.query<{ id: string }>(
-    `INSERT INTO pos.devices (shop_id, id, register_id, label, last_seen_at)
-     VALUES ($1, uuidv7(), $2, $3, now()) RETURNING id`,
-    [shopId, registerId, label],
+    `INSERT INTO pos.devices (shop_id, id, register_id, label, last_seen_at, previous_device_id)
+     VALUES ($1, uuidv7(), $2, $3, now(), $4) RETURNING id`,
+    [shopId, registerId, label, previousDeviceId],
   );
   const deviceId = rows[0]?.id ?? '';
   await addDocSeries(tx, { shopId, registerId, deviceId });
