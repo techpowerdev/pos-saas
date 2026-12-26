@@ -468,6 +468,29 @@ describe('คำขอหรือคำตอบมาช้า', () => {
       { table: '3', draft: ['โซดา 1'], items: ['ปลาเส้น 1'] },
     ]);
   });
+
+  it('รอบที่เลือกค้างไว้ย้ายไปบิลใหม่ของโต๊ะ เมื่อบิลเดิมจ่ายที่เครื่องอื่นแล้ว', async () => {
+    const [first, second] = await startTwo();
+    await second.order(3, 'ปลาเส้น');
+    await first.card(3, 'มีลูกค้า').waitFor();
+    await first.pick(3, 'โซดา');
+    await first.button('หน้าโต๊ะ').click();
+    await second.startPaying(3, '10.00');
+    await second.payCash('10.00');
+    const draft = ['โซดา 1'];
+    const tables = async () => (await first.where()).tickets;
+    await expect.poll(tables, { timeout: 10_000 }).toEqual([{ table: '3', draft, items: [] }]);
+    await second.button('กลับไปหน้าโต๊ะ').click();
+    await second.order(3, 'ปลาเส้น');
+    await expect
+      .poll(tables, { timeout: 10_000 })
+      .toEqual([{ table: '3', draft, items: ['ปลาเส้น 1'] }]);
+    await first.card(3).click();
+    await first.button('สั่งต่อ').click();
+    await first.pauseTaps();
+    await first.send(3);
+    await second.card(3, 'มีลูกค้า\\s*22.00').waitFor();
+  });
 });
 
 describe('เน็ตหลุด', () => {

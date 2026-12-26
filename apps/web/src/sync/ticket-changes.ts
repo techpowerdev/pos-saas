@@ -170,10 +170,14 @@ export function applyTicketChanges(
       for (const id of closed) {
         const ticket = rows.get(id);
         if (!ticket) continue;
-        if (left.ticketIds.has(id) || ticket.draft.length > 0)
-          rows.set(id, { ...ticket, claim: null });
+        const { mergedInto: _mergedInto, ...draftOnly } = ticket;
+        if (left.ticketIds.has(id)) rows.set(id, { ...ticket, claim: null });
+        // เหลือแต่รอบที่ยังไม่สั่ง จึงเหมือนโต๊ะที่เพิ่งเปิดในเครื่องนี้
+        else if (ticket.draft.length > 0) rows.set(id, { ...draftOnly, claim: null });
         else rows.delete(id);
       }
+      mergeUnsent(rows, isOpen);
+      moveDrafts(rows);
 
       await tickets.bulkDelete([...before.keys()].filter((id) => !rows.has(id)));
       await tickets.bulkPut([...rows.values()].filter((row) => before.get(row.id) !== row));
