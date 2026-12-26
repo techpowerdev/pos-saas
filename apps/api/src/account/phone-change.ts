@@ -27,7 +27,10 @@ export async function lockPhones(tx: ShopTransaction, ...phones: string[]): Prom
   }
 }
 
-async function findByOldPhone(tx: ShopTransaction, phone: string): Promise<PhoneChange | null> {
+export async function findByOldPhone(
+  tx: ShopTransaction,
+  phone: string,
+): Promise<PhoneChange | null> {
   const { rows } = await tx.query<PhoneChange>(
     `SELECT ${CHANGE_COLUMNS} FROM auth.phone_changes
      WHERE old_phone_e164 = $1 AND ${RESTORABLE}`,
@@ -112,10 +115,16 @@ export type ChangeFailure = 'expired' | 'wait' | 'taken';
 export async function changePhone(
   tx: ShopTransaction,
   deps: AccountDeps,
-  input: { accountId: string; from: string; to: string; deviceId: string | undefined },
+  input: {
+    accountId: string;
+    currentChallengeId: string;
+    from: string;
+    to: string;
+    deviceId: string | undefined;
+  },
   endSessions: () => Promise<void>,
 ): Promise<ChangeFailure | null> {
-  const { accountId, from, to, deviceId } = input;
+  const { accountId, currentChallengeId, from, to, deviceId } = input;
   await lockPhones(tx, from, to);
   const { rowCount: isCurrent } = await tx.query(
     `SELECT 1 FROM auth.accounts WHERE id = $1 AND phone_e164 = $2 AND disabled_at IS NULL
@@ -124,6 +133,14 @@ export async function changePhone(
   );
   if (!isCurrent) return 'expired';
   if ((await readLatestChange(tx, accountId))?.restorable) return 'wait';
+  // ดูหลังได้ล็อก รหัสเบอร์เดิมที่ขอไว้ก่อนการเปลี่ยนหรือการเอากลับครั้งล่าสุดใช้ต่อไม่ได้
+  const { rowCount: isStale } = await tx.query(
+    `SELECT 1 FROM auth.otp_challenges o
+     JOIN auth.phone_changes c ON c.account_id = o.account_id
+     WHERE o.id = $1 AND o.created_at <= greatest(c.changed_at, c.restored_at)`,
+    [currentChallengeId],
+  );
+  if (isStale) return 'expired';
   if (!(await releasePhone(tx, to))) return 'taken';
   await tx.query('UPDATE auth.accounts SET phone_e164 = $2 WHERE id = $1', [accountId, to]);
   await tx.query(
@@ -150,7 +167,10 @@ export async function restorePhone(
   deviceId: string | undefined,
 ): Promise<void> {
   await tx.query('UPDATE auth.accounts SET phone_e164 = $2 WHERE id = $1', [accountId, oldPhone]);
-  await tx.query('UPDATE auth.phone_changes SET restored_at = now() WHERE id = $1', [id]);
+  // เวลาจริงหลังได้ล็อก ไม่ใช่เวลาเริ่ม transaction ซึ่งอาจเก่ากว่ารหัสที่ขอระหว่างรอ
+  await tx.query('UPDATE auth.phone_changes SET restored_at = clock_timestamp() WHERE id = $1', [
+    id,
+  ]);
   await tx.query(
     'UPDATE auth.sessions SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL',
     [accountId],

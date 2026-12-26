@@ -237,6 +237,22 @@ describe('เปลี่ยนเบอร์', () => {
     expect(results).toEqual(['sent', 'sent', 'sent', 'sent', 'sent', 'otp_limit']);
   });
 
+  it('กดส่งซ้ำในช่วงรอ 1 นาทีไม่กินโควตาของวัน', async () => {
+    const { owner } = await openShop();
+    await skipCooldown();
+    const { body } = await owner.post('/v1/owner-phone/current-code');
+    const codes = { challengeId: body.challengeId, code: lastCode() };
+    const to = newPhone();
+    const results = [];
+    for (let i = 0; i < 6; i += 1) {
+      const reply = await owner.post('/v1/owner-phone/new-code', { ...codes, phone: to });
+      results.push(reply.body.code ?? 'sent');
+    }
+    expect(results).toEqual(['sent', ...Array(5).fill('otp_cooldown')]);
+    const other = await owner.post('/v1/owner-phone/new-code', { ...codes, phone: newPhone() });
+    expect(other.body).toHaveProperty('challengeId');
+  });
+
   it('ส่งพร้อมกันหลายครั้งเปลี่ยนครั้งเดียว', async () => {
     const { owner, phone, shopId } = await openShop();
     const codes = await prepare(owner, newPhone());
@@ -542,4 +558,138 @@ it('รหัสของบัญชีเก่าที่ค้างอย�
   expect((await thief.post('/v1/owner-phone/current-code')).status).toBe(401);
   expect((await client.get('/v1/owner-phone')).body.phoneEnd).toBe(phone.slice(-4));
   expect(await phoneOf(shopId)).toBe(e164(phone));
+});
+
+describe('รหัสที่ขอก่อนเอาเบอร์กลับ', () => {
+  /** ยืนยันเบอร์เดิมครั้งเดียว แล้วเตรียมรหัสของเบอร์ใหม่ไว้สองเบอร์ */
+  async function prepareTwo(owner: Client) {
+    const first = await prepare(owner, newPhone());
+    const { body } = await owner.post('/v1/owner-phone/current-code');
+    expect(body.code).toBe('otp_cooldown');
+    await skipCooldown();
+    const unused = await owner.post('/v1/owner-phone/current-code');
+    const unusedCode = lastCode();
+    const to = newPhone();
+    const added = await owner.post('/v1/owner-phone/new-code', {
+      challengeId: unused.body.challengeId,
+      code: unusedCode,
+      phone: to,
+    });
+    const second = {
+      currentChallengeId: first.currentChallengeId,
+      challengeId: added.body.challengeId as string,
+      code: lastCode(),
+    };
+    await skipCooldown();
+    const spare = await owner.post('/v1/owner-phone/current-code');
+    return { first, second, spare: { challengeId: spare.body.challengeId, code: lastCode() } };
+  }
+
+  it('ใช้เปลี่ยนเบอร์อีกไม่ได้ แม้เข้าด้วย PIN ใหม่ แต่ขอรหัสใหม่แล้วเปลี่ยนได้', async () => {
+    const { owner, phone, shopId, registerId, ownerId } = await openShop();
+    const { device } = await enroll(owner, registerId);
+    const signInWithPin = async () => {
+      const reply = await device.post('/v1/auth/pin', { staffId: ownerId, pin: ownerPin });
+      expect(reply.status).toBe(200);
+    };
+    await signInWithPin();
+    const { first, second, spare } = await prepareTwo(device);
+    expect((await device.post('/v1/owner-phone/change', first)).status).toBe(200);
+    expect((await restore(phone)).reply.status).toBe(200);
+
+    await signInWithPin();
+    const reused = await device.post('/v1/owner-phone/change', second);
+    expect(reused.body.code).toBe('otp_expired');
+
+    // รหัสเบอร์เดิมที่ขอไว้แต่ยังไม่ได้ใส่ก็ใช้ต่อไม่ได้
+    await skipCooldown();
+    const added = await device.post('/v1/owner-phone/new-code', { ...spare, phone: newPhone() });
+    const late = await device.post('/v1/owner-phone/change', {
+      currentChallengeId: spare.challengeId,
+      challengeId: added.body.challengeId,
+      code: lastCode(),
+    });
+    expect(late.body.code).toBe('otp_expired');
+    expect(await phoneOf(shopId)).toBe(e164(phone));
+
+    const to = newPhone();
+    expect((await change(device, to)).status).toBe(200);
+    expect(await phoneOf(shopId)).toBe(e164(to));
+  });
+
+  it('ส่งคำขอเปลี่ยนพร้อมกับการเอาเบอร์กลับ เบอร์เดิมยังเป็นของร้าน', async () => {
+    for (let round = 0; round < 6; round += 1) {
+      const { owner, phone, shopId } = await openShop();
+      const { first, second } = await prepareTwo(owner);
+      expect((await owner.post('/v1/owner-phone/change', first)).status).toBe(200);
+      const { client, codes } = await signInCode(phone);
+      const [restored, changed] = await Promise.all([
+        client.post('/v1/auth/phone-restore', codes),
+        owner.post('/v1/owner-phone/change', second),
+      ]);
+      expect(restored.status).toBe(200);
+      expect(changed.status).not.toBe(200);
+      expect(await phoneOf(shopId)).toBe(e164(phone));
+      expect(await shopOf(client)).toBe(shopId);
+    }
+  });
+});
+
+describe('โควตารหัสของเบอร์เดิมในช่วงเอาคืน', () => {
+  const skipHour = () =>
+    admin(`DELETE FROM auth.rate_limits WHERE expires_at <= now() + interval '1 hour'`);
+  const ask = async (client: Client, phone: string) => {
+    await skipCooldown();
+    const { body } = await client.post('/v1/auth/otp', { phone });
+    return (body.code as string | undefined) ?? 'sent';
+  };
+
+  it('คนอื่นใช้โควตาของตัวเองหมดแล้ว มือถือเครื่องใหม่และเครื่องขายยังเอาเบอร์กลับได้', async () => {
+    for (const useDevice of [false, true]) {
+      const { owner, phone, shopId, registerId } = await openShop();
+      const { device } = await enroll(owner, registerId);
+      expect((await change(owner, newPhone())).status).toBe(200);
+      const stranger = new Client(app);
+      const results = [];
+      for (let i = 0; i < 11; i += 1) {
+        if (i % 5 === 0) await skipHour();
+        results.push(await ask(stranger, phone));
+      }
+      expect(results).toEqual([...Array(10).fill('sent'), 'otp_limit']);
+
+      const { client, codes } = await signInCode(phone, useDevice ? device : new Client(app));
+      expect((await client.post('/v1/auth/phone-restore', codes)).status).toBe(200);
+      expect(await phoneOf(shopId)).toBe(e164(phone));
+    }
+  });
+
+  it('คนอื่นใส่รหัสผิดจนครบแล้ว มือถือเครื่องใหม่และเครื่องขายยังเอาเบอร์กลับได้', async () => {
+    for (const useDevice of [false, true]) {
+      const { owner, phone, registerId } = await openShop();
+      const { device } = await enroll(owner, registerId);
+      expect((await change(owner, newPhone())).status).toBe(200);
+      const stranger = new Client(app);
+      let last = '';
+      for (let i = 0; i < 5; i += 1) {
+        const { codes } = await signInCode(phone, stranger);
+        const guess = { ...codes, code: wrongCode(codes.code) };
+        for (let j = 0; j < 5; j += 1) {
+          last = (await stranger.post('/v1/auth/otp/verify', guess)).body.code;
+        }
+      }
+      expect(last).toBe('otp_limit');
+
+      const { client, codes } = await signInCode(phone, useDevice ? device : new Client(app));
+      expect((await client.post('/v1/auth/phone-restore', codes)).status).toBe(200);
+    }
+  });
+
+  it('มีเพดานรวมต่อเบอร์ แม้ขอจากหลายเครือข่าย และเครื่องขายไม่ติดเพดานนี้', async () => {
+    const { owner, phone, registerId } = await openShop();
+    const { device } = await enroll(owner, registerId);
+    expect((await change(owner, newPhone())).status).toBe(200);
+    for (let i = 0; i < 50; i += 1) expect(await ask(new Client(app), phone)).toBe('sent');
+    expect(await ask(new Client(app), phone)).toBe('otp_limit');
+    expect(await ask(device, phone)).toBe('sent');
+  });
 });

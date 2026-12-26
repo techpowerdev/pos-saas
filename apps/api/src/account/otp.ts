@@ -3,6 +3,7 @@ import { AppError, type ShopTransaction } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
 import { clientNetwork } from './client-network.ts';
 import { readCookie } from './cookies.ts';
+import { findByOldPhone } from './phone-change.ts';
 import { clear, count, deleteExpired, hit, isFull, type Limit } from './rate-limit.ts';
 import { type Keyed, randomDigits, sameBytes } from './secrets.ts';
 
@@ -28,27 +29,36 @@ export const knownBrowser = (keyed: Keyed, phone: string) =>
 /**
  * โควตารหัส SMS ของเบอร์หนึ่งแยกเป็นกอง คนนอกหรือคนขายที่รู้เบอร์จึงใช้โควตาบนมือถือของเจ้าของหมดไม่ได้
  * known คือเบราว์เซอร์ที่เคยยืนยันเบอร์นี้ ส่วนเครื่องขายของร้านที่เบอร์นี้เป็นเจ้าของมีกองของตัวเอง
+ * เบอร์เดิมที่ยังเอากลับได้นับเป็นเบอร์ของร้านด้วย และแยกกองคนนอกตามเครือข่าย
+ * เพราะเจ้าของอาจเหลือแค่มือถือเครื่องใหม่ กองที่แยกแล้วจึงมีเพดานรวมต่อเบอร์ (`shared`)
  */
 async function quotaOf(
   tx: ShopTransaction,
   keyed: Keyed,
   request: FastifyRequest,
   phone: string,
-): Promise<string> {
+): Promise<{ quota: string; shared: boolean }> {
   const { device } = request.identity;
+  const restorable = await findByOldPhone(tx, phone);
+  const stranger = restorable
+    ? { quota: `stranger:${clientNetwork(request.ip)}`, shared: true }
+    : { quota: 'stranger', shared: false };
   // ดูเครื่องขายก่อนคุกกี้ เพราะมือถือเจ้าของที่กลายเป็นเครื่องขายยังมีคุกกี้ แต่คนขายใช้ร่วมแล้ว
   if (device?.status !== 'active') {
     const cookie = readCookie(request, 'known') ?? '';
     const known = sameBytes(Buffer.from(cookie), Buffer.from(knownBrowser(keyed, phone)));
-    return known ? 'known' : 'stranger';
+    return known ? { quota: 'known', shared: false } : stranger;
   }
   const { rowCount } = await tx.query(
     `SELECT 1 FROM auth.memberships m JOIN auth.accounts a ON a.id = m.account_id
-     WHERE a.phone_e164 = $1 AND m.shop_id = $2`,
-    [phone, device.shopId],
+     WHERE (a.phone_e164 = $1 OR a.id = $3) AND m.shop_id = $2`,
+    [phone, device.shopId, restorable?.accountId ?? null],
   );
-  return rowCount ? `device:${device.deviceId}` : 'stranger';
+  return rowCount ? { quota: `device:${device.deviceId}`, shared: false } : stranger;
 }
+
+/** เพดานรวมของกองที่แยกตามเครือข่าย คิดเป็นกี่เท่าของกองเดียว */
+const SHARED_FACTOR = 5;
 
 const accountOf = (use: OtpPurpose) => (use.purpose === 'sign_in' ? null : use.accountId);
 
@@ -64,22 +74,27 @@ export async function sendOtp(
   const outcome = await auth.withAuth(async (tx) => {
     // เพดานทั้งระบบอยู่ท้ายสุด คำขอที่ติดเพดานอื่นจึงไม่กินโควตาของทุกคน
     // และ IP อยู่แรกสุด IP ที่ติดเพดานแล้วจึงใช้โควตาของเบอร์คนอื่นไม่ได้
-    const quota = await quotaOf(tx, keyed, request, phone);
+    const { quota, shared } = await quotaOf(tx, keyed, request, phone);
     const cooldown = keyed('otp-cooldown', quota, phone);
     const network = keyed('otp-ip', clientNetwork(request.ip));
     if (!(await hit(tx, { bucket: network, max: 30, seconds: HOUR })))
       return { blocked: 'limit' } as const;
+    if (!(await hit(tx, { bucket: cooldown, max: 1, seconds: MINUTE })))
+      return { blocked: 'cooldown' } as const;
     // บัญชีหนึ่งส่งหาเบอร์อื่นได้จำกัด ไม่ให้ใช้เป็นเครื่องส่ง SMS หาคนอื่น
+    // นับหลังช่วงรอ การกดซ้ำที่ไม่ได้ส่ง SMS จึงไม่กินโควตาของวัน
     if (use.purpose === 'new_phone') {
       const newPhones = { bucket: keyed('otp-new-phone', use.accountId), max: 5, seconds: DAY };
       if (!(await hit(tx, newPhones))) return { blocked: 'limit' } as const;
     }
-    if (!(await hit(tx, { bucket: cooldown, max: 1, seconds: MINUTE })))
-      return { blocked: 'cooldown' } as const;
     const perPhone: Limit[] = [
       { bucket: keyed('otp-hour', quota, phone), max: 5, seconds: HOUR },
       { bucket: keyed('otp-day', quota, phone), max: 10, seconds: DAY },
     ];
+    if (shared) {
+      const bucket = keyed('otp-day-shared', phone);
+      perPhone.push({ bucket, max: 10 * SHARED_FACTOR, seconds: DAY });
+    }
     for (const limit of perPhone) {
       if (!(await hit(tx, limit))) return { blocked: 'limit' } as const;
     }
@@ -149,11 +164,15 @@ export async function checkOtp(
   const challenge = rows[0];
   if (!challenge?.usable) return 'expired';
   const phone = challenge.phone_e164;
-  const quota = await quotaOf(tx, keyed, request, phone);
-  const wrong = { bucket: keyed('otp-wrong', quota, phone), max: 20, seconds: DAY };
-  if (await isFull(tx, wrong)) return 'limit';
+  const { quota, shared } = await quotaOf(tx, keyed, request, phone);
+  const wrongs: Limit[] = [{ bucket: keyed('otp-wrong', quota, phone), max: 20, seconds: DAY }];
+  if (shared) {
+    const bucket = keyed('otp-wrong-shared', phone);
+    wrongs.push({ bucket, max: 20 * SHARED_FACTOR, seconds: DAY });
+  }
+  for (const wrong of wrongs) if (await isFull(tx, wrong)) return 'limit';
   if (!sameBytes(Buffer.from(challenge.code_hash, 'hex'), keyed('otp', id, code))) {
-    await count(tx, wrong.bucket, wrong.seconds);
+    for (const { bucket, seconds } of wrongs) await count(tx, bucket, seconds);
     await tx.query('UPDATE auth.otp_challenges SET attempts = attempts + 1 WHERE id = $1', [id]);
     return 'wrong';
   }

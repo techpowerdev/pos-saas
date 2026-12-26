@@ -107,7 +107,8 @@ export function registerOwnerPhone(app: FastifyInstance, deps: AccountDeps): voi
       await useOtp(tx, id);
       const from = rows[0].phone;
       const to = checked.phone;
-      const failure = await changePhone(tx, deps, { accountId, from, to, deviceId }, () =>
+      const input = { accountId, currentChallengeId, from, to, deviceId };
+      const failure = await changePhone(tx, deps, input, () =>
         endOtherSessions(tx, request, accountId),
       );
       return failure ? { failure } : { from, to };
