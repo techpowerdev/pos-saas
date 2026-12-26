@@ -441,3 +441,94 @@ it('คนขายเห็นจำนวนที่ตรวจไม่ผ�
   await panel.getByRole('button', { name: 'ปิด' }).click();
   await button('ส่งครบแล้ว').waitFor();
 });
+
+describe('แถบแจ้งบิลที่ต้องตรวจ', () => {
+  const reminder = () => page.getByRole('region', { name: 'เตือนบิลที่ต้องตรวจ' });
+  const List = 'GET /v1/sync/quarantine';
+  const open = async () => {
+    api.signInAs('otp');
+    await page.goto(web.origin);
+    await heading('เครื่องขาย').waitFor();
+  };
+
+  it('อยู่ทุกหน้าของเจ้าของ กดแล้วไปตรวจ และหายเมื่อจัดการครบ', async () => {
+    add(612, 'wrong_time');
+    await open();
+    await reminder().getByText('มีบิลที่ต้องตรวจ 1 บิล รวม 120.00 บาท ยังไม่นับในยอดขาย').waitFor();
+    const menu = page.getByRole('navigation', { name: 'เมนูเจ้าของ' }).getByRole('button');
+    for (const name of await menu.allInnerTexts()) {
+      await menu.getByText(name, { exact: true }).click();
+      const isReview = name.startsWith('บิลที่ต้องตรวจ');
+      await reminder().waitFor({ state: isReview ? 'detached' : 'visible' });
+    }
+    await reminder().getByRole('button', { name: 'ไปตรวจ' }).click();
+    await heading('บิลที่ต้องตรวจ').waitFor();
+    await button(/^R01A-000612/).click();
+    await button('รับบิลนี้').click();
+    await page.getByText('บันทึก R01A-000612 แล้ว').waitFor();
+    await button('เครื่องขาย').click();
+    await heading('เครื่องขาย').waitFor();
+    expect(await reminder().count()).toBe(0);
+  });
+
+  it('ขึ้นเองภายใน 5 นาที และทันทีที่กลับมาเปิดแอป', async () => {
+    await page.clock.install();
+    await open();
+    expect(await reminder().count()).toBe(0);
+    add(1, 'wrong_time');
+    await page.clock.runFor(5 * 60_000);
+    await reminder().getByText('1 บิล').waitFor();
+    add(2, 'wrong_time');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await reminder().getByText('2 บิล รวม 240.00 บาท').waitFor();
+  });
+
+  it('ถามไม่สำเร็จคงค่าเดิม ไม่บอกว่าไม่มีบิล', async () => {
+    await page.clock.install();
+    add(1, 'wrong_time');
+    await open();
+    await reminder().waitFor();
+    api.overrides.set(List, FakeApi.refuse(500, 'internal', 'ระบบขัดข้อง'));
+    const failed = page.waitForResponse((response) => response.status() === 500);
+    await page.clock.runFor(5 * 60_000);
+    await failed;
+    await reminder().getByText('1 บิล').waitFor();
+  });
+
+  it('ไม่มีบิลแต่มีรายการอื่น บอกจำนวนโดยไม่บอกยอด', async () => {
+    add(1, 'missing_reference', { type: 'shift.open' });
+    await open();
+    await reminder().getByText('มีรายการที่ต้องตรวจ 1 รายการ').waitFor();
+    expect(await reminder().getByText('บาท').count()).toBe(0);
+  });
+
+  it('หน้าขายไม่มีแถบ เพราะต้องเหลือที่ให้ขาย', async () => {
+    add(1, 'wrong_time');
+    await page.goto(web.origin);
+    await button('จับคู่เครื่องนี้กับร้าน').click();
+    await page.getByLabel('รหัสจับคู่ 8 หลัก').fill(pairingCode);
+    await button('จับคู่เครื่อง').click();
+    await button(/^เจ้าของสมมติ/).click();
+    for (const digit of '482915') await button(digit).click();
+    await reminder().waitFor();
+    await button('ขาย').click();
+    await reminder().waitFor({ state: 'detached' });
+  });
+
+  it.each(
+    [360, 600, 1280].flatMap((width) =>
+      (['normal', 'large'] as const).map((size) => ({ width, size })),
+    ),
+  )('จอ $width px ตัวหนังสือ $size ไม่ล้นและใช้ได้ทุกคน', async ({ width, size }) => {
+    await page.setViewportSize({ width, height: 800 });
+    for (const n of [1, 2, 3]) add(n, 'wrong_time', { totalSatang: 123_456_700 });
+    add(4, 'missing_reference', { type: 'shift.open' });
+    await open();
+    await page.evaluate((value) => {
+      document.documentElement.dataset.textSize = value;
+    }, size);
+    await reminder().getByText('3 บิล และอีก 1 รายการ').waitFor();
+    await expectAccessible(page);
+    await shot(`reminder-${width}-${size}`);
+  });
+});

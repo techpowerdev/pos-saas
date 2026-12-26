@@ -6,6 +6,7 @@ import { createQuarantineClient, type OwnerConnection } from './quarantine-clien
 import { BackHeading, QuarantineItem } from './quarantine-item.tsx';
 import { countText, itemTitle, reasonOf, timeText } from './quarantine-text.ts';
 
+export type QuarantineTotals = Pick<Page, 'billCount' | 'otherCount' | 'totalSatang'>;
 type RevokedDevice = Page['revokedDevices'][number];
 type View =
   | { name: 'list' }
@@ -15,12 +16,12 @@ type View =
 
 type QuarantinePageProps = {
   connection: OwnerConnection;
-  /** จำนวนล่าสุดของทั้งร้าน ใช้แสดงที่เมนู */
-  onCount: (count: number) => void;
+  /** ยอดรวมล่าสุดของทั้งร้าน ใช้แสดงที่เมนูและแถบแจ้ง */
+  onTotals: (totals: QuarantineTotals) => void;
 };
 
 /** บิลและรายการอื่นที่ถึงเซิร์ฟเวอร์แล้วแต่ตรวจไม่ผ่าน เจ้าของตัดสินที่นี่ */
-export function QuarantinePage({ connection, onCount }: QuarantinePageProps) {
+export function QuarantinePage({ connection, onTotals }: QuarantinePageProps) {
   const client = useMemo(() => createQuarantineClient(connection), [connection]);
   const { messageOf } = connection;
   const [view, setView] = useState<View>({ name: 'list' });
@@ -29,9 +30,9 @@ export function QuarantinePage({ connection, onCount }: QuarantinePageProps) {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const latest = useRef(0);
-  const report = useRef(onCount);
+  const report = useRef(onTotals);
   useEffect(() => {
-    report.current = onCount;
+    report.current = onTotals;
   });
 
   const device = view.name === 'device' ? view.device : null;
@@ -47,7 +48,7 @@ export function QuarantinePage({ connection, onCount }: QuarantinePageProps) {
       });
       if (mine !== latest.current) return;
       setPage({ ...next, items: [...(after?.items ?? []), ...next.items] });
-      report.current(next.billCount + next.otherCount);
+      report.current(next);
     } catch (caught) {
       if (mine === latest.current) setError(messageOf(caught));
     }
