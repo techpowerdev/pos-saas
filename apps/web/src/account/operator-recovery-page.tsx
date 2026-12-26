@@ -19,7 +19,7 @@ import {
   Snackbar,
   TextField,
 } from '../platform/index.ts';
-import { api } from './api.ts';
+import { ApiError, api } from './api.ts';
 import styles from './membership.module.css';
 import { Facts, PageHeading } from './membership-parts.tsx';
 import { momentText } from './membership-text.ts';
@@ -125,8 +125,12 @@ function RecoveryDetail({ id, prompt, onEnded, onBack }: RecoveryDetailProps) {
         await work();
       } catch (caught) {
         // จำนวนครั้งที่เหลือเปลี่ยน หรือทีมงานคนอื่นทำไปแล้ว
-        const latest = await api.operatorRecovery(id).catch(() => null);
-        if (latest) setDetail(latest);
+        const latest = await api.operatorRecovery(id).catch((failed) => failed);
+        if (latest instanceof ApiError && latest.code === 'recovery_closed') {
+          onBack('คำขอนี้จบแล้ว');
+          return;
+        }
+        if (!(latest instanceof Error)) setDetail(latest);
         throw caught;
       }
     });
@@ -221,7 +225,7 @@ function RecoveryDetail({ id, prompt, onEnded, onBack }: RecoveryDetailProps) {
             busy={busy}
             error={error}
             onSubmit={(reason) =>
-              run(async () => {
+              attempt(async () => {
                 await api.rejectRecovery(id, reason);
                 onBack('ปฏิเสธคำขอแล้ว');
               })
@@ -261,7 +265,8 @@ function DetailFacts({ detail }: { detail: OperatorRecoveryDetail }) {
 
 const STEPS = (
   <Notice>
-    <strong>ระหว่างวิดีโอคอล</strong> ให้ปิดเลขบัตรและที่อยู่ไว้ ห้ามบอกใบ้ชื่อ และห้ามถ่ายภาพหน้าจอ ถ้าไม่แน่ใจให้ปฏิเสธ
+    <strong>ระหว่างวิดีโอคอล</strong> ให้ปิดเลขบัตร ศาสนา และที่อยู่ไว้ ห้ามบอกใบ้ชื่อ และห้ามถ่ายภาพหน้าจอ
+    ถ้าไม่แน่ใจให้ปฏิเสธ
   </Notice>
 );
 
