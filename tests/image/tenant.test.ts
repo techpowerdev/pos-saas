@@ -14,6 +14,7 @@ import {
   insertRefund,
   insertRefundLine,
   seedBilling,
+  seedDiningTable,
   seedShop,
 } from '../fixtures/shops.ts';
 import { compose } from './compose.ts';
@@ -61,7 +62,10 @@ beforeAll(async () => {
   const app = open('pos_app');
   const billing = await connect('pos_billing');
   for (const shop of [cafe, grocery]) {
-    await app.withShop(idOf(shop, 'shop'), (tx) => seedShop(tx, shop));
+    await app.withShop(idOf(shop, 'shop'), async (tx) => {
+      await seedShop(tx, shop);
+      await seedDiningTable(tx, shop);
+    });
     await seedBilling(billing, shop);
   }
   await billing.end();
