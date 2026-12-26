@@ -11,6 +11,7 @@ import {
   registerJsonFormat,
   registerSecurity,
 } from './platform/index.ts';
+import { registerTables } from './restaurant/index.ts';
 import { registerReports } from './shift-report/index.ts';
 import { registerSync } from './sync/index.ts';
 
@@ -59,6 +60,7 @@ export function createApp(options: AppOptions): FastifyInstance {
   });
   registerSync(app, account.database);
   registerCatalog(app, account.database);
+  registerTables(app, account.database);
   registerReports(app, account.database);
   if (webDir) app.register(fastifyStatic, { root: webDir });
   return app;

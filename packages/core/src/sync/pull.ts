@@ -97,6 +97,13 @@ const productModifierGroup = z.object({
   groupId: id,
   sortOrder: z.int(),
 });
+const diningTable = z.object({
+  ...row,
+  branchId: id,
+  zone: nullableText,
+  name: z.string(),
+  sortOrder: z.int(),
+});
 
 /** ข้อมูลที่ไม่มีเลขลำดับการเปลี่ยนแปลง จึงส่งทั้งชุดทุกครั้งและแทนที่ของเดิม */
 const context = z.object({
@@ -142,6 +149,8 @@ export const pullResponseSchema = z
     modifierGroups: z.array(modifierGroup),
     modifiers: z.array(modifier),
     productModifierGroups: z.array(productModifierGroup),
+    /** เซิร์ฟเวอร์รุ่นก่อน R1 ไม่ส่ง */
+    diningTables: z.array(diningTable).default([]),
   })
   .refine(({ from, to }) => to >= from, 'to ต้องไม่น้อยกว่า from')
   .refine(({ from, to, hasMore }) => !hasMore || to > from, 'ยังมีข้อมูลต่อ แต่ to ไม่ขยับ')

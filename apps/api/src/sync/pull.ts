@@ -18,6 +18,7 @@ const TABLES = {
   modifier_groups: 'modifier_groups',
   modifiers: 'modifiers',
   product_modifier_groups: 'product_modifier_groups',
+  dining_tables: 'dining_tables',
 };
 
 const changedRows = (table: string) =>

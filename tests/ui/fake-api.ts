@@ -8,7 +8,9 @@ import {
   createModifierGroupSchema,
   createProductSchema,
   createStockMovementSchema,
+  createTablesSchema,
   type DeviceProfile,
+  type DiningTable,
   fromJsonNames,
   hashPin,
   type Me,
@@ -41,6 +43,7 @@ import {
   shopPromptpaySchema,
   stockDelta,
   stockMoveSchema,
+  tableOrderSchema,
   toJsonNames,
   updateCategorySchema,
   updateIdCardNameSchema,
@@ -48,6 +51,7 @@ import {
   updateProductSchema,
   updateShopNameSchema,
   updateShopSettingsSchema,
+  updateTableSchema,
   updateTaxProfileSchema,
   updateVatDetailsSchema,
   vatChangeSchema,
@@ -119,6 +123,8 @@ export class FakeApi {
   discountCapBp = 1000;
   businessType = 'cafe';
   usesQueue: boolean | null = null;
+  usesTables = false;
+  tables: DiningTable[] = [];
   /** ร้านในชุดทดสอบส่วนใหญ่ขายไปแล้ว หน้าเริ่มต้นจึงไม่ขึ้น */
   hasSold = true;
   promptpay: ShopPromptpay['promptpay'] = null;
@@ -255,6 +261,7 @@ export class FakeApi {
       modifierGroups: changed(this.shopData.modifierGroups),
       modifiers: changed(this.shopData.modifiers),
       productModifierGroups: changed(this.shopData.productModifierGroups),
+      diningTables: changed(this.shopData.diningTables),
     };
     return reply({ json: page });
   }
@@ -678,6 +685,39 @@ export class FakeApi {
     return null;
   }
 
+  addTable(name: string, zone: string | null = null): DiningTable {
+    const table = { id: id(++this.last), rev: ++this.rev, zone, name };
+    this.tables.push(table);
+    return table;
+  }
+
+  /** `null` คือไม่ใช่เส้นทางของโต๊ะ กฎจริงทดสอบใน tests/image/tables.test.ts */
+  private handleTables({ path, body }: Call): Reply | null {
+    if (!path.includes(' /v1/tables')) return null;
+    if (path.startsWith('POST')) {
+      const added = createTablesSchema
+        .parse(body)
+        .tables.filter((table) => this.tables.every((known) => known.id !== table.id));
+      const taken = added.find(({ name }) => this.tables.some((table) => table.name === name));
+      if (taken) return FakeApi.refuse(409, 'table_name_taken', `มี “${taken.name}” อยู่แล้ว`);
+      this.tables.push(...added.map((table) => ({ ...table, rev: ++this.rev })));
+    } else if (path.startsWith('PUT')) {
+      const { ids } = tableOrderSchema.parse(body);
+      this.tables = this.tables.toSorted((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+    } else if (path.startsWith('PATCH')) {
+      const table = this.tables.find((item) => item.id === path.split('/').at(-1));
+      if (!table) return FakeApi.refuse(404, 'table_not_found', 'โต๊ะนี้เลิกใช้แล้ว');
+      const change = updateTableSchema.parse(body);
+      if (change.rev !== table.rev) {
+        return FakeApi.refuse(409, 'table_changed', 'มีคนแก้โต๊ะก่อนคุณ');
+      }
+      if ('archived' in change) this.tables = this.tables.filter((item) => item !== table);
+      else Object.assign(table, change, { rev: ++this.rev });
+      return { json: table };
+    }
+    return { json: { tables: this.tables } };
+  }
+
   private phoneReply(): OwnerPhone {
     return {
       phoneEnd: phoneEnd(this.phone),
@@ -813,6 +853,8 @@ export class FakeApi {
     if (membershipReply) return membershipReply;
     const catalogReply = this.handleCatalog({ path, query, body });
     if (catalogReply) return catalogReply;
+    const tablesReply = this.handleTables({ path, query, body });
+    if (tablesReply) return tablesReply;
     if (path === 'GET /v1/registers') return { json: { registers: this.registers } };
     if (path === 'GET /v1/staff') {
       const archived = this.archivedStaff.map((person) => ({ ...person, archived: true }));
@@ -821,8 +863,10 @@ export class FakeApi {
     }
     if (path.endsWith(' /v1/shop/settings')) {
       if (path.startsWith('PATCH')) Object.assign(this, updateShopSettingsSchema.parse(body));
-      const { discountCapBp, businessType, usesQueue } = this;
-      return { json: { discountCapBp, businessType, usesQueue } satisfies ShopSettings };
+      const { discountCapBp, businessType, usesQueue, usesTables } = this;
+      return {
+        json: { discountCapBp, businessType, usesQueue, usesTables } satisfies ShopSettings,
+      };
     }
     if (path === 'GET /v1/shop/setup') {
       const setup: ShopSetup = {

@@ -1,13 +1,14 @@
 import { z } from 'zod';
+import { TICKET_CANCEL_REASONS } from '../restaurant/index.ts';
 
 const id = z.guid();
 
 /** ตัวกรองเรื่องในหน้าประวัติ คู่กับคำนำหน้าของชื่อเรื่อง เช่น `staff` ของ `staff.create` */
 export const AUDIT_TOPICS = {
-  money: ['order', 'held_bill', 'quarantine', 'shift', 'cash'],
+  money: ['order', 'held_bill', 'ticket', 'quarantine', 'shift', 'cash'],
   catalog: ['product', 'category', 'modifier_group', 'stock'],
   people: ['staff', 'register', 'device'],
-  shop: ['shop'],
+  shop: ['shop', 'table'],
 } as const;
 export type AuditTopic = keyof typeof AUDIT_TOPICS;
 
@@ -55,6 +56,16 @@ export const auditPageSchema = z.object({
   nextCursor: id.nullable(),
 });
 
+const auditText = z.string().min(1).max(200);
+const satang = z.int().nonnegative();
+/** ส่วนที่ทุกเรื่องของบิลเปิดค้างมี ชื่อโต๊ะคือชื่อ ณ เวลาที่ยกเลิก */
+const ticketCancel = {
+  staffId: id,
+  tableName: auditText,
+  reason: z.enum(TICKET_CANCEL_REASONS),
+  totalSatang: satang,
+};
+
 /**
  * เนื้อหาของงาน `audit.append` ที่เครื่องส่งเอง มีเฉพาะเรื่องที่ไม่มีเอกสาร
  * เรื่องอื่นเซิร์ฟเวอร์เขียนประวัติเอง จึงต้องไม่อยู่ในรายการนี้
@@ -65,6 +76,18 @@ export const auditAppendSchema = z.discriminatedUnion('action', [
     staffId: id,
     itemCount: z.number().int().min(0),
     totalSatang: z.number().int().min(0),
+  }),
+  z.strictObject({
+    action: z.literal('ticket.cancel_item'),
+    ...ticketCancel,
+    itemName: auditText,
+    unitName: auditText,
+    qtyMilli: z.int().positive(),
+  }),
+  z.strictObject({
+    action: z.literal('ticket.cancel'),
+    ...ticketCancel,
+    itemCount: z.int().positive(),
   }),
 ]);
 

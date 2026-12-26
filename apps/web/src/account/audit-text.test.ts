@@ -335,6 +335,30 @@ it('คืนเงินและยกเลิกบิลบอกเลข 
   );
 });
 
+it('บอกว่าแก้โต๊ะอะไร และใครยกเลิกอะไรที่โต๊ะไหน', () => {
+  const what = (action: string, after: object | null, before: object | null = null) =>
+    describeEntry(entry({ action, before, after } as Parameters<typeof entry>[0])).what;
+  const tables = ['โต๊ะ 1', 'โต๊ะ 2', 'โต๊ะ 3'].map((name) => ({ name, zone: null }));
+  expect(what('table.create', { tables })).toBe('เพิ่ม 3 โต๊ะ: โต๊ะ 1 ถึง โต๊ะ 3');
+  expect(what('table.create', { tables: tables.slice(0, 1) })).toBe('เพิ่มโต๊ะ: โต๊ะ 1');
+  const before = { name: 'โต๊ะ 1', zone: null };
+  expect(what('table.update', { name: 'บาร์', zone: 'สวน' }, before)).toBe(
+    'แก้โต๊ะ โต๊ะ 1: เปลี่ยนชื่อเป็น บาร์, โซนจาก ไม่มีโซน เป็น สวน',
+  );
+  expect(what('table.archive', null, before)).toBe('เลิกใช้โต๊ะ โต๊ะ 1');
+  expect(what('shop.update_settings', { usesTables: true })).toBe('เปิดใช้โต๊ะ');
+
+  const cancel = { tableName: 'โต๊ะ 5', reason: 'out_of_stock', totalSatang: 13_000 };
+  const item = { ...cancel, itemName: 'ลาเต้', qtyMilli: 2000, unitName: 'แก้ว' };
+  expect(describeEntry(entry({ action: 'ticket.cancel_item', after: item }))).toMatchObject({
+    what: 'โต๊ะ 5 ยกเลิก ลาเต้ 2 แก้ว เหตุผล: ของหมด',
+    amountSatang: 13_000,
+  });
+  expect(what('ticket.cancel', { ...cancel, itemCount: 4, reason: 'added_later' })).toBe(
+    'โต๊ะ 5 ยกเลิกทั้งโต๊ะ 4 รายการ เหตุผล: อื่น ๆ',
+  );
+});
+
 it('เงินออกแสดงเป็นยอดติดลบ และเหตุผลใหม่ที่ไม่รู้จักยังแสดงได้', () => {
   const after = { amountSatang: 200, reason: 'added_later', note: null, afterCount: false };
   expect(describeEntry(entry({ action: 'cash.pay_out', after }))).toMatchObject({

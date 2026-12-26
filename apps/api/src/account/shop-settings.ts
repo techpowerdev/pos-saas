@@ -3,6 +3,7 @@ import {
   type ShopSettings,
   shopDiscountSchema,
   updateShopSettingsSchema,
+  usesTables,
 } from '@pos/core';
 import type { FastifyInstance } from 'fastify';
 import { AppError, type ShopTransaction } from '../platform/index.ts';
@@ -15,7 +16,7 @@ import { parse } from './validate.ts';
 export const readShopSettings = (settings: unknown) =>
   shopDiscountSchema.parse(fromJsonNames(settings));
 
-type ShopRow = { businessType: string; modules: { queue?: unknown }; settings: unknown };
+type ShopRow = { businessType: string; modules: Record<string, unknown>; settings: unknown };
 
 async function readSettings(
   tx: ShopTransaction,
@@ -34,6 +35,7 @@ async function readSettings(
     ...readShopSettings(shop.settings),
     businessType: shop.businessType,
     usesQueue: typeof queue === 'boolean' ? queue : null,
+    usesTables: usesTables(shop),
   };
 }
 
@@ -41,6 +43,7 @@ const COLUMNS = {
   discountCapBp: 'discount_cap_bp',
   businessType: 'business_type',
   usesQueue: 'uses_queue',
+  usesTables: 'uses_tables',
 } as const satisfies Record<keyof ShopSettings, string>;
 const FIELDS = Object.keys(COLUMNS) as (keyof ShopSettings)[];
 
@@ -67,9 +70,16 @@ export function registerShopSettings(app: FastifyInstance, { database }: Account
         `UPDATE pos.shops SET
            settings = settings || jsonb_strip_nulls(jsonb_build_object('discount_cap_bp', $2::int)),
            business_type = coalesce($3, business_type),
-           modules = modules || jsonb_strip_nulls(jsonb_build_object('queue', $4::boolean))
+           modules = modules || jsonb_strip_nulls(jsonb_build_object(
+             'queue', $4::boolean, 'tables', $5::boolean))
          WHERE id = $1`,
-        [shopId, sent('discountCapBp'), sent('businessType'), sent('usesQueue')],
+        [
+          shopId,
+          sent('discountCapBp'),
+          sent('businessType'),
+          sent('usesQueue'),
+          sent('usesTables'),
+        ],
       );
       const after = await readSettings(tx, shopId);
       const pick = (values: ShopSettings) =>

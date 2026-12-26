@@ -48,6 +48,7 @@ const kinds = [
   'auditLog',
   'subscriptionPayment',
   'subscriptionNotice',
+  'diningTable',
 ] as const;
 
 /** รหัสคงที่ของข้อมูลในร้าน เช่น idOf(cafe, 'product') */
@@ -437,5 +438,15 @@ export async function seedBilling(client: ShopTransaction, shop: FixtureShop): P
     shop_id: shopId,
     plan: 'fixture',
     paid_until: '2027-01-01',
+  });
+}
+
+/** แยกจาก seedShop เพราะชุดทดสอบ migration ใส่ข้อมูลร้านลงฐานรุ่นที่ยังไม่มีโต๊ะ */
+export async function seedDiningTable(tx: ShopTransaction, shop: FixtureShop): Promise<void> {
+  await insert(tx, 'pos.dining_tables', {
+    id: idOf(shop, 'diningTable'),
+    shop_id: idOf(shop, 'shop'),
+    branch_id: idOf(shop, 'branch'),
+    name: 'โต๊ะ 1',
   });
 }

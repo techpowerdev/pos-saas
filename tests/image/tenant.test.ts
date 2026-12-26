@@ -14,6 +14,7 @@ import {
   insertRefund,
   insertRefundLine,
   seedBilling,
+  seedDiningTable,
   seedShop,
 } from '../fixtures/shops.ts';
 import { compose } from './compose.ts';
@@ -61,7 +62,10 @@ beforeAll(async () => {
   const app = open('pos_app');
   const billing = await connect('pos_billing');
   for (const shop of [cafe, grocery]) {
-    await app.withShop(idOf(shop, 'shop'), (tx) => seedShop(tx, shop));
+    await app.withShop(idOf(shop, 'shop'), async (tx) => {
+      await seedShop(tx, shop);
+      await seedDiningTable(tx, shop);
+    });
     await seedBilling(billing, shop);
   }
   await billing.end();
@@ -86,7 +90,7 @@ afterAll(() => Promise.all(openDatabases.map((database) => database.close())));
 
 it('กู้จากสำเนาสำรองแล้วข้อมูลตรงกันทุกตาราง', async () => {
   const restored = await fingerprint('tenant_restored');
-  expect(restored).toHaveLength(34 + 13 + 1 + 1);
+  expect(restored).toHaveLength(35 + 13 + 1 + 1);
   expect(restored).toEqual(await fingerprint('pos'));
 });
 
@@ -99,7 +103,7 @@ describe.each(['pos', 'tenant_restored'])('แยกข้อมูลร้า�
   });
 
   it('ทุกตารางมีข้อมูลทดสอบของทั้งสองร้าน', async () => {
-    expect(tables).toHaveLength(34);
+    expect(tables).toHaveLength(35);
     for (const { name: table, key } of tables) {
       const [row] = await queryAs<{ shops: number }>(
         'pos',
@@ -242,6 +246,7 @@ describe('สิทธิ์ของ API', () => {
       'branches',
       'categories',
       'devices',
+      'dining_tables',
       'modifier_groups',
       'modifiers',
       'product_barcodes',

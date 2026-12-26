@@ -40,6 +40,7 @@ const response = (overrides: Partial<PullResponse> = {}): PullResponse => ({
   modifierGroups: [],
   modifiers: [],
   productModifierGroups: [],
+  diningTables: [],
   ...overrides,
 });
 
@@ -51,6 +52,12 @@ describe('รูปแบบข้อมูลที่ส่งลงเคร�
       productCosts: [{ productId: product.id, costSatang: 2000 }],
     });
     expect(parsed).toEqual(response());
+  });
+
+  it('เซิร์ฟเวอร์รุ่นก่อนไม่ส่งโต๊ะ ถือว่าไม่มีโต๊ะ', () => {
+    const { diningTables, ...older } = response();
+    expect(diningTables).toEqual([]);
+    expect(pullResponseSchema.parse(older).diningTables).toEqual([]);
   });
 
   it('เซิร์ฟเวอร์รุ่นก่อนไม่ส่งค่าตั้งต้นของตัวเลือก ถือว่าไม่ใช่ค่าตั้งต้น', () => {

@@ -39,9 +39,10 @@ async function insertOrder(
        (shop_id, id, branch_id, register_id, device_id, shift_id, staff_id, channel, queue_no,
         sold_at, business_date, items_satang, bill_discount_satang, service_charge_bp,
         service_charge_satang, total_satang, vat_rate_bp, vatable_gross_satang, exempt_satang,
-        vat_satang, discount_approved_by, note, line_count, calc_version, payload_hash)
+        vat_satang, discount_approved_by, note, line_count, calc_version, payload_hash,
+        table_id, table_name)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-             $19, $20, $21, $22, $23, $24, $25)`,
+             $19, $20, $21, $22, $23, $24, $25, $26, $27)`,
     [
       sender.shopId,
       entityId,
@@ -68,6 +69,8 @@ async function insertOrder(
       order.lines.length,
       order.calcVersion,
       payloadHash,
+      order.table?.id ?? null,
+      order.table?.name ?? null,
     ],
   );
 }

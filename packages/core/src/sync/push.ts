@@ -227,32 +227,42 @@ const document = z
     'ใบอย่างย่อต้องมีรหัสเครื่องที่สรรพากรอนุมัติ',
   );
 
+/** ชื่อโต๊ะ ณ เวลาขาย */
+const orderTable = z.strictObject({ id, name });
+
 /** เนื้อหาของงาน `order.create` รหัสบิลอยู่ใน `entityId` ยอดทุกช่องตรงกับ `Bill` */
-export const orderCreateSchema = z.strictObject({
-  shiftId: id,
-  staffId: id,
-  channel: z.enum(['counter', 'dine_in', 'takeaway', 'delivery']),
-  queueNo: z.string().min(1).max(50).nullable(),
-  soldAt: time,
-  businessDate: z.iso.date(),
-  note,
-  discountApprovedBy: id.nullable(),
-  calcVersion: z.int().positive(),
-  /** null คือขายขณะร้านยังไม่จด VAT */
-  vatRateBp: z.int().min(0).max(3000).nullable(),
-  serviceChargeBp: z.int().min(0).max(3000),
-  itemsSatang: satang,
-  billDiscountSatang: satang,
-  serviceChargeSatang: satang,
-  totalSatang: satang,
-  vatableGrossSatang: satang,
-  exemptSatang: satang,
-  vatSatang: satang,
-  lines: z.array(orderLine).min(1).max(MAX_BILL_LINES),
-  /** บิลที่ยอดเป็น 0 ไม่มีการรับเงิน */
-  payments: z.array(payment).max(MAX_BILL_PAYMENTS),
-  document,
-});
+export const orderCreateSchema = z
+  .strictObject({
+    shiftId: id,
+    staffId: id,
+    channel: z.enum(['counter', 'dine_in', 'takeaway', 'delivery']),
+    queueNo: z.string().min(1).max(50).nullable(),
+    soldAt: time,
+    businessDate: z.iso.date(),
+    note,
+    discountApprovedBy: id.nullable(),
+    calcVersion: z.int().positive(),
+    /** null คือขายขณะร้านยังไม่จด VAT */
+    vatRateBp: z.int().min(0).max(3000).nullable(),
+    serviceChargeBp: z.int().min(0).max(3000),
+    itemsSatang: satang,
+    billDiscountSatang: satang,
+    serviceChargeSatang: satang,
+    totalSatang: satang,
+    vatableGrossSatang: satang,
+    exemptSatang: satang,
+    vatSatang: satang,
+    lines: z.array(orderLine).min(1).max(MAX_BILL_LINES),
+    /** บิลที่ยอดเป็น 0 ไม่มีการรับเงิน */
+    payments: z.array(payment).max(MAX_BILL_PAYMENTS),
+    document,
+    /** มีเฉพาะบิลของโต๊ะ แอปรุ่นก่อน R1 ไม่ส่ง */
+    table: orderTable.exactOptional(),
+  })
+  .refine(
+    ({ table, channel, queueNo }) => !table || (channel === 'dine_in' && queueNo === null),
+    'บิลของโต๊ะต้องกินที่ร้านและไม่มีเลขคิว',
+  );
 export type OrderCreate = z.infer<typeof orderCreateSchema>;
 
 export const REFUND_REASONS = ['wrong_item', 'changed_mind', 'defective', 'wrong_price'] as const;

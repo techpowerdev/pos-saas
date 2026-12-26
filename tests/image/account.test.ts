@@ -754,6 +754,7 @@ describe('ใครเรียก API ไหนได้', () => {
     productId: string;
     categoryId: string;
     modifierGroupId: string;
+    tableId: string;
     quarantineId: string;
     noticeId: string;
     paymentId: string;
@@ -775,6 +776,10 @@ describe('ใครเรียก API ไหนได้', () => {
       await shop.owner.post('/v1/products', { ...product, categoryId, barcodes: ['88500001'] });
       const modifierGroupId = randomUUID();
       await shop.owner.post('/v1/modifier-groups', modifierGroup(modifierGroupId, 'กลุ่มลับ'));
+      const tableId = randomUUID();
+      await shop.owner.post('/v1/tables', {
+        tables: [{ id: tableId, name: 'โต๊ะลับ', zone: null }],
+      });
       const quarantineId = randomUUID();
       await admin(
         `WITH op AS (
@@ -804,7 +809,7 @@ describe('ใครเรียก API ไหนได้', () => {
          VALUES ($1, $2, $3, $4, $5, now(), 0)`,
         [shop.shopId, shiftId, shop.registerId, deviceId, shop.ownerId],
       );
-      const items = { categoryId, productId, modifierGroupId, quarantineId };
+      const items = { categoryId, productId, modifierGroupId, tableId, quarantineId };
       const ids = { deviceId, ...items, noticeId, paymentId, shiftId };
       return { ...shop, ...ids, device, cashierId: body.id as string };
     };
@@ -1054,6 +1059,16 @@ describe('ใครเรียก API ไหนได้', () => {
       const { id, ...values } = modifierGroup(shop.modifierGroupId, 'ถูกแก้');
       return [`/v1/modifier-groups/${id}`, { rev: 1, ...values }];
     },
+    'GET /v1/tables': (shop) => [`/v1/tables?shop_id=${shop.shopId}`],
+    'POST /v1/tables': () => [
+      '/v1/tables',
+      { tables: [{ id: randomUUID(), name: `โต๊ะ ${randomUUID().slice(0, 8)}`, zone: null }] },
+    ],
+    'PATCH /v1/tables/:id': (shop) => [
+      `/v1/tables/${shop.tableId}`,
+      { rev: 1, name: 'ถูกแก้', zone: null },
+    ],
+    'PUT /v1/tables/order': (shop) => ['/v1/tables/order', { ids: [shop.tableId] }],
   };
   // Fastify เพิ่ม HEAD ให้ทุก GET และใช้ตัวตรวจสิทธิ์เดียวกัน
   const routes = () => app.apiRoutes.filter((route) => route.method !== 'HEAD');
@@ -1079,6 +1094,7 @@ describe('ใครเรียก API ไหนได้', () => {
             'products',
             'categories',
             'product_barcodes',
+            'dining_tables',
             'stock_movements',
             'subscription_notices',
             'subscription_payments',
@@ -1099,6 +1115,7 @@ describe('ใครเรียก API ไหนได้', () => {
       other.productId,
       other.categoryId,
       other.modifierGroupId,
+      other.tableId,
       other.paymentId,
       other.shiftId,
       other.quarantineId,

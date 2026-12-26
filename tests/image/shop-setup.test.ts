@@ -82,7 +82,12 @@ describe('สถานะการตั้งค่าร้าน', () => {
 
 describe('ประเภทร้านและเลขคิว', () => {
   it('แก้ทีละช่อง ช่องอื่นคงเดิม และประวัติบอกเฉพาะที่เปลี่ยน', async () => {
-    const start = { discountCapBp: 1000, businessType: 'cafe', usesQueue: null };
+    const start = {
+      discountCapBp: 1000,
+      businessType: 'cafe',
+      usesQueue: null,
+      usesTables: false,
+    };
     expect(await settings()).toEqual(start);
     expect((await change({ businessType: 'retail' })).body).toEqual({
       ...start,
@@ -96,6 +101,7 @@ describe('ประเภทร้านและเลขคิว', () => {
       discountCapBp: 500,
       businessType: 'retail',
       usesQueue: false,
+      usesTables: false,
     });
     expect(await history()).toEqual([
       { before: { business_type: 'cafe' }, after: { business_type: 'retail' } },
@@ -166,6 +172,7 @@ describe('ประเภทร้านและเลขคิว', () => {
       discountCapBp: 0,
       businessType: 'retail',
       usesQueue: true,
+      usesTables: false,
     });
   });
 });

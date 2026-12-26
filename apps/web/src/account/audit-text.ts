@@ -1,4 +1,9 @@
-import { type AuditLog, type CashMoveKind, cashDifference } from '@pos/core';
+import {
+  type AuditLog,
+  type CashMoveKind,
+  cashDifference,
+  type TicketCancelReason,
+} from '@pos/core';
 import { dateText, formatBaht, formatQuantity } from '../platform/index.ts';
 import { SHIFT_REASON_NAMES } from '../shift-report/index.ts';
 import { AFTER_COUNT_TEXT, cashMoveTitle, refundText } from '../sync/index.ts';
@@ -39,6 +44,7 @@ function settingsUpdate(before: Details, after: Details): string {
     'discountCapBp' in after && `เปลี่ยนส่วนลดที่คนขายให้เองได้ จาก ${cap(before)} เป็น ${cap(after)}`,
     'businessType' in after && `เปลี่ยนประเภทร้าน จาก ${typeName(before)} เป็น ${typeName(after)}`,
     'usesQueue' in after && (after.usesQueue ? 'เปิดใช้เลขคิว' : 'เลิกใช้เลขคิว'),
+    'usesTables' in after && (after.usesTables ? 'เปิดใช้โต๊ะ' : 'เลิกใช้โต๊ะ'),
   ].filter(Boolean);
   return changes.join(', ') || 'แก้การตั้งค่าร้าน';
 }
@@ -131,6 +137,43 @@ function productUpdate(before: Details, after: Details): string {
   ].filter(Boolean);
   return `แก้สินค้า ${text(before, 'name')}: ${changes.join(', ')}`;
 }
+
+/** เช่น "เพิ่ม 12 โต๊ะ: โต๊ะ 1 ถึง โต๊ะ 12" */
+function tableCreate(after: Details): string {
+  const names = (Array.isArray(after.tables) ? (after.tables as Details[]) : []).map((table) =>
+    text(table, 'name'),
+  );
+  const [first] = names;
+  if (first === undefined) return 'เพิ่มโต๊ะ';
+  return names.length === 1
+    ? `เพิ่มโต๊ะ: ${first}`
+    : `เพิ่ม ${names.length} โต๊ะ: ${first} ถึง ${names.at(-1)}`;
+}
+
+function tableUpdate(before: Details, after: Details): string {
+  const zoneText = (details: Details) => text(details, 'zone') || 'ไม่มีโซน';
+  const changes = [
+    text(before, 'name') !== text(after, 'name') && `เปลี่ยนชื่อเป็น ${text(after, 'name')}`,
+    text(before, 'zone') !== text(after, 'zone') &&
+      `โซนจาก ${zoneText(before)} เป็น ${zoneText(after)}`,
+  ].filter(Boolean);
+  return `แก้โต๊ะ ${text(before, 'name')}: ${changes.join(', ')}`;
+}
+
+const TICKET_CANCEL_TEXTS: Record<string, string> = {
+  changed_mind: 'ลูกค้าเปลี่ยนใจ',
+  wrong_order: 'สั่งผิด',
+  out_of_stock: 'ของหมด',
+  food_problem: 'อาหารมีปัญหา',
+} satisfies Record<TicketCancelReason, string>;
+
+/** ยกเลิกสิ่งที่สั่งเข้าโต๊ะแล้ว ยอดคือที่ไม่ได้เก็บเงิน */
+const ticketCancel =
+  (what: (after: Details) => string) =>
+  (_: Details, after: Details): EntryText => ({
+    what: `${text(after, 'tableName')} ${what(after)} เหตุผล: ${TICKET_CANCEL_TEXTS[text(after, 'reason')] ?? 'อื่น ๆ'}`,
+    amountSatang: number(after, 'totalSatang'),
+  });
 
 type ModifierDetails = { name: string; price: string; rest: string };
 /** ตัวเลือกในประวัติ ตามรหัส ข้อมูลที่อ่านไม่ได้ถูกข้าม */
@@ -313,6 +356,10 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   'modifier_group.archive': (before, after) => ({
     what: `เลิกใช้กลุ่มตัวเลือก ${text(before, 'name')} เอาออกจาก ${number(after, 'affectedProducts') ?? 0} เมนู`,
   }),
+  'table.create': (_, after) => ({ what: tableCreate(after) }),
+  'table.update': (before, after) => ({ what: tableUpdate(before, after) }),
+  'table.archive': (before) => ({ what: `เลิกใช้โต๊ะ ${text(before, 'name')}` }),
+  'table.reorder': () => ({ what: 'เรียงลำดับโต๊ะใหม่' }),
   'stock.receive': stockEntry('รับเข้า'),
   'stock.waste': stockEntry('ของเสีย'),
   'stock.own_use': stockEntry('ใช้เอง'),
@@ -335,6 +382,11 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
     what: `ลบบิลที่พักไว้ ${number(after, 'itemCount') ?? 0} รายการ`,
     amountSatang: number(after, 'totalSatang'),
   }),
+  'ticket.cancel_item': ticketCancel(
+    (after) =>
+      `ยกเลิก ${text(after, 'itemName')} ${formatQuantity(number(after, 'qtyMilli') ?? 0)} ${text(after, 'unitName')}`,
+  ),
+  'ticket.cancel': ticketCancel((after) => `ยกเลิกทั้งโต๊ะ ${number(after, 'itemCount') ?? 0} รายการ`),
   'quarantine.accept': (_, after) => ({
     what: `รับ${quarantinedItem(after)} ที่ระบบตรวจไม่ผ่าน ${quarantineResult(after)}`,
     amountSatang: number(after, 'totalSatang'),

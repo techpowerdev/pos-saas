@@ -33,6 +33,30 @@ it('เครื่องส่งประวัติได้เฉพาะ�
   expect(auditAppendSchema.safeParse({ ...discard, approvedBy: id }).success).toBe(false);
 });
 
+it('ประวัติยกเลิกของที่สั่งเข้าโต๊ะต้องมีโต๊ะ เหตุผล และสิ่งที่ยกเลิก', () => {
+  const common = { staffId: id, tableName: 'โต๊ะ 5', reason: 'wrong_order', totalSatang: 0 };
+  const item = {
+    ...common,
+    action: 'ticket.cancel_item',
+    itemName: 'ลาเต้',
+    unitName: 'แก้ว',
+    qtyMilli: 1000,
+  };
+  const whole = { ...common, action: 'ticket.cancel', itemCount: 3 };
+  const accepted = (value: object) => auditAppendSchema.safeParse(value).success;
+  expect([accepted(item), accepted(whole)]).toEqual([true, true]);
+  for (const wrong of [
+    { ...item, reason: 'other' },
+    { ...item, tableName: '' },
+    { ...item, qtyMilli: 0 },
+    { ...item, itemCount: 1 },
+    { ...whole, itemCount: 0 },
+    { ...whole, totalSatang: -1 },
+  ]) {
+    expect(accepted(wrong), JSON.stringify(wrong)).toBe(false);
+  }
+});
+
 it('ตั้งเพดานได้เฉพาะตัวเลือกที่มี', () => {
   const accepted = [0, 500, 1000, 2000, 1500, 10_000, -500, '1000', null].filter(
     (discountCapBp) => updateShopSettingsSchema.safeParse({ discountCapBp }).success,

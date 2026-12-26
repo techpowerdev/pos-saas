@@ -37,6 +37,7 @@ export const emptyPull = (from: number, to: number, hasMore = false): PullRespon
   modifierGroups: [],
   modifiers: [],
   productModifierGroups: [],
+  diningTables: [],
 });
 
 export const testRegister = (code: string): PullResponse['registers'][number] => ({
