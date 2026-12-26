@@ -17,10 +17,11 @@ type PaidItems = { items: NonNullable<OrderCreate['ticketItems']>; rev: number }
 export async function requireUnpaidItems(
   tx: ShopTransaction,
   { shopId }: Sender,
-  { payload: { ticketItems: items }, waived }: ReceivedOperation<OrderCreate>,
+  { payload: { ticketItems: items, lines }, waived }: ReceivedOperation<OrderCreate>,
 ): Promise<PaidItems | null> {
   if (!items) return null;
   const rev = await lockTickets(tx, shopId);
+  await requireSameQuantities(tx, shopId, items, lines);
   if (waived.includes('ticket_already_paid')) return { items, rev };
   const itemIds = items.map(({ itemId }) => itemId);
   const known = await readItemAmounts(tx, shopId, itemIds);
@@ -38,6 +39,36 @@ export async function requireUnpaidItems(
     }
   }
   return { items, rev };
+}
+
+/**
+ * บิลของโต๊ะมีแต่สิ่งที่สั่งแล้ว จำนวนที่บอกว่าคิดเงินจึงต้องเท่ากับที่อยู่ในบิล
+ * ไม่งั้นรายการหายจากโต๊ะโดยร้านไม่ได้เก็บเงิน
+ */
+async function requireSameQuantities(
+  tx: ShopTransaction,
+  shopId: string,
+  items: PaidItems['items'],
+  lines: OrderCreate['lines'],
+): Promise<void> {
+  const { rows } = await tx.query<{ id: string; product_id: string }>(
+    `SELECT id, line->>'product_id' AS product_id FROM pos.ticket_items
+     WHERE shop_id = $1 AND id = ANY ($2::uuid[])`,
+    [shopId, items.map(({ itemId }) => itemId)],
+  );
+  const productOf = new Map(rows.map((row) => [row.id, row.product_id.toLowerCase()]));
+  // รายการที่ยังมาไม่ถึงไม่รู้ว่าเป็นสินค้าอะไร จึงเทียบได้แค่จำนวนรวม
+  const isAllKnown = productOf.size === items.length;
+  const left = new Map<string, number>();
+  const add = (productId: string | undefined, qtyMilli: number) => {
+    const key = (isAllKnown && productId?.toLowerCase()) || '';
+    left.set(key, (left.get(key) ?? 0) + qtyMilli);
+  };
+  for (const { productId, qtyMilli } of lines) add(productId, qtyMilli);
+  for (const { itemId, qtyMilli } of items) add(productOf.get(itemId.toLowerCase()), -qtyMilli);
+  if ([...left.values()].some((qtyMilli) => qtyMilli !== 0)) {
+    throw new Rejected('amount_mismatch', 'ticketItems');
+  }
 }
 
 /** จำนวนที่คิดเงินไปแล้วของแต่ละรายการ และเลขของบิลแรก */

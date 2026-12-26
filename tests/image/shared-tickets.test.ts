@@ -113,13 +113,24 @@ function cancel(till: Till, ticketId: string, items: Item[], at = now()): Send {
 }
 
 const bill = (till: Till, table: Table, items: Item[], overrides: Partial<OrderCreate> = {}) =>
-  sale(till, {
-    channel: 'dine_in',
-    queueNo: null,
-    table,
-    ticketItems: items.map(({ id, qtyMilli }) => ({ itemId: id, qtyMilli })),
-    ...overrides,
-  });
+  sale(
+    till,
+    {
+      channel: 'dine_in',
+      queueNo: null,
+      table,
+      ticketItems: items.map(({ id, qtyMilli }) => ({ itemId: id, qtyMilli })),
+      ...overrides,
+    },
+    {
+      lines: items.map(({ qtyMilli }) => ({
+        unitPriceSatang: 5000,
+        modifiersSatang: 1000,
+        qtyMilli,
+        taxCategory: 'vat',
+      })),
+    },
+  );
 
 async function changesSince({ client }: Pick<Till, 'client'>, since = 0): Promise<TicketChanges> {
   const { status, body } = await client.copy().get(`/v1/tickets?since=${since}`);
@@ -376,8 +387,10 @@ describe('ยกเลิก', () => {
     ]);
     expect(await leftAt(first, table)).toEqual({ [b.id]: 1000 });
     const entries = await auditOf(shop.shopId, 'ticket.cancel_item');
-    expect(entries.map(({ after }) => after.already_done ?? null)).toEqual([null, 'cancelled']);
-    expect(entries[0]?.after).toEqual({
+    // ทำพร้อมกัน จึงไม่รู้ว่าเครื่องไหนได้ทำก่อน
+    const late = entries.filter(({ after }) => after.already_done === 'cancelled');
+    expect([entries.length, late.length]).toEqual([2, 1]);
+    expect(entries.find((entry) => !late.includes(entry))?.after).toEqual({
       table_name: 'โต๊ะ 1',
       reason: 'out_of_stock',
       total_satang: 6000,
@@ -547,6 +560,32 @@ describe('คิดเงินซ้ำ', () => {
     await expectApplied(first, bill(first, table, [a]));
     expect(await sendOne(second, bill(second, table, [a]))).toMatchObject(ALREADY_PAID);
     await expectApplied(second, order(second, table, [a]));
+    expect(await viewOf(first)).toEqual({});
+  });
+
+  it('จำนวนหรือสินค้าในบิลไม่ตรงกับรายการที่บอกว่าคิดเงินถูกกัก โต๊ะไม่ว่าง', async () => {
+    const { shop, first } = await openPair();
+    const table = await addTable(first);
+    const [a, b, unknown] = [item(3000), item(), item(2000)];
+    await expectApplied(first, order(first, table, [a, b]));
+    const claims = (items: Item[]) => ({
+      ticketItems: items.map(({ id, qtyMilli }) => ({ itemId: id, qtyMilli })),
+    });
+    const otherProduct = { ...first, productId: await addProduct(shop.shopId) };
+    for (const wrong of [
+      bill(first, table, [b], claims([a, b])),
+      bill(first, table, [a, b], claims([b])),
+      bill(first, table, [b], claims([b, unknown])),
+      bill(otherProduct, table, [b]),
+    ]) {
+      expect(await sendOne(first, wrong)).toMatchObject({
+        status: 'quarantined',
+        errorCode: 'amount_mismatch',
+      });
+    }
+    expect(await leftAt(first, table)).toEqual({ [a.id]: 3000, [b.id]: 1000 });
+    // แถวในบิลรวมหลายรายการของสินค้าเดียวกันได้
+    await expectApplied(first, bill(first, table, [item(4000)], claims([a, b])));
     expect(await viewOf(first)).toEqual({});
   });
 
