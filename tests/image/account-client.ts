@@ -118,6 +118,7 @@ export const newShop = {
   businessType: 'cafe',
   vat: { registered: false },
   ownerName: 'เจ้าของสมมติ',
+  idCardName: 'นายสมมติ ตัวอย่าง',
   pin: ownerPin,
 };
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { textLine } from '../platform/index.ts';
+import { idCardNameSchema } from './id-card-name.ts';
 import { pinSchema } from './pin.ts';
 import { BUSINESS_TYPES, discountCapSchema } from './shop-settings.ts';
 
@@ -74,6 +75,8 @@ export const createShopSchema = z.object({
   businessType: z.enum(BUSINESS_TYPES),
   vat: vatSchema,
   ownerName: name,
+  /** ใช้เทียบกับบัตรประชาชนเมื่อต้องกู้ร้าน */
+  idCardName: idCardNameSchema,
   pin: pinSchema('owner'),
   /** ฉบับของข้อตกลงที่ผู้สมัครเห็นและยอมรับ ไม่มีเฉพาะตอนที่ยังไม่ประกาศ */
   legalEdition: z.number().int().positive().optional(),

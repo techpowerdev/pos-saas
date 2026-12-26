@@ -12,6 +12,7 @@ import {
   useOtp,
 } from './otp.ts';
 import { type ChangeFailure, changePhone, readLatestChange } from './phone-change.ts';
+import { recoveringError } from './recovery-store.ts';
 import { endOtherSessions, rememberBrowser } from './sign-in.ts';
 import { parse } from './validate.ts';
 
@@ -46,6 +47,7 @@ const changeError = (failure: ChangeFailure) =>
   ({
     expired: otpError('expired'),
     wait: new AppError(409, 'phone_change_wait', 'เพิ่งเปลี่ยนเบอร์ไป ยังเปลี่ยนอีกไม่ได้'),
+    recovering: recoveringError(),
     taken: new AppError(409, 'phone_taken', 'เบอร์นี้ใช้กับร้านอื่นอยู่ กรุณาใช้เบอร์อื่น'),
   })[failure];
 

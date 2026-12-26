@@ -28,7 +28,13 @@ it('เลขผู้เสียภาษีตรวจหลักสุด�
 });
 
 it('ร้านที่จด VAT ต้องมีข้อมูลผู้เสียภาษีครบ', () => {
-  const shop = { name: 'ร้าน', businessType: 'cafe', ownerName: 'ก', pin: '482915' };
+  const shop = {
+    name: 'ร้าน',
+    businessType: 'cafe',
+    ownerName: 'ก',
+    idCardName: 'สมมติ ตัวอย่าง',
+    pin: '482915',
+  };
   expect(createShopSchema.safeParse({ ...shop, vat: { registered: false } }).success).toBe(true);
   expect(createShopSchema.safeParse({ ...shop, vat: { registered: true } }).success).toBe(false);
 });

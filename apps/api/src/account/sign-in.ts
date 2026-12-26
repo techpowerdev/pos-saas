@@ -52,7 +52,7 @@ type NewSession = {
   device: { shopId: string; deviceId: string } | null;
 };
 
-async function startSession(tx: ShopTransaction, { accountId, method, device }: NewSession) {
+export async function startSession(tx: ShopTransaction, { accountId, method, device }: NewSession) {
   const { token, hash } = createToken();
   const seconds = device ? DEVICE_SESSION_SECONDS : PERSONAL_SESSION_SECONDS;
   await tx.query(

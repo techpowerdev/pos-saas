@@ -3,6 +3,7 @@ import { AppError, type ShopTransaction } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
 import { clientNetwork } from './client-network.ts';
 import { readCookie } from './cookies.ts';
+import { isRecentDevice } from './identity.ts';
 import { findByOldPhone } from './phone-change.ts';
 import { clear, count, deleteExpired, hit, isFull, type Limit } from './rate-limit.ts';
 import { type Keyed, randomDigits, sameBytes } from './secrets.ts';
@@ -13,7 +14,11 @@ const DAY = 24 * HOUR;
 
 /** รหัสใช้ได้เฉพาะเรื่องที่ขอ รหัสเปลี่ยนเบอร์จึงใช้เข้าร้านไม่ได้ และกลับกัน */
 export type OtpPurpose =
-  { purpose: 'sign_in' } | { purpose: 'current_phone' | 'new_phone'; accountId: string };
+  | { purpose: 'sign_in' }
+  | {
+      purpose: 'current_phone' | 'new_phone' | 'recovery_phone' | 'operator_approval';
+      accountId: string;
+    };
 
 const OTP_TEXTS = {
   sign_in: (code: string) => `รหัสเข้าใช้ POS คือ ${code} ใช้ได้ 5 นาที ห้ามบอกใคร`,
@@ -21,6 +26,10 @@ const OTP_TEXTS = {
     `รหัสเปลี่ยนเบอร์เจ้าของร้าน POS คือ ${code} ใช้ได้ 5 นาที ถ้าไม่ได้ขอเปลี่ยนเบอร์ ห้ามบอกรหัสนี้กับใคร`,
   new_phone: (code: string) =>
     `รหัสยืนยันเบอร์ใหม่ของร้าน POS คือ ${code} ใช้ได้ 5 นาที ถ้าไม่ได้ขอเปลี่ยนเบอร์ ห้ามบอกรหัสนี้กับใคร`,
+  recovery_phone: (code: string) =>
+    `รหัสยืนยันเบอร์ใหม่เพื่อกู้ร้าน POS คือ ${code} ใช้ได้ 5 นาที ถ้าไม่ได้ขอกู้ร้าน ห้ามบอกรหัสนี้กับใคร`,
+  operator_approval: (code: string) =>
+    `รหัสอนุมัติการกู้ร้าน POS คือ ${code} ใช้ได้ 5 นาที ถ้าไม่ได้กำลังอนุมัติ ห้ามบอกรหัสนี้กับใคร`,
 };
 
 export const knownBrowser = (keyed: Keyed, phone: string) =>
@@ -37,14 +46,21 @@ async function quotaOf(
   keyed: Keyed,
   request: FastifyRequest,
   phone: string,
+  { purpose }: OtpPurpose,
 ): Promise<{ quota: string; shared: boolean }> {
   const { device } = request.identity;
+  // แยกจากการเข้าใช้ เพราะต้องขอได้แม้โควตาของเรื่องอื่นหมด
+  if (purpose === 'operator_approval') return { quota: 'operator', shared: false };
+  if (purpose === 'recovery_phone') {
+    return { quota: `recovery:${device?.deviceId}`, shared: false };
+  }
   const restorable = await findByOldPhone(tx, phone);
   const stranger = restorable
     ? { quota: `stranger:${clientNetwork(request.ip)}`, shared: true }
     : { quota: 'stranger', shared: false };
   // ดูเครื่องขายก่อนคุกกี้ เพราะมือถือเจ้าของที่กลายเป็นเครื่องขายยังมีคุกกี้ แต่คนขายใช้ร่วมแล้ว
-  if (device?.status !== 'active') {
+  // เครื่องที่เพิ่งถูกถอดยังแยกกองในช่วงเอาคืน ใช้แยกโควตาเท่านั้น ไม่ให้สิทธิ์ใด
+  if (!device || !(device.status === 'active' || (restorable && isRecentDevice(device)))) {
     const cookie = readCookie(request, 'known') ?? '';
     const known = sameBytes(Buffer.from(cookie), Buffer.from(knownBrowser(keyed, phone)));
     return known ? { quota: 'known', shared: false } : stranger;
@@ -74,7 +90,7 @@ export async function sendOtp(
   const outcome = await auth.withAuth(async (tx) => {
     // เพดานทั้งระบบอยู่ท้ายสุด คำขอที่ติดเพดานอื่นจึงไม่กินโควตาของทุกคน
     // และ IP อยู่แรกสุด IP ที่ติดเพดานแล้วจึงใช้โควตาของเบอร์คนอื่นไม่ได้
-    const { quota, shared } = await quotaOf(tx, keyed, request, phone);
+    const { quota, shared } = await quotaOf(tx, keyed, request, phone, use);
     const cooldown = keyed('otp-cooldown', quota, phone);
     const network = keyed('otp-ip', clientNetwork(request.ip));
     if (!(await hit(tx, { bucket: network, max: 30, seconds: HOUR })))
@@ -85,6 +101,10 @@ export async function sendOtp(
     // นับหลังช่วงรอ การกดซ้ำที่ไม่ได้ส่ง SMS จึงไม่กินโควตาของวัน
     if (use.purpose === 'new_phone') {
       const newPhones = { bucket: keyed('otp-new-phone', use.accountId), max: 5, seconds: DAY };
+      if (!(await hit(tx, newPhones))) return { blocked: 'limit' } as const;
+    }
+    if (use.purpose === 'recovery_phone') {
+      const newPhones = { bucket: keyed('otp-recovery', quota), max: 5, seconds: DAY };
       if (!(await hit(tx, newPhones))) return { blocked: 'limit' } as const;
     }
     const perPhone: Limit[] = [
@@ -164,7 +184,7 @@ export async function checkOtp(
   const challenge = rows[0];
   if (!challenge?.usable) return 'expired';
   const phone = challenge.phone_e164;
-  const { quota, shared } = await quotaOf(tx, keyed, request, phone);
+  const { quota, shared } = await quotaOf(tx, keyed, request, phone, use);
   const wrongs: Limit[] = [{ bucket: keyed('otp-wrong', quota, phone), max: 20, seconds: DAY }];
   if (shared) {
     const bucket = keyed('otp-wrong-shared', phone);

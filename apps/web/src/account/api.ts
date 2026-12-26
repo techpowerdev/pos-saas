@@ -15,6 +15,7 @@ import {
   operatorMembershipsSchema,
   operatorShopDetailSchema,
   otpChallengeSchema,
+  ownerIdCardNameSchema,
   ownerPhoneSchema,
   type PublishLegal,
   type RecordMembershipPayment,
@@ -118,6 +119,9 @@ export const api = {
     call(signInResultSchema, 'POST', '/v1/auth/otp/verify', { challengeId, code }),
   restorePhone: (challengeId: string, code: string) =>
     call(done, 'POST', '/v1/auth/phone-restore', { challengeId, code }),
+  idCardName: () => call(ownerIdCardNameSchema, 'GET', '/v1/owner-id-card-name'),
+  updateIdCardName: (name: string) =>
+    call(ownerIdCardNameSchema, 'PUT', '/v1/owner-id-card-name', { name }),
   ownerPhone: () => call(ownerPhoneSchema, 'GET', '/v1/owner-phone'),
   currentPhoneCode: () => call(otpChallengeSchema, 'POST', '/v1/owner-phone/current-code'),
   newPhoneCode: (input: NewPhoneCode) =>

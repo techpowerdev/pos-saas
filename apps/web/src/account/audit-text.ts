@@ -263,6 +263,26 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   'owner.restore_phone': (before, after) => ({
     what: `เบอร์เดิมเอาเบอร์กลับ ลงท้ายจาก ${text(before, 'phoneEnd')} เป็น ${text(after, 'phoneEnd')}`,
   }),
+  'owner.open_recovery': (_, after) => ({ what: `ขอย้ายร้านไปเบอร์ลงท้าย ${text(after, 'phoneEnd')}` }),
+  'owner.approve_recovery': (_, after) => ({
+    what: `ทีมงานอนุมัติให้ย้ายร้านไปเบอร์ลงท้าย ${text(after, 'phoneEnd')}`,
+  }),
+  'owner.object_recovery': (_, after) => ({
+    what: `คัดค้านการย้ายร้านไปเบอร์ลงท้าย ${text(after, 'phoneEnd')}`,
+  }),
+  'owner.settle_recovery': (_, after) => ({
+    what: `ทีมงานตัดสินให้การย้ายร้านไปเบอร์ลงท้าย ${text(after, 'phoneEnd')} เดินต่อ`,
+  }),
+  'owner.reject_recovery': (_, after) => ({
+    what: `ทีมงานปฏิเสธการย้ายร้านไปเบอร์ลงท้าย ${text(after, 'phoneEnd')}`,
+  }),
+  'owner.cancel_recovery': (_, after) => ({
+    what: `ยกเลิกคำขอย้ายร้านไปเบอร์ลงท้าย ${text(after, 'phoneEnd')}`,
+  }),
+  'owner.complete_recovery': (before, after) => ({
+    what: `กู้ร้านด้วยเบอร์ใหม่ ลงท้ายจาก ${text(before, 'phoneEnd')} เป็น ${text(after, 'phoneEnd')}`,
+  }),
+  'owner.update_id_card_name': () => ({ what: 'แก้ชื่อตามบัตรประชาชนของเจ้าของ' }),
   'register.create': (_, after) => ({
     what: `เพิ่มจุดคิดเงิน ${text(after, 'code')} ${text(after, 'name')}`,
   }),

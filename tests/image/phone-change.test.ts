@@ -692,4 +692,23 @@ describe('โควตารหัสของเบอร์เดิมใน�
     expect(await ask(new Client(app), phone)).toBe('otp_limit');
     expect(await ask(device, phone)).toBe('sent');
   });
+
+  it('เครื่องที่ถูกถอดไม่เกิน 30 วันยังมีโควตาของตัวเอง ไม่ว่าถอดก่อนหรือหลังเปลี่ยนเบอร์', async () => {
+    const { owner, phone, shopId, registerId } = await openShop();
+    const before = await enroll(owner, registerId);
+    await owner.post(`/v1/devices/${before.deviceId}/revoke`);
+    const after = await enroll(owner, registerId);
+    expect((await change(owner, newPhone())).status).toBe(200);
+    await owner.post(`/v1/devices/${after.deviceId}/revoke`);
+    for (let i = 0; i < 50; i += 1) expect(await ask(new Client(app), phone)).toBe('sent');
+    expect(await ask(before.device, phone)).toBe('sent');
+    await admin(`UPDATE pos.devices SET revoked_at = now() - interval '31 days' WHERE id = $1`, [
+      before.deviceId,
+    ]);
+    expect(await ask(before.device, phone)).toBe('otp_limit');
+    expect((await after.device.get('/v1/device')).status, 'ไม่ได้สิทธิ์อื่น').toBe(401);
+    const { client, codes } = await signInCode(phone, after.device);
+    expect((await client.post('/v1/auth/phone-restore', codes)).status).toBe(200);
+    expect(await phoneOf(shopId)).toBe(e164(phone));
+  });
 });

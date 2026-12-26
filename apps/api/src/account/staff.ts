@@ -13,6 +13,7 @@ import { AppError } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
 import { audit } from './audit.ts';
 import { ownerOf } from './identity.ts';
+import { requireNotRecovering } from './recovery-store.ts';
 import { clearPinAttempts, endOtherSessions } from './sign-in.ts';
 import { parse, parseQuery } from './validate.ts';
 
@@ -63,6 +64,7 @@ export function registerStaff(app: FastifyInstance, deps: AccountDeps): void {
     const { id } = parse(idParams, request.params);
     const change = parse(updateStaffSchema, request.body);
     const { shopId, staffId, accountId, method } = ownerOf(request);
+    if (change.pin !== undefined && id === staffId) await requireNotRecovering(auth, shopId);
     // คิด hash ก่อนเปิด transaction เพราะใช้เวลานาน
     const pinHash = change.pin === undefined ? null : await hashPin(change.pin);
 

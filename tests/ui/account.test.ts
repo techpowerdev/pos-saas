@@ -178,7 +178,8 @@ describe.each([360, 1280])('จอกว้าง %i px', (width) => {
     await field('เลขประจำตัวผู้เสียภาษี 13 หลัก').fill('1-2345-67890-12-1');
     await button('ไปต่อ').click();
 
-    await field('ชื่อของคุณ').fill('เจ้าของสมมติ');
+    await field('ชื่อที่แสดงบนเครื่องขาย').fill('เจ้าของสมมติ');
+    await field('ชื่อ-นามสกุลตามบัตรประชาชน').fill('สมมติ ตัวอย่าง');
     await fillNewPin(6, '123456');
     await button('สร้างร้าน').click();
     await page.getByText('เลขซ้ำหรือเลขเรียงเดาง่ายเกินไป').waitFor();
@@ -214,7 +215,7 @@ describe.each([360, 1280])('จอกว้าง %i px', (width) => {
 
     await taxId.fill('');
     await button('ไปต่อ').click();
-    await field('ชื่อของคุณ').waitFor();
+    await field('ชื่อที่แสดงบนเครื่องขาย').waitFor();
     await button('ย้อนกลับ').click();
     await taxId.fill('1-2345-67890-12-1');
     // สลับไปมาแล้วเลขที่พิมพ์ไว้ยังอยู่
@@ -222,7 +223,8 @@ describe.each([360, 1280])('จอกว้าง %i px', (width) => {
     await button(/^ยังไม่จด VAT/).click();
     expect(await taxId.inputValue()).toBe('1-2345-67890-12-1');
     await button('ไปต่อ').click();
-    await field('ชื่อของคุณ').fill('เจ้าของสมมติ');
+    await field('ชื่อที่แสดงบนเครื่องขาย').fill('เจ้าของสมมติ');
+    await field('ชื่อ-นามสกุลตามบัตรประชาชน').fill('สมมติ ตัวอย่าง');
     await fillNewPin(6, '482915');
     await button('สร้างร้าน').click();
     await heading('ร้านพร้อมแล้ว จะขายด้วยเครื่องไหน').waitFor();
@@ -1223,7 +1225,8 @@ describe('เครื่องกับเซิร์ฟเวอร์รู�
       await field('ชื่อร้าน').fill('ร้านสมมติ');
       await button('ไปต่อ').click();
       await button('ไปต่อ').click();
-      await field('ชื่อของคุณ').fill('เจ้าของสมมติ');
+      await field('ชื่อที่แสดงบนเครื่องขาย').fill('เจ้าของสมมติ');
+      await field('ชื่อ-นามสกุลตามบัตรประชาชน').fill('สมมติ ตัวอย่าง');
       await fillNewPin(6, '482915');
       await button('สร้างร้าน').click();
       await heading('ร้านพร้อมแล้ว จะขายด้วยเครื่องไหน').waitFor();
@@ -1338,7 +1341,8 @@ describe('เปิดแอปและสมัครเมื่อมีป�
     await field('ชื่อร้าน').fill('ร้านสมมติ');
     await button('ไปต่อ').click();
     await button('ไปต่อ').click();
-    await field('ชื่อของคุณ').fill('เจ้าของสมมติ');
+    await field('ชื่อที่แสดงบนเครื่องขาย').fill('เจ้าของสมมติ');
+    await field('ชื่อ-นามสกุลตามบัตรประชาชน').fill('สมมติ ตัวอย่าง');
     await fillNewPin(6, '482915');
     api.online = false;
     await button('สร้างร้าน').click();

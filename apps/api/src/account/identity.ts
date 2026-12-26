@@ -8,7 +8,7 @@ import { hashToken } from './secrets.ts';
  * - public: ทุกคน
  * - account: เจ้าของที่ยืนยันด้วย SMS บนเครื่องตัวเอง แม้ยังไม่มีร้าน
  * - device: เครื่องที่จับคู่แล้ว
- * - device-any: เครื่องที่จับคู่แล้ว รวมเครื่องที่ถูกถอด ใช้กับการส่งบิลค้างเท่านั้น
+ * - device-any: เครื่องที่จับคู่แล้ว รวมเครื่องที่ถูกถอด ใช้กับการส่งบิลค้างและคำขอกู้ร้านเท่านั้น
  * - device-or-owner: เครื่องที่จับคู่แล้ว หรือเจ้าของบนเครื่องใดก็ได้
  * - owner: เจ้าของ ทั้งแบบ PIN และ SMS
  * - owner-otp: เจ้าของที่ยืนยันด้วย SMS เท่านั้น
@@ -29,7 +29,13 @@ export type DeviceIdentity = {
   shopId: string;
   deviceId: string;
   registerId: string;
+  revokedAt: Date | null;
 };
+const REVOKED_DEVICE_MS = 30 * 24 * 60 * 60 * 1000;
+/** เครื่องที่จับคู่อยู่ หรือถูกถอดไม่เกิน 30 วัน ถ้านานกว่านั้นอาจอยู่กับคนอื่นแล้ว */
+export const isRecentDevice = ({ revokedAt }: DeviceIdentity) =>
+  !revokedAt || Date.now() - revokedAt.getTime() <= REVOKED_DEVICE_MS;
+
 export type OwnerIdentity = {
   accountId: string;
   method: 'otp' | 'pin';
@@ -194,20 +200,25 @@ async function readDevice(
   onSeen: () => void,
 ): Promise<DeviceIdentity | null> {
   return database.withShop(shopId, async (tx) => {
-    const { rows } = await tx.query<{ register_id: string; revoked: boolean; stale: boolean }>(
-      `SELECT register_id, revoked_at IS NOT NULL AS revoked,
+    const { rows } = await tx.query<{
+      register_id: string;
+      revoked_at: Date | null;
+      stale: boolean;
+    }>(
+      `SELECT register_id, revoked_at,
               coalesce(last_seen_at < now() - interval '5 minutes', true) AS stale
        FROM pos.devices WHERE id = $1`,
       [deviceId],
     );
     const row = rows[0];
     if (!row) return null;
-    if (row.stale && !row.revoked) {
+    if (row.stale && !row.revoked_at) {
       await tx.query('UPDATE pos.devices SET last_seen_at = now() WHERE id = $1', [deviceId]);
       onSeen();
     }
-    const status = row.revoked ? 'revoked' : 'active';
-    return { status, shopId, deviceId, registerId: row.register_id };
+    const status = row.revoked_at ? 'revoked' : 'active';
+    const { register_id: registerId, revoked_at: revokedAt } = row;
+    return { status, shopId, deviceId, registerId, revokedAt };
   });
 }
 

@@ -80,7 +80,8 @@ async function fillUntilLast() {
   await field('ชื่อร้าน').fill('ร้านสมมติ');
   await button('ไปต่อ').click();
   await button('ไปต่อ').click();
-  await field('ชื่อของคุณ').fill('เจ้าของสมมติ');
+  await field('ชื่อที่แสดงบนเครื่องขาย').fill('เจ้าของสมมติ');
+  await field('ชื่อ-นามสกุลตามบัตรประชาชน').fill('สมมติ ตัวอย่าง');
   await field('PIN ใหม่ 6 หลัก').fill('482915');
   await field('ใส่ PIN ใหม่อีกครั้ง').fill('482915');
 }
@@ -143,7 +144,7 @@ describe.each(SCREENS)('จอ $width px ตัวหนังสือ $size', 
     await dialog().getByRole('button', { name: 'กลับ' }).click();
     await read('ข้อตกลงประมวลผลข้อมูล', TEXTS.dataProcessing);
     await read('นโยบายความเป็นส่วนตัว', TEXTS.privacy);
-    expect(await field('ชื่อของคุณ').inputValue()).toBe('เจ้าของสมมติ');
+    expect(await field('ชื่อที่แสดงบนเครื่องขาย').inputValue()).toBe('เจ้าของสมมติ');
     expect(await field('PIN ใหม่ 6 หลัก').inputValue()).toBe('482915');
     await checkbox().check();
     await look('accepted');
