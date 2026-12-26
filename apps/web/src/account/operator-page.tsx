@@ -28,6 +28,7 @@ import {
   PLAN_NAMES,
   toTimeInput,
 } from './membership-text.ts';
+import { OperatorLegalPage } from './operator-legal-page.tsx';
 import { useOwnerTask } from './owner-task.tsx';
 import { Form, fieldErrors } from './screen.tsx';
 
@@ -38,10 +39,22 @@ const MAX_LISTED = 100;
 export function OperatorPage({ onEnded }: { onEnded: () => void }) {
   const [shopId, setShopId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [isLegalOpen, setIsLegalOpen] = useState(false);
+  if (isLegalOpen) {
+    return (
+      <OperatorLegalPage prompt={PROMPT} onBack={() => setIsLegalOpen(false)} onEnded={onEnded} />
+    );
+  }
   return shopId ? (
     <ShopPage key={shopId} shopId={shopId} onBack={() => setShopId(null)} onEnded={onEnded} />
   ) : (
-    <ShopList search={search} onSearch={setSearch} onOpen={setShopId} onEnded={onEnded} />
+    <ShopList
+      search={search}
+      onSearch={setSearch}
+      onOpen={setShopId}
+      onOpenLegal={() => setIsLegalOpen(true)}
+      onEnded={onEnded}
+    />
   );
 }
 
@@ -50,10 +63,11 @@ type ShopListProps = {
   search: string;
   onSearch: (text: string) => void;
   onOpen: (shopId: string) => void;
+  onOpenLegal: () => void;
   onEnded: () => void;
 };
 
-function ShopList({ search, onSearch, onOpen, onEnded }: ShopListProps) {
+function ShopList({ search, onSearch, onOpen, onOpenLegal, onEnded }: ShopListProps) {
   const [list, setList] = useState<(OperatorMemberships & { search: string }) | null>(null);
   const [text, setText] = useState(search);
   const { busy, error, run, confirm } = useOwnerTask(onEnded, PROMPT);
@@ -144,6 +158,14 @@ function ShopList({ search, onSearch, onOpen, onEnded }: ShopListProps) {
         </Card>
       )}
       {list?.shops.length === MAX_LISTED && <p>แสดง {MAX_LISTED} ร้านแรก ค้นชื่อร้านเพื่อหาร้านอื่น</p>}
+      <Button
+        onClick={({ nativeEvent }) => {
+          ignoreRepeatTap(nativeEvent);
+          onOpenLegal();
+        }}
+      >
+        ข้อตกลงและนโยบาย
+      </Button>
       {confirm}
     </>
   );

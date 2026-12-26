@@ -3,11 +3,12 @@ import type { FastifyInstance } from 'fastify';
 import { AppError, type ShopTransaction } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
 import { audit } from './audit.ts';
+import { recordAcceptance, requireAcceptedEdition } from './legal.ts';
 import { startTrial } from './membership-store.ts';
 import { parse } from './validate.ts';
 
 export function registerShops(app: FastifyInstance, deps: AccountDeps): void {
-  const { database, auth, billing, trialDays } = deps;
+  const { database, auth, billing, trialDays, signupNeedsLegal } = deps;
   app.post('/v1/shops', { config: { access: 'account' } }, async (request, reply) => {
     const input = parse(createShopSchema, request.body);
     const { owner } = request.identity;
@@ -40,6 +41,7 @@ export function registerShops(app: FastifyInstance, deps: AccountDeps): void {
         accountId,
       ]);
       if (rowCount) throw exists;
+      const edition = await requireAcceptedEdition(tx, input.legalEdition, signupNeedsLegal);
       const staffId = await database.withShop(shopId, (shopTx) =>
         createShop(shopTx, { shopId, accountId, pinHash, input }),
       );
@@ -49,6 +51,9 @@ export function registerShops(app: FastifyInstance, deps: AccountDeps): void {
         'INSERT INTO auth.memberships (account_id, shop_id, staff_id) VALUES ($1, $2, $3)',
         [accountId, shopId, staffId],
       );
+      if (edition !== null) {
+        await recordAcceptance(tx, { shopId, accountId, ownerName: input.ownerName, edition });
+      }
     });
     return reply.status(201).send({ id: shopId, name: input.name });
   });

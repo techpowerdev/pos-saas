@@ -55,3 +55,37 @@ export function TextField({
     </div>
   );
 }
+
+type TextAreaFieldProps = Omit<
+  ComponentProps<'textarea'>,
+  'id' | 'className' | 'style' | 'aria-label' | 'aria-invalid' | 'aria-describedby'
+> &
+  Pick<TextFieldProps, 'label' | 'hint' | 'error'>;
+
+/** ช่องข้อความหลายบรรทัด */
+export function TextAreaField({ label, hint, error, ...input }: TextAreaFieldProps) {
+  const id = useId();
+  const note = error || hint;
+  return (
+    <div className={styles.field} data-invalid={error ? '' : undefined}>
+      <label className={styles.label} htmlFor={id}>
+        {label}
+      </label>
+      <div className={styles.box}>
+        <textarea
+          rows={8}
+          {...input}
+          id={id}
+          className={styles.area}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={note ? `${id}-note` : undefined}
+        />
+      </div>
+      {note && (
+        <span id={`${id}-note`} className={error ? styles.error : styles.hint}>
+          {note}
+        </span>
+      )}
+    </div>
+  );
+}

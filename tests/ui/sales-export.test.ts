@@ -132,6 +132,9 @@ it('เน็ตหลุดหรือช่วงใหญ่เกินเ�
   api.overrides.set(EXPORT, FakeApi.refuse(409, 'export_too_large', tooLarge));
   await button('ส่งออก Excel').click();
   await text(tooLarge).waitFor();
+  api.overrides.set(EXPORT, FakeApi.refuse(503, 'shop_busy', 'ร้านนี้มีงานที่กำลังทำอยู่'));
+  await button('ส่งออก Excel').click();
+  await text('ร้านนี้มีงานที่กำลังทำอยู่').waitFor();
   expect(downloads).toBe(0);
 
   api.overrides.delete(EXPORT);

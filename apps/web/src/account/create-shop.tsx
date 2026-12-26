@@ -1,13 +1,16 @@
 import { BUSINESS_TYPES, type CreateShop, createShopSchema } from '@pos/core';
 import { useRef, useState } from 'react';
-import { Notice, TextField } from '../platform/index.ts';
+import { Button, Checkbox, Notice, TextField } from '../platform/index.ts';
 import styles from './account.module.css';
 import { ApiError, api } from './api.ts';
 import { Choice } from './choice.tsx';
+import legalStyles from './legal.module.css';
+import { LegalLinks } from './legal-document.tsx';
 import { useNewPin } from './new-pin.tsx';
 import { Form, fieldErrors, Screen, useTask } from './screen.tsx';
 import { TaxIdField, TaxIdNotice } from './tax-id-field.tsx';
 import { BUSINESS_TYPE_TEXTS } from './texts.ts';
+import { useLegal } from './use-legal.ts';
 
 type Draft = Pick<CreateShop, 'name' | 'businessType' | 'ownerName'> & {
   vat: boolean;
@@ -26,6 +29,9 @@ const EMPTY_DRAFT: Draft = {
 };
 const { name: nameSchema, vat: vatSchema, ownerName: ownerNameSchema } = createShopSchema.shape;
 
+/** ข้อตกลงที่หน้านี้ถืออยู่เก่าแล้ว */
+const LEGAL_CODES = ['legal_changed', 'signup_closed'];
+
 type CreateShopStepsProps = {
   /** usesFirstPin คือร้านถูกสร้างจากการกดครั้งก่อน และ PIN ที่กรอกล่าสุดไม่ได้ใช้ */
   onDone: (usesFirstPin: boolean) => void;
@@ -39,6 +45,8 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
   const { busy, error, run } = useTask();
   const newPin = useNewPin('owner');
   const firstPin = useRef<string | null>(null);
+  const { legal, busy: loadingLegal, error: legalError, load: loadLegal } = useLegal();
+  const [accepted, setAccepted] = useState(false);
 
   const change = (part: Partial<Draft>) => setDraft({ ...draft, ...part });
   const text = (key: 'name' | 'ownerName' | 'legalName' | 'taxId' | 'address') => ({
@@ -60,6 +68,19 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
     if (Object.keys(found).length === 0) setStep(next);
   };
   const named = (key: string, message: string | undefined) => (message ? { [key]: message } : {});
+
+  if (legal?.signupOpen === false) {
+    return (
+      <Screen
+        title="ยังไม่เปิดรับสมัคร"
+        lead="เรากำลังเตรียมข้อตกลงการใช้งาน กรุณากลับมาใหม่ภายหลัง ร้านที่สมัครแล้วใช้งานได้ตามปกติ"
+      >
+        <Button variant="next" onClick={loadLegal}>
+          ลองใหม่
+        </Button>
+      </Screen>
+    );
+  }
 
   if (step === 2) {
     return (
@@ -138,15 +159,22 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
   const submit = () => {
     const found = named('ownerName', fieldErrors(ownerNameSchema.safeParse(draft.ownerName))['']);
     const pin = newPin.check();
+    if (legal?.current && !accepted) found.accepted = 'ติ๊กช่องนี้เพื่อยอมรับก่อนสร้างร้าน';
     setErrors(found);
-    if (!pin || found.ownerName) return;
+    if (!legal || !pin || Object.keys(found).length > 0) return;
+    const legalEdition = legal.current?.edition;
     const { name, businessType, ownerName } = draft;
     run(async () => {
       firstPin.current ??= pin;
       let exists = false;
       try {
-        await api.createShop({ name, businessType, ownerName, vat, pin });
+        await api.createShop({ name, businessType, ownerName, vat, pin, legalEdition });
       } catch (caught) {
+        if (caught instanceof ApiError && LEGAL_CODES.includes(caught.code)) {
+          // สิ่งที่ยอมรับไว้ไม่ใช่ฉบับที่ใช้อยู่แล้ว ต้องอ่านและติ๊กใหม่
+          setAccepted(false);
+          loadLegal();
+        }
         // คำขอก่อนหน้าสำเร็จแล้วแต่คำตอบมาไม่ถึง
         if (!(caught instanceof ApiError && caught.code === 'shop_exists')) throw caught;
         exists = true;
@@ -161,7 +189,7 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
       lead="ใช้เปิดงานของเจ้าของบนเครื่องขาย เช่น ดูรายงานและคืนเงิน"
       onBack={() => go(3)}
     >
-      <Form submit="สร้างร้าน" busy={busy} error={error} onSubmit={submit}>
+      <Form submit="สร้างร้าน" busy={busy} disabled={!legal} error={error} onSubmit={submit}>
         <TextField
           label="ชื่อของคุณ"
           hint="แสดงบนหน้าเลือกคนขาย"
@@ -169,6 +197,25 @@ export function CreateShopSteps({ onDone }: CreateShopStepsProps) {
           {...text('ownerName')}
         />
         {newPin.fields}
+        {legal?.current && (
+          <section className={legalStyles.accept}>
+            <h2>อ่านก่อนยอมรับ</h2>
+            <LegalLinks edition={legal.current} />
+            <Checkbox
+              label="ฉันเป็นเจ้าของหรือมีอำนาจทำแทนร้าน ยอมรับข้อตกลงทั้งสองฉบับ และได้อ่านนโยบายความเป็นส่วนตัวแล้ว"
+              checked={accepted}
+              error={accepted ? undefined : errors.accepted}
+              onChange={setAccepted}
+            />
+          </section>
+        )}
+        {loadingLegal && <p role="status">กำลังโหลดข้อตกลง</p>}
+        {legalError && (
+          <>
+            <Notice tone="error">โหลดข้อตกลงไม่ได้ จึงยังสร้างร้านไม่ได้ {legalError}</Notice>
+            <Button onClick={loadLegal}>โหลดข้อตกลงอีกครั้ง</Button>
+          </>
+        )}
       </Form>
     </Screen>
   );

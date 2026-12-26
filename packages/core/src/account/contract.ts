@@ -75,6 +75,8 @@ export const createShopSchema = z.object({
   vat: vatSchema,
   ownerName: name,
   pin: pinSchema('owner'),
+  /** ฉบับของข้อตกลงที่ผู้สมัครเห็นและยอมรับ ไม่มีเฉพาะตอนที่ยังไม่ประกาศ */
+  legalEdition: z.number().int().positive().optional(),
 });
 
 export const shopNameSchema = z.object({ name: z.string(), vatRegistered: z.boolean() });

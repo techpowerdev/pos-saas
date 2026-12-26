@@ -1,6 +1,6 @@
 import { type DeviceProfile, verifyPin } from '@pos/core';
 import type { PinAttempts } from '../sync/index.ts';
-import { ApiError, api } from './api.ts';
+import { ApiError, api, canWorkLocally } from './api.ts';
 import { deviceStore } from './device-store.ts';
 import { countAttempt, NO_ATTEMPTS, pauseSeconds, uncountAttempt } from './pin-attempts.ts';
 
@@ -62,7 +62,7 @@ async function askServer(staffId: string, pin: string) {
     return 'ok';
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
-    if (error.code === 'offline') return 'offline';
+    if (canWorkLocally(error)) return 'offline';
     if (error.code === 'pin_wrong') return 'wrong';
     return { status: 'refused', code: error.code, message: error.message } as const;
   }

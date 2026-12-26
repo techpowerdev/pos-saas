@@ -333,6 +333,11 @@ describe('รายงานยอดขาย', () => {
     api.overrides.set(path, FakeApi.refuse(400, 'bad_request', 'ข้อมูลที่ส่งมาไม่ถูกต้อง'));
     await button('ลองใหม่').click();
     await text('ข้อมูลที่ส่งมาไม่ถูกต้อง').waitFor();
+    // ตอบ 5xx แต่ไม่ใช่เพราะเน็ต จึงต้องเห็นเหตุผลจริง
+    api.overrides.set(path, FakeApi.refuse(503, 'shop_busy', 'ร้านนี้มีงานที่กำลังทำอยู่'));
+    await button('ลองใหม่').click();
+    await text('ร้านนี้มีงานที่กำลังทำอยู่').waitFor();
+    expect(await text('ดูรายงานได้เมื่อมีเน็ต').count()).toBe(0);
     api.overrides.delete(path);
     await button('ลองใหม่').click();
     await text('5,750.00').waitFor();

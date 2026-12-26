@@ -69,9 +69,11 @@ export class Client {
   readonly cookies = new Map<string, string>();
   readonly ip = newIp();
   private readonly app: FastifyInstance;
+  private readonly origin: string;
 
-  constructor(app: FastifyInstance) {
+  constructor(app: FastifyInstance, origin = appOrigin) {
     this.app = app;
+    this.origin = origin;
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: คำตอบต่างกันทุก API และชุดทดสอบตรวจค่าเอง
@@ -80,7 +82,7 @@ export class Client {
       method: method as 'GET',
       url,
       headers: {
-        origin: appOrigin,
+        origin: this.origin,
         'x-forwarded-for': this.ip,
         cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; '),
       },
@@ -104,7 +106,7 @@ export class Client {
   put = (url: string, payload: object) => this.send('PUT', url, payload);
 
   copy(): Client {
-    const copy = new Client(this.app);
+    const copy = new Client(this.app, this.origin);
     for (const [name, value] of this.cookies) copy.cookies.set(name, value);
     return copy;
   }

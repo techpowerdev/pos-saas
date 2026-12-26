@@ -6,7 +6,7 @@ import { SaleScreen, type Seller as SaleSeller } from '../selling/index.ts';
 import { BillsScreen, ShiftScreen } from '../shift-report/index.ts';
 import { removeLeftPractice, SyncPill, startSync } from '../sync/index.ts';
 import styles from './account.module.css';
-import { ApiError, api, messageOf } from './api.ts';
+import { ApiError, api, canWorkLocally, messageOf } from './api.ts';
 import { CatalogTab, type OwnerSignIn, StockTab } from './catalog-tab.tsx';
 import { CreateShopSteps } from './create-shop.tsx';
 import { DatabaseOpening } from './database-opening.tsx';
@@ -20,6 +20,7 @@ import { OperatorPage } from './operator-page.tsx';
 import { useOwnerApproval } from './owner-approval.tsx';
 import { PhoneSignIn } from './phone-sign-in.tsx';
 import { PracticePage } from './practice-page.tsx';
+import { PrivacyLink } from './privacy-link.tsx';
 import { PromptpayPage } from './promptpay-page.tsx';
 import { QuarantineTab, useQuarantineCount } from './quarantine-tab.tsx';
 import { ReportTab } from './report-tab.tsx';
@@ -65,8 +66,12 @@ async function findView(justSignedIn: boolean): Promise<View> {
     if (owner) return { name: 'create-shop' };
     return { name: device ? 'revoked' : 'sign-in' };
   } catch (error) {
-    const offline = error instanceof ApiError && error.code === 'offline';
-    return (offline && (await storedView())) || { name: 'failed', message: messageOf(error) };
+    return (
+      (canWorkLocally(error) && (await storedView())) || {
+        name: 'failed',
+        message: messageOf(error),
+      }
+    );
   }
 }
 
@@ -225,7 +230,12 @@ function SignInScreen({ onDone, onPair }: SignInScreenProps) {
           })}
     >
       {signIn}
-      {!isRestoring && <Button onClick={onPair}>จับคู่เครื่องนี้กับร้าน</Button>}
+      {!isRestoring && (
+        <>
+          <PrivacyLink />
+          <Button onClick={onPair}>จับคู่เครื่องนี้กับร้าน</Button>
+        </>
+      )}
     </Screen>
   );
 }

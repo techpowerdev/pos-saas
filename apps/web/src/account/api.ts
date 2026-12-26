@@ -7,18 +7,22 @@ import {
   deviceProfileSchema,
   enrolledSchema,
   enrollmentCodeSchema,
+  legalStatusSchema,
   membershipSchema,
   meSchema,
   type NewPhoneCode,
+  operatorLegalSchema,
   operatorMembershipsSchema,
   operatorShopDetailSchema,
   otpChallengeSchema,
   ownerPhoneSchema,
+  type PublishLegal,
   type RecordMembershipPayment,
   registerListSchema,
   registerSchema,
   type ShopPromptpay,
   type ShopTaxProfile,
+  shopLegalSchema,
   shopNameSchema,
   shopPromptpaySchema,
   shopSettingsSchema,
@@ -47,6 +51,10 @@ export class ApiError extends Error {
   }
 }
 
+/** เซิร์ฟเวอร์ยังไม่ได้ทำตามคำขอ เครื่องขายจึงใช้ข้อมูลในเครื่องแทนได้ */
+export const canWorkLocally = (error: unknown): boolean =>
+  error instanceof ApiError && ['offline', 'shop_busy'].includes(error.code);
+
 const offline = () => new ApiError('offline', 'ต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจอินเทอร์เน็ตแล้วลองใหม่');
 
 /** ข้อความที่แสดงได้ของข้อผิดพลาดใด ๆ */
@@ -63,7 +71,7 @@ type Schema<T> = { parse(value: unknown): T };
 const done: Schema<void> = { parse: () => undefined };
 
 /** 5xx ที่ API ตั้งใจตอบ นอกนั้นคือเซิร์ฟเวอร์หรือฐานข้อมูลใช้งานไม่ได้ เครื่องต้องทำงานเองต่อได้ */
-const EXPECTED_5XX = ['sms_failed', 'try_again'];
+const EXPECTED_5XX = ['sms_failed', 'try_again', 'shop_busy'];
 
 async function send<T>(
   schema: Schema<T>,
@@ -124,6 +132,7 @@ export const api = {
     deviceStore.setOwnerMustEnd(true);
     await logout().catch(() => {});
   },
+  legal: () => call(legalStatusSchema, 'GET', '/v1/legal'),
   createShop: (shop: CreateShop) => call(done, 'POST', '/v1/shops', shop),
   device: () => call(deviceProfileSchema, 'GET', '/v1/device'),
   async enroll(target: { code: string } | { registerId: string }) {
@@ -142,6 +151,7 @@ export const api = {
     call(staffSchema, 'POST', '/v1/staff', person),
   updateStaff: (id: string, change: { pin: string } | { archived: true }) =>
     call(staffSchema, 'PATCH', `/v1/staff/${id}`, change),
+  shopLegal: () => call(shopLegalSchema, 'GET', '/v1/shop/legal'),
   shopSettings: () => call(shopSettingsSchema, 'GET', '/v1/shop/settings'),
   updateShopSettings: (change: UpdateShopSettings) =>
     call(shopSettingsSchema, 'PATCH', '/v1/shop/settings', change),
@@ -170,6 +180,9 @@ export const api = {
       'GET',
       `/v1/operator/memberships?${new URLSearchParams({ search })}`,
     ),
+  operatorLegal: () => call(operatorLegalSchema, 'GET', '/v1/operator/legal-editions'),
+  publishLegal: (edition: PublishLegal) =>
+    call(operatorLegalSchema, 'POST', '/v1/operator/legal-editions', edition),
   operatorShop: (shopId: string) =>
     call(operatorShopDetailSchema, 'GET', `/v1/operator/shops/${shopId}`),
   confirmNotice: (shopId: string, id: string) =>
