@@ -23,7 +23,7 @@ import { NO_ATTEMPTS } from './pin-attempts.ts';
 import { PracticePage } from './practice-page.tsx';
 import { PrivacyLink } from './privacy-link.tsx';
 import { PromptpayPage } from './promptpay-page.tsx';
-import { QuarantineTab, useQuarantineCount } from './quarantine-tab.tsx';
+import { QuarantineReminder, QuarantineTab, useQuarantineTotals } from './quarantine-tab.tsx';
 import { RecoveryNotices, useRecoveryStatus } from './recovery-notices.tsx';
 import { RecoveryPage } from './recovery-page.tsx';
 import { ReportTab } from './report-tab.tsx';
@@ -570,7 +570,8 @@ function OwnerPages(props: OwnerPagesProps) {
   /** วิธีเพิ่มสินค้าที่เลือกจากหน้าเริ่มต้น */
   const [catalogStart, setCatalogStart] = useState<CatalogStart | undefined>();
   const { leave, onLeaveStateChange, leaveDialog } = useLeaveGuard();
-  const { count, setCount } = useQuarantineCount(online);
+  const { totals, report } = useQuarantineTotals(online);
+  const count = totals ? totals.billCount + totals.otherCount : 0;
   const { status: recovery, setStatus: setRecovery } = useRecoveryStatus();
   const tabs: [Tab, string][] = [
     ...(isNew ? [['start', 'เริ่มต้น'] satisfies [Tab, string]] : []),
@@ -632,6 +633,17 @@ function OwnerPages(props: OwnerPagesProps) {
               })
             }
           />
+          {online && tab !== 'sale' && tab !== 'quarantine' && totals && (
+            <QuarantineReminder
+              totals={totals}
+              onOpen={() =>
+                leave(() => {
+                  setCatalogStart(undefined);
+                  setTab('quarantine');
+                })
+              }
+            />
+          )}
           {online && tab !== 'sale' && tab !== 'membership' && <RenewReminder onRenew={renew} />}
         </>
       }
@@ -698,7 +710,7 @@ function OwnerPages(props: OwnerPagesProps) {
       {tab === 'membership' && !online && props.onSignInToRenew && (
         <OfflineMembershipPage onSignIn={props.onSignInToRenew} />
       )}
-      {tab === 'quarantine' && <QuarantineTab onEnded={onEnded} onCount={setCount} />}
+      {tab === 'quarantine' && <QuarantineTab onEnded={onEnded} onTotals={report} />}
       {leaveDialog}
     </Page>
   );
