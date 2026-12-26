@@ -28,6 +28,30 @@ export const otpVerifySchema = z.object({
   code: z.string().regex(/^[0-9]{6}$/, 'ใส่ตัวเลข 6 หลัก'),
 });
 
+/** เบอร์ที่แสดงและเก็บในประวัติได้ */
+export const phoneEnd = (phone: string) => phone.slice(-4);
+/** `phone_changed` คือเบอร์นี้เพิ่งถูกเปลี่ยนออกจากร้าน และยังเอากลับได้ */
+export const signInResultSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('ok') }),
+  z.object({
+    status: z.literal('phone_changed'),
+    changedAt: z.iso.datetime(),
+    restorableUntil: z.iso.datetime(),
+    newPhoneEnd: z.string(),
+  }),
+]);
+export const ownerPhoneSchema = z.object({
+  phoneEnd: z.string(),
+  /** `null` คือไม่เคยเปลี่ยน */
+  changedAt: z.iso.datetime().nullable(),
+  /** `null` คือเปลี่ยนได้เลย */
+  changeableAt: z.iso.datetime().nullable(),
+});
+/** รหัสจากเบอร์ปัจจุบัน และเบอร์ที่จะเปลี่ยนไป */
+export const newPhoneCodeSchema = otpVerifySchema.extend({ phone: thaiMobileSchema });
+/** รหัสจากเบอร์ใหม่ พร้อมเลขอ้างอิงของรหัสเบอร์ปัจจุบันที่ยืนยันแล้ว */
+export const changePhoneSchema = otpVerifySchema.extend({ currentChallengeId: id });
+
 /** รับเลขที่มีขีดหรือเว้นวรรค */
 export const taxIdSchema = z
   .string()
@@ -182,6 +206,10 @@ export type CreateShop = z.infer<typeof createShopSchema>;
 export type DeviceProfile = z.infer<typeof deviceProfileSchema>;
 export type Enrolled = z.infer<typeof enrolledSchema>;
 export type Me = z.infer<typeof meSchema>;
+export type NewPhoneCode = z.infer<typeof newPhoneCodeSchema>;
+export type ChangePhone = z.infer<typeof changePhoneSchema>;
+export type OwnerPhone = z.infer<typeof ownerPhoneSchema>;
+export type SignInResult = z.infer<typeof signInResultSchema>;
 export type Register = z.infer<typeof registerSchema>;
 export type ListedStaff = z.infer<typeof listedStaffSchema>;
 export type ShopName = z.infer<typeof shopNameSchema>;

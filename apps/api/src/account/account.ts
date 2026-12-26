@@ -6,6 +6,7 @@ import { registerAccess } from './identity.ts';
 import { registerLegal } from './legal.ts';
 import { type MembershipOffer, registerMembership } from './membership.ts';
 import { registerOperator } from './operator.ts';
+import { registerOwnerPhone } from './owner-phone.ts';
 import { registerPromptpay } from './promptpay.ts';
 import { createKeyed, type Keyed } from './secrets.ts';
 import { registerShopName } from './shop-name.ts';
@@ -43,6 +44,7 @@ export function registerAccount(app: FastifyInstance, options: AccountOptions): 
   const deps: AccountDeps = { ...rest, keyed: createKeyed(authSecret) };
   registerAccess(app, deps);
   registerSignIn(app, deps);
+  registerOwnerPhone(app, deps);
   registerShops(app, deps);
   registerDevices(app, deps);
   registerStaff(app, deps);
