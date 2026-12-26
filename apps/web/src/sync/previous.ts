@@ -1,10 +1,8 @@
 import { Dexie } from 'dexie';
-import { DeviceDatabase, deviceIdOf, type PreviousQueues } from './database.ts';
+import { DeviceDatabase, deviceIdOf, NO_PREVIOUS, type PreviousQueues } from './database.ts';
 import { isRefused, NotFinished, pushAll } from './exchange.ts';
 import { withLocalErrors } from './local-error.ts';
 import { countPending } from './operations.ts';
-
-const NOTHING: PreviousQueues = { waiting: 0, refused: 0, otherShop: 0 };
 
 /** lock เดียวกับที่แท็บเก่าของเครื่องนั้นใช้ จึงส่งทีละแท็บ */
 export const pushLockName = (database: DeviceDatabase) => `pos-sync-push-${database.name}`;
@@ -37,14 +35,16 @@ const readQueue = (database: DeviceDatabase) =>
     const device = await database.readState('device');
     if (!device || !(await database.readState('replacedBy'))) return null;
     if (await database.readState('handedOver')) return null;
-    return { shopId: device.shopId, pending: await countPending(database) };
+    const pending = await countPending(database);
+    const { stuck = 0 } = (await database.readState('sync')) ?? {};
+    return { shopId: device.shopId, pending, stuck: Math.min(stuck, pending) };
   });
 
 async function saveCounts(current: DeviceDatabase, counts: PreviousQueues): Promise<void> {
   await current.transaction('rw', current.state, async () => {
     await current.requireActiveDevice();
-    const saved = (await current.readState('previous')) ?? NOTHING;
-    const isSame = (Object.keys(NOTHING) as (keyof PreviousQueues)[]).every(
+    const saved = (await current.readState('previous')) ?? NO_PREVIOUS;
+    const isSame = (Object.keys(NO_PREVIOUS) as (keyof PreviousQueues)[]).every(
       (key) => saved[key] === counts[key],
     );
     if (!isSame) await current.writeState('previous', counts);
@@ -71,22 +71,28 @@ export async function sendPrevious(current: DeviceDatabase, refused: Set<string>
   const deviceIds = await otherDeviceIds(current);
   let failure: unknown;
 
-  /** นับใหม่ทั้งหมดทุกครั้ง อีกแท็บอาจส่งไปแล้ว พื้นที่เต็มจนเขียนไม่ได้ก็ยังต้องส่งต่อ */
-  const updateCounts = async () => {
-    const counts = { ...NOTHING };
+  /** นับใหม่ทั้งหมดทุกครั้ง เพราะอีกแท็บอาจส่งไปแล้ว นับหรือจดไม่ได้ก็ยังต้องส่งต่อ */
+  const noteCounts = async () => {
+    const counts = { ...NO_PREVIOUS };
     for (const deviceId of deviceIds) {
-      const queue = await withDatabase(deviceId, readQueue);
-      if (!queue) continue;
-      const kind =
-        queue.shopId !== shopId ? 'otherShop' : refused.has(deviceId) ? 'refused' : 'waiting';
-      counts[kind] += queue.pending;
+      try {
+        const queue = await withDatabase(deviceId, readQueue);
+        if (!queue) continue;
+        if (queue.shopId !== shopId) counts.otherShop += queue.pending;
+        else if (refused.has(deviceId)) counts.refused += queue.pending;
+        else {
+          counts.waiting += queue.pending;
+          counts.stuck += queue.stuck;
+        }
+      } catch (error) {
+        // ฐานหนึ่งเปิดไม่ได้ ยังบอกจำนวนของฐานอื่นให้ถูก
+        failure ??= error;
+      }
     }
-    await saveCounts(current, counts);
-  };
-  const noteCounts = () =>
-    updateCounts().catch((error: unknown) => {
+    await saveCounts(current, counts).catch((error: unknown) => {
       failure ??= error;
     });
+  };
 
   await noteCounts();
   for (const deviceId of deviceIds) {

@@ -1,4 +1,9 @@
-import type { DeviceDatabase, PreviousQueues, SyncRecord } from './database.ts';
+import {
+  type DeviceDatabase,
+  NO_PREVIOUS,
+  type PreviousQueues,
+  type SyncRecord,
+} from './database.ts';
 import { withLocalErrors } from './local-error.ts';
 import { type OfflineState, offlineMs, offlineState, serverMs } from './offline-days.ts';
 
@@ -85,11 +90,7 @@ export function readSyncStatus(database: DeviceDatabase): Promise<SyncStatus> {
         contactAt,
         clockSkewMs: Math.abs(clockSkewMs) > MAX_CLOCK_SKEW_MS ? clockSkewMs : null,
         offline: offlineState(record, now),
-        previous: (await database.readState('previous')) ?? {
-          waiting: 0,
-          refused: 0,
-          otherShop: 0,
-        },
+        previous: (await database.readState('previous')) ?? NO_PREVIOUS,
       };
     }),
   );

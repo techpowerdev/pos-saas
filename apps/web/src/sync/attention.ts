@@ -19,7 +19,7 @@ export function findAttention(
     pending_too_long:
       status.oldestPendingAt !== null && now - status.oldestPendingAt > MAX_PENDING_MS,
     wrong_clock: status.clockSkewMs !== null,
-    stuck: status.stuck > 0,
+    stuck: status.stuck + status.previous.stuck > 0,
     previous_refused: status.previous.refused > 0,
     storage_low:
       usageBytes !== undefined &&

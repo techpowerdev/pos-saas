@@ -82,6 +82,8 @@ export type SyncRecord = {
 export type PreviousQueues = {
   /** ร้านเดียวกัน แอปกำลังส่งให้ */
   waiting: number;
+  /** งานใน `waiting` ที่เซิร์ฟเวอร์ไม่รับคำขอ ลองใหม่เองเรื่อย ๆ แต่ควรให้คนดู */
+  stuck: number;
   /** ร้านเดียวกัน แต่เซิร์ฟเวอร์ไม่ให้ส่งแทน */
   refused: number;
   /** ของร้านอื่น ไม่ส่ง */
@@ -209,6 +211,8 @@ type State = {
   queue: readonly { businessDate: string; last: number }[];
 };
 type StateRow = { [Key in keyof State]: { key: Key; value: State[Key] } }[keyof State];
+
+export const NO_PREVIOUS: PreviousQueues = { waiting: 0, stuck: 0, refused: 0, otherShop: 0 };
 
 /** strict: ถือว่าบันทึกแล้วต่อเมื่อเบราว์เซอร์สั่งเขียนลงดิสก์แล้ว (ADR T4-04) */
 const DATABASE_OPTIONS = { chromeTransactionDurability: 'strict', cache: 'disabled' } as const;

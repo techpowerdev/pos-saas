@@ -31,7 +31,7 @@ function attentionText(
     case 'wrong_clock':
       return `นาฬิกาเครื่องนี้${skew > 0 ? 'เร็ว' : 'ช้า'}ไป ${count(Math.round(Math.abs(skew) / MINUTE_MS))} นาที เปิดการตั้งเวลาอัตโนมัติในการตั้งค่าของเครื่อง ไม่งั้นเวลาในบิลจะผิด`;
     case 'stuck':
-      return `ระบบยังไม่รับ ${count(stuck)} รายการ แอปลองส่งให้เองเรื่อย ๆ ถ้ายังไม่หายให้ติดต่อผู้ดูแลระบบ`;
+      return `ระบบยังไม่รับ ${count(stuck + previous.stuck)} รายการ แอปลองส่งให้เองเรื่อย ๆ ถ้ายังไม่หายให้ติดต่อผู้ดูแลระบบ`;
     case 'previous_refused':
       return `ระบบไม่รับ ${count(previous.refused)} รายการจากการจับคู่ครั้งก่อน ยังอยู่ในเครื่องนี้ อย่าลบแอปหรือล้างข้อมูลเบราว์เซอร์ และติดต่อผู้ดูแลระบบ`;
     case 'storage_low':

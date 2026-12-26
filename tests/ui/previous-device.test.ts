@@ -218,6 +218,44 @@ describe('ส่งบิลค้างจากการจับคู่ค�
     await previousBecomes({ waiting: 0 });
     expect(sent()).toEqual(held);
   });
+
+  it('งานที่เซิร์ฟเวอร์ไม่รับคำขอไม่ขวางงานอื่น และขึ้นว่าต้องดูแล', async () => {
+    const [bad = '', good] = await leaveBills(2);
+    api.refusePush = (operations) =>
+      operations.some(({ opId }) => opId === bad)
+        ? FakeApi.refuse(400, 'bad_request', 'ข้อมูลไม่ถูกต้อง')
+        : null;
+    expect(await sendPrevious()).toBe(true);
+    await previousBecomes({ waiting: 1, stuck: 1 });
+    expect(sent()).toEqual([good]);
+    await button(/^เจ้าของสมมติ/).click();
+    for (const digit of '482915') await button(digit).click();
+    await button('รอส่ง 1 รายการ ต้องดูแล').click();
+    await page.getByRole('dialog').getByText('ระบบยังไม่รับ 1 รายการ').waitFor();
+    api.refusePush = () => null;
+    await button('ลองส่งอีกครั้ง').click();
+    await previousBecomes({ waiting: 0, stuck: 0 });
+  });
+
+  it('ฐานเก่าหนึ่งฐานเปิดไม่ได้ ฐานอื่นยังส่งและนับถูก', async () => {
+    const held = await leaveBills(2);
+    // ชื่อเรียงก่อนทุกฐาน และรุ่นสูงกว่าที่แอปรู้จักโดยไม่มีตารางที่ต้องใช้
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const name = 'pos-00000000-0000-4000-8000-000000000001';
+          const opening = indexedDB.open(name, 9990);
+          opening.onsuccess = () => {
+            opening.result.close();
+            resolve();
+          };
+        }),
+    );
+    api.refusePush = () => null;
+    expect(await sendPrevious()).toBe(false);
+    await previousBecomes({ waiting: 0 });
+    expect(sent()).toEqual(held);
+  });
 });
 
 describe('ส่งแทนไม่ได้', () => {
