@@ -242,6 +242,7 @@ describe('สิทธิ์ของ API', () => {
       'branches',
       'categories',
       'devices',
+      'dining_tables',
       'modifier_groups',
       'modifiers',
       'product_barcodes',
