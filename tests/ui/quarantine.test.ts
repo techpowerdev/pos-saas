@@ -175,6 +175,17 @@ describe('บิลที่ต้องตรวจ', () => {
     expect(api.decisions).toEqual([{ action: 'accept', errorCode: 'wrong_document_no' }]);
   });
 
+  it('โต๊ะที่คิดเงินไปแล้วบอกเลขบิลแรก และกดรับได้', async () => {
+    add(599, 'ticket_already_paid', { errorDetail: 'R01A-000598' });
+    await openAsOwner();
+    await button(/^R01A-000599/).click();
+    await page.getByText('อยู่ในบิล R01A-000598 แล้ว').waitFor();
+    await shot('ticket-already-paid');
+    await button('รับบิลนี้').click();
+    await page.getByText('บันทึก R01A-000599 แล้ว').waitFor();
+    expect(api.decisions).toEqual([{ action: 'accept', errorCode: 'ticket_already_paid' }]);
+  });
+
   it('ก่อนกดรับ เห็นเวลาขายและวันที่ที่ยอดจะเข้าเสมอ มีปีเมื่อต่างปี', async () => {
     const wrongDate = add(3, 'wrong_time', { errorDetail: 'businessDate' });
     (wrongDate.payload as OrderCreate).businessDate = '2020-01-01';

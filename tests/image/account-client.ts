@@ -104,6 +104,7 @@ export class Client {
   post = (url: string, payload?: object) => this.send('POST', url, payload);
   patch = (url: string, payload: object) => this.send('PATCH', url, payload);
   put = (url: string, payload: object) => this.send('PUT', url, payload);
+  delete = (url: string) => this.send('DELETE', url);
 
   copy(): Client {
     const copy = new Client(this.app, this.origin);

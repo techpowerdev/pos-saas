@@ -12,6 +12,8 @@ it('รับเรื่องหนึ่งข้ามเรื่องน�
     'vat_rate_mismatch',
   ]);
   expect(waivedCodes('approval_required')).toContain('wrong_time');
+  expect(waivedCodes('ticket_already_paid')).toContain('vat_rate_mismatch');
+  expect(waivedCodes('vat_rate_mismatch')).not.toContain('ticket_already_paid');
   for (const code of [
     'refund_not_supported',
     'refund_exceeds_order',

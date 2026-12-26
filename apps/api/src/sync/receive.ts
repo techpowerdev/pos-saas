@@ -10,6 +10,8 @@ import { createRefund } from './refund-create.ts';
 import { closeShift } from './shift-close.ts';
 import { openShift } from './shift-open.ts';
 import { moveStock } from './stock-move.ts';
+import { cancelTicketItems } from './ticket-cancel.ts';
+import { orderToTicket } from './ticket-order.ts';
 
 /** ตัวรับตามชนิดงาน งานชนิดใหม่เพิ่มที่นี่ที่เดียว */
 const HANDLERS: ReadonlyMap<string, OperationHandler> = new Map([
@@ -20,6 +22,8 @@ const HANDLERS: ReadonlyMap<string, OperationHandler> = new Map([
   ['refund.create', createRefund],
   ['audit.append', appendAudit],
   ['stock.move', moveStock],
+  ['ticket.order', orderToTicket],
+  ['ticket.cancel', cancelTicketItems],
 ]);
 
 export type OperationResult = PushResponse['results'][number];

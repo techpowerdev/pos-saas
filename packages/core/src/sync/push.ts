@@ -1,10 +1,16 @@
 import { z } from 'zod';
+import { TICKET_CANCEL_REASONS, ticketLineSchema } from '../restaurant/index.ts';
 
 /** จำนวนงานสูงสุดในคำขอเดียว */
 export const MAX_PUSH_OPERATIONS = 50;
 
 export const MAX_BILL_LINES = 500;
 const MAX_BILL_PAYMENTS = 50;
+/** หลายรอบรวมเป็นแถวเดียวในบิลได้ แถวของโต๊ะจึงมากกว่าแถวในบิล */
+const MAX_TICKET_ROWS = 5000;
+
+const isUnique = (values: readonly string[]) =>
+  new Set(values.map((value) => value.toLowerCase())).size === values.length;
 
 const id = z.uuid();
 const satang = z.int().nonnegative();
@@ -53,6 +59,7 @@ export const syncErrorCodeSchema = z.enum([
   'wrong_time',
   'wrong_document_no',
   'approval_required',
+  'ticket_already_paid',
   'refund_not_supported',
   'refund_exceeds_order',
   'device_revoked',
@@ -258,12 +265,53 @@ export const orderCreateSchema = z
     document,
     /** มีเฉพาะบิลของโต๊ะ แอปรุ่นก่อน R1 ไม่ส่ง */
     table: orderTable.exactOptional(),
+    /** รายการของโต๊ะที่บิลนี้คิดเงิน แอปรุ่นก่อน R3 ไม่ส่ง (ADR R3-01) */
+    ticketItems: z
+      .array(z.strictObject({ itemId: id, qtyMilli: z.int().positive() }))
+      .min(1)
+      .max(MAX_TICKET_ROWS)
+      .refine((items) => isUnique(items.map(({ itemId }) => itemId)), 'มีรายการซ้ำ')
+      .exactOptional(),
   })
   .refine(
     ({ table, channel, queueNo }) => !table || (channel === 'dine_in' && queueNo === null),
     'บิลของโต๊ะต้องกินที่ร้านและไม่มีเลขคิว',
-  );
+  )
+  .refine(({ table, ticketItems }) => table || !ticketItems, 'รายการของโต๊ะต้องมีโต๊ะ');
 export type OrderCreate = z.infer<typeof orderCreateSchema>;
+
+/** เนื้อหาของงาน `ticket.order` คือหนึ่งรอบที่สั่ง รหัสบิลเปิดค้างอยู่ใน `entityId` และรหัสรอบคือรหัสงาน */
+export const ticketOrderSchema = z.strictObject({
+  table: orderTable,
+  /** ใช้เมื่อเซิร์ฟเวอร์ยังไม่มีบิลเปิดค้างนี้ */
+  openedBy: id,
+  openedAt: time,
+  orderedBy: id,
+  /** เรียงตามลำดับในรอบ */
+  items: z
+    .array(z.strictObject({ id, qtyMilli: z.int().positive(), line: ticketLineSchema }))
+    .min(1)
+    .max(MAX_BILL_LINES),
+});
+export type TicketOrder = z.infer<typeof ticketOrderSchema>;
+
+/** เนื้อหาของงาน `ticket.cancel` เซิร์ฟเวอร์เขียนประวัติจากงานนี้ จึงไม่ต้องส่ง `audit.append` */
+export const ticketCancelSchema = z
+  .strictObject({
+    tableName: name,
+    cancelledBy: id,
+    reason: z.enum(TICKET_CANCEL_REASONS),
+    /** ยอดที่ไม่ได้เก็บเงิน */
+    totalSatang: satang,
+    isWholeTicket: z.boolean(),
+    items: z
+      .array(z.strictObject({ id, itemId: id, name, unitName: name, qtyMilli: z.int().positive() }))
+      .min(1)
+      .max(MAX_TICKET_ROWS)
+      .refine((items) => isUnique(items.map(({ itemId }) => itemId)), 'มีรายการซ้ำ'),
+  })
+  .refine(({ isWholeTicket, items }) => isWholeTicket || items.length === 1, 'ยกเลิกได้ทีละรายการ');
+export type TicketCancelOperation = z.infer<typeof ticketCancelSchema>;
 
 export const REFUND_REASONS = ['wrong_item', 'changed_mind', 'defective', 'wrong_price'] as const;
 export type RefundReason = (typeof REFUND_REASONS)[number];

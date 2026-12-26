@@ -357,6 +357,16 @@ it('บอกว่าแก้โต๊ะอะไร และใครยก
   expect(what('ticket.cancel', { ...cancel, itemCount: 4, reason: 'added_later' })).toBe(
     'โต๊ะ 5 ยกเลิกทั้งโต๊ะ 4 รายการ เหตุผล: อื่น ๆ',
   );
+  expect(what('ticket.cancel_item', { ...item, alreadyDone: 'paid' })).toBe(
+    'โต๊ะ 5 ยกเลิก ลาเต้ 2 แก้ว เหตุผล: ของหมด (คิดเงินไปก่อนแล้ว ถ้ายกเลิกจริงต้องคืนเงินลูกค้า)',
+  );
+  expect(what('ticket.cancel_item', { ...item, alreadyDone: 'cancelled' })).toBe(
+    'โต๊ะ 5 ยกเลิก ลาเต้ 2 แก้ว เหตุผล: ของหมด (มีการยกเลิกไปก่อนแล้ว)',
+  );
+  const claim = { staffName: 'สมชาย', registerName: 'แคชเชียร์ 1' };
+  expect(what('ticket.take_over', { tableName: 'โต๊ะ 5' }, claim)).toBe(
+    'คิดเงิน โต๊ะ 5 แทน สมชาย ที่ แคชเชียร์ 1',
+  );
 });
 
 it('เงินออกแสดงเป็นยอดติดลบ และเหตุผลใหม่ที่ไม่รู้จักยังแสดงได้', () => {
