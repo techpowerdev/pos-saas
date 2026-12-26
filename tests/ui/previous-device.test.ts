@@ -122,14 +122,17 @@ describe('ส่งบิลค้างจากการจับคู่ค�
     expect((await status()).pending).toBe(0);
   });
 
-  it('จับคู่ใหม่สองครั้งติดกัน บิลของทุกครั้งถึงระบบ เก่าสุดก่อน', async () => {
+  it('จับคู่ใหม่สองครั้งติดกัน บิลของทุกครั้งถึงระบบตามลำดับในเครื่องนั้น', async () => {
     const first = await leaveBills(2);
     const second = await sell(3);
     await pairAgain();
     await previousBecomes({ waiting: 5 });
     api.refusePush = () => null;
     expect(await sendPrevious()).toBe(true);
-    expect(sent()).toEqual([...first, ...second]);
+    // รอบอัตโนมัติที่ค้างอยู่อาจส่งคิวที่สองสำเร็จก่อน เพราะคิวหนึ่งล้มไม่ขวางอีกคิว
+    expect(sent().filter((opId) => first.includes(opId))).toEqual(first);
+    expect(sent().filter((opId) => second.includes(opId))).toEqual(second);
+    expect(api.received.size).toBe(5);
     await previousBecomes({ waiting: 0 });
   });
 
