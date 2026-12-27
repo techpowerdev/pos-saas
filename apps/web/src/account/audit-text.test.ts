@@ -405,6 +405,17 @@ it('บอกว่าแก้โต๊ะอะไร และใครยก
   expect(what('ticket.merge', { ...moved, skipped: 'paying' }, { tableName: '5' })).toBe(
     'รวม โต๊ะ 5 เข้า โต๊ะ 8 (ไม่มีผล เครื่องอื่นกำลังคิดเงิน)',
   );
+  const overcharge = {
+    tableName: '5',
+    itemName: 'ลาเต้',
+    unitName: 'แก้ว',
+    orderedMilli: 1000,
+    paidMilli: 2000,
+    receiptNos: ['R01A-000124', 'R02A-000031'],
+  };
+  expect(what('ticket.overcharge', overcharge)).toBe(
+    'โต๊ะ 5 คิดเงินเกินที่สั่ง: ลาเต้ สั่ง 1 แก้ว คิดเงิน 2 แก้ว บิล R01A-000124, R02A-000031 ถ้าเก็บเงินเกินจริงต้องคืนเงินลูกค้า',
+  );
 });
 
 it('เงินออกแสดงเป็นยอดติดลบ และเหตุผลใหม่ที่ไม่รู้จักยังแสดงได้', () => {

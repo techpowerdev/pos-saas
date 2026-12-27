@@ -2,6 +2,7 @@ import { type TicketOrder, ticketOrderSchema, toJsonNames } from '@pos/core';
 import type { ShopTransaction } from '../platform/index.ts';
 import { findRoot, lockTickets, refreshTicket } from '../restaurant/index.ts';
 import { defineHandler, type ReceivedOperation, type Sender } from './handler.ts';
+import { reportOvercharges } from './ticket-overcharge.ts';
 
 /**
  * สั่งหนึ่งรอบเข้าโต๊ะ ถ้าอีกเครื่องเปิดโต๊ะนี้ไว้แล้ว รายการรวมเข้าบิลเดียวกัน
@@ -22,6 +23,7 @@ export const orderToTicket = defineHandler(ticketOrderSchema, async (tx, sender,
   );
   await insertItems(tx, sender, operation, rev);
   await resendRowsOf(tx, shopId, payload, rev);
+  await reportOvercharges(tx, sender, operation);
   const rootId = await findRoot(tx, shopId, ticketId);
   if (!rootId) throw new Error('ไม่พบบิลเปิดค้างที่เพิ่งบันทึก');
   await refreshTicket(tx, { shopId, rootId, rev });

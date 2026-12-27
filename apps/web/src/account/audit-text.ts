@@ -205,6 +205,17 @@ const ticketMove =
     amountSatang: number(after, 'totalSatang'),
   });
 
+const itemQuantity = (details: Details, field: string) =>
+  `${formatQuantity(number(details, field) ?? 0)} ${text(details, 'unitName')}`;
+
+/** บิลมาถึงก่อนงานสั่ง จึงรู้ทีหลังว่าคิดเงินเกิน เจ้าของต้องตรวจบิลเอง */
+function ticketOvercharge(_: Details, after: Details): EntryText {
+  const receiptNos = Array.isArray(after.receiptNos) ? after.receiptNos.join(', ') : '';
+  return {
+    what: `${tableLabel(text(after, 'tableName'))} คิดเงินเกินที่สั่ง: ${text(after, 'itemName')} สั่ง ${itemQuantity(after, 'orderedMilli')} คิดเงิน ${itemQuantity(after, 'paidMilli')} บิล ${receiptNos} ถ้าเก็บเงินเกินจริงต้องคืนเงินลูกค้า`,
+  };
+}
+
 type ModifierDetails = { name: string; price: string; rest: string };
 /** ตัวเลือกในประวัติ ตามรหัส ข้อมูลที่อ่านไม่ได้ถูกข้าม */
 function modifiersOf(details: Details): Map<string, ModifierDetails> {
@@ -422,8 +433,7 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
     amountSatang: number(after, 'totalSatang'),
   }),
   'ticket.cancel_item': ticketCancel(
-    (after) =>
-      `ยกเลิก ${text(after, 'itemName')} ${formatQuantity(number(after, 'qtyMilli') ?? 0)} ${text(after, 'unitName')}`,
+    (after) => `ยกเลิก ${text(after, 'itemName')} ${itemQuantity(after, 'qtyMilli')}`,
   ),
   'ticket.cancel': ticketCancel((after) => `ยกเลิกทั้งโต๊ะ ${number(after, 'itemCount') ?? 0} รายการ`),
   'ticket.take_over': (before, after) => ({
@@ -432,6 +442,7 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   }),
   'ticket.move': ticketMove((from, to) => `ย้าย ${from} ไป ${to}`),
   'ticket.merge': ticketMove((from, to) => `รวม ${from} เข้า ${to}`),
+  'ticket.overcharge': ticketOvercharge,
   'quarantine.accept': (_, after) => ({
     what: `รับ${quarantinedItem(after)} ที่ระบบตรวจไม่ผ่าน ${quarantineResult(after)}`,
     amountSatang: number(after, 'totalSatang'),
