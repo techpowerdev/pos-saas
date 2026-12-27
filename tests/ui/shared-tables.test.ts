@@ -1926,6 +1926,72 @@ describe('สั่งด้วยมือเดียวบนมือถื�
     await phone.button(/ออฟไลน์ รอส่ง 1 รายการ/).waitFor();
   });
 
+  it('คำเตือนเน็ต ค่าสมาชิก และเก็บลงเครื่องไม่ได้ ยังเห็นโดยปุ่มหลักไม่หลุดจอ', async () => {
+    const { phone, page, start, pick } = await startPhone({ width: 360 });
+    const { shopData } = phone.api;
+    if (!shopData) throw new Error('ยังไม่มีข้อมูลร้าน');
+    // หมดอายุแล้ว 2 วัน ยังขายต่อได้ คนขายจึงเห็นด้วย
+    const paidUntil = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+    const entitlement = { plan: 'month' as const, paidUntil, graceDays: 7 };
+    phone.api.membership.entitlement = entitlement;
+    phone.api.shopData = { ...shopData, context: { ...shopData.context, entitlement } };
+    await phone.run('await sync.syncNow();');
+    await page.setViewportSize({ width: 360, height: 640 });
+    const expectOnScreen = async (text: string) => {
+      for (const target of [phone.text(text), phone.button(round)]) {
+        await target.waitFor();
+        const box = await target.boundingBox();
+        expect(box?.y, text).toBeGreaterThanOrEqual(0);
+        expect((box?.y ?? 999) + (box?.height ?? 0), text).toBeLessThanOrEqual(640);
+      }
+    };
+    await start(5);
+    await expectOnScreen('ค่าสมาชิกหมดอายุแล้ว');
+    await phone.setOnline(false);
+    await phone.run(`const record = await database.readState('sync');
+      await database.writeState('sync', { ...record, offlineMs: ${11 * 86_400_000} });`);
+    await expectOnScreen('ไม่ได้ต่อเน็ตมา 11 วัน');
+    await page.evaluate(() => {
+      IDBObjectStore.prototype.put = () => {
+        throw new DOMException('เต็ม', 'QuotaExceededError');
+      };
+    });
+    await pick('โซดา').click();
+    await expectOnScreen('ถ้าปิดแอปตอนนี้รายการจะหาย');
+    await page.screenshot({ path: 'test-results/ui/shared-tables-one-hand-warnings.png' });
+  });
+
+  it('กด Tab แล้วโฟกัสไล่จากบนลงล่างตามที่เห็น', async () => {
+    const { phone, page, start, pick } = await startPhone();
+    const expectInOrder = async () => {
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      const count = await page.getByRole('button').filter({ visible: true }).count();
+      const seen: { x: number; y: number }[] = [];
+      for (let step = 0; step < count; step += 1) {
+        await page.keyboard.press('Tab');
+        const place = await page.evaluate(() => {
+          const node = document.activeElement;
+          if (!node || node === document.body) return null;
+          // รายการเมนูและแถบหมวดเลื่อนตามโฟกัส จึงใช้ตำแหน่งของกรอบแทน
+          const list = node.closest('[class*="menuScroll"], [class*="categories"]');
+          const box = (list ?? node).getBoundingClientRect();
+          return { x: list ? 0 : box.x, y: box.y + box.height / 2 };
+        });
+        if (!place) break;
+        seen.push(place);
+      }
+      expect(seen.length).toBeGreaterThan(3);
+      const sorted = [...seen].sort((a, b) => (Math.abs(a.y - b.y) > 24 ? a.y - b.y : a.x - b.x));
+      expect(seen).toEqual(sorted);
+    };
+    await start(5);
+    await pick('โซดา').click();
+    await expectInOrder();
+    await phone.button(round).click();
+    await phone.text('ทวนก่อนสั่ง').waitFor();
+    await expectInOrder();
+  });
+
   it('เครื่องที่รับเงินได้ใช้หน้าสั่งเดียวกัน ส่วนขายหน้าร้านและจอ 600 px เหมือนเดิม', async () => {
     const { phone, page, start, menu } = await startPhone({ orderOnly: 0 });
     await start(5);
