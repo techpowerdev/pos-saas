@@ -1,5 +1,11 @@
 import { type Discount, sumModifiers } from '@pos/core';
-import { type Cart, type CartLine, type CartModifier, EMPTY_CART } from '../sync/index.ts';
+import {
+  type Cart,
+  type CartLine,
+  type CartModifier,
+  EMPTY_CART,
+  piecesInCart,
+} from '../sync/index.ts';
 import type { Product } from './catalog.ts';
 
 type Modifiers = readonly CartModifier[];
@@ -78,16 +84,10 @@ export const replaceLines = (cart: Cart, lines: readonly CartLine[]): Cart =>
 export const modifierNames = ({ modifiers = [] }: CartLine) =>
   modifiers.map(({ name }) => name).join(', ');
 
-/** สินค้าชั่งน้ำหนักหนึ่งแถวนับเป็นหนึ่ง */
-const pieces = (line: CartLine) => (line.sellBy === 'weight' ? 1 : line.qtyMilli / 1000);
-
-export const piecesInCart = (lines: readonly CartLine[]) =>
-  lines.reduce((total, line) => total + pieces(line), 0);
-
 export function quantityByProduct(lines: readonly CartLine[]): Map<string, number> {
   const quantities = new Map<string, number>();
   for (const line of lines) {
-    quantities.set(line.productId, (quantities.get(line.productId) ?? 0) + pieces(line));
+    quantities.set(line.productId, (quantities.get(line.productId) ?? 0) + piecesInCart([line]));
   }
   return quantities;
 }

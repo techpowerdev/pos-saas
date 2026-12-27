@@ -110,6 +110,29 @@ export class FakeTickets {
     }
   }
 
+  /** ส่วนที่เกินนับเป็นชิ้นที่เหมือนกันจากรอบอื่น (ADR R5-02) */
+  private settle(orderId: string, itemId: string, qtyMilli: number): void {
+    const { rev } = this;
+    const item = this.items.get(itemId);
+    const paid = this.settlements.reduce(
+      (total, row) => total + (row.itemId === itemId ? row.qtyMilli : 0),
+      0,
+    );
+    let excess = item ? Math.max(0, paid + qtyMilli - item.qtyMilli) : 0;
+    for (const same of item ? this.items.values() : []) {
+      const isSame =
+        same.id !== itemId &&
+        this.rootOf(same.ticketId) === this.rootOf(item?.ticketId ?? '') &&
+        JSON.stringify(same.line) === JSON.stringify(item?.line);
+      const moved = isSame ? Math.min(excess, this.leftOf(same)) : 0;
+      if (moved <= 0) continue;
+      this.settlements.push({ orderId, itemId: same.id, qtyMilli: moved, rev });
+      excess -= moved;
+      qtyMilli -= moved;
+    }
+    if (qtyMilli > 0) this.settlements.push({ orderId, itemId, qtyMilli, rev });
+  }
+
   receive({ type, opId, entityId, occurredAt, payload }: PushedOperation, by: FakeStation): void {
     if (!['ticket.order', 'ticket.cancel', 'ticket.move', 'order.create'].includes(type)) return;
     this.rev += 1;
@@ -144,7 +167,7 @@ export class FakeTickets {
       // บางชุดทดสอบส่งบิลย่อที่มีไม่ครบทุกช่อง
       const { ticketItems = [] } = (payload ?? {}) as Partial<OrderCreate>;
       for (const { itemId, qtyMilli } of ticketItems) {
-        this.settlements.push({ orderId: entityId, itemId, qtyMilli, rev });
+        this.settle(entityId, itemId, qtyMilli);
       }
       changed = ticketItems.flatMap(({ itemId }) => this.items.get(itemId)?.ticketId ?? []);
     }

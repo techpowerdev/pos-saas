@@ -57,6 +57,17 @@ it.each([
 describe('การอนุมัติ', () => {
   const approved = approve(cafe(baht(20), percent(10)));
 
+  it.each([
+    ['ลดเท่าเพดานพอดี', cafe(undefined, percent(10)), false],
+    ['ลดเกินเพดาน', cafe(baht(20), null), true],
+    ['เจ้าของอนุมัติแล้ว', approved, false],
+  ])('ใส่หรือล้างค่าบริการไม่เปลี่ยนว่าต้องขออนุมัติไหม: %s', (_name, cart, isAsked) => {
+    for (const serviceChargeBp of [0, 1000]) {
+      const bill = calculateCart(cart, 700, serviceChargeBp);
+      expect(needsApproval(cart, bill, cashier)).toBe(isAsked);
+    }
+  });
+
   it('ใช้ได้กับบิลที่เจ้าของเห็น และไม่ขึ้นกับกลับบ้านหรือกินที่ร้าน', () => {
     expect(isMissing(approved)).toBe(false);
     expect(isMissing({ ...approved, channel: 'dine_in' })).toBe(false);

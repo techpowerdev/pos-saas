@@ -45,6 +45,10 @@ type StationOptions = {
   orderOnly?: number;
   /** เปิดกะผ่านหน้าจอ ใช้กับข้อที่ปิดกะ ข้ออื่นข้ามขั้นนี้ */
   hasRealShift?: boolean;
+  /** ค่าบริการของร้าน หน่วย 1/10000 */
+  serviceChargeBp?: number;
+  /** สินค้าที่ราคา 0 บาท */
+  freeProduct?: string;
 };
 
 /** เครื่องขายหนึ่งเครื่องของร้านเดียวกัน แต่ละเครื่องมีเบราว์เซอร์ เน็ต และฐานข้อมูลของตัวเอง */
@@ -74,7 +78,7 @@ class Station {
 
   static async start(n: number, staff: string, options: StationOptions = {}): Promise<Station> {
     const { width = 1280, registerCount = 2, tableCount = 6, orderOnly = 0 } = options;
-    const { hasRealShift = false } = options;
+    const { hasRealShift = false, serviceChargeBp = 0, freeProduct = '' } = options;
     const context = await web.browser.newContext({
       viewport: { width, height: 800 },
       reducedMotion: 'reduce',
@@ -91,7 +95,7 @@ class Station {
     await station.button(new RegExp(`^${staff}`)).waitFor();
     if (n !== orderOnly && !hasRealShift) await station.run('await skipOpenShift(database);');
     api.shopData = await station.run(`
-      const shop = tables.withTables(shopData('vat', data.testId(1, 1), 0), ${tableCount});
+      const shop = tables.withTables(shopData('vat', data.testId(1, 1), 0), ${tableCount}, ${serviceChargeBp});
       const { registerId, branchId } = await sync.readShop(database).then(({ device }) => device);
       const names = ['จุด 1', 'จุด 2'].slice(0, ${registerCount});
       const [own] = shop.registers;
@@ -99,6 +103,8 @@ class Station {
       const others = names.filter((name) => name !== 'จุด ${n}');
       return {
         ...shop,
+        products: shop.products.map((row) =>
+          row.name === '${freeProduct}' ? { ...row, priceSatang: 0 } : row),
         staff: [
           { ...person, id: '${staffId(1)}', name: 'ฝน' },
           { ...person, id: '${staffId(2)}', name: 'บอย' },
@@ -155,6 +161,19 @@ class Station {
       row.name === `จุด ${n}` ? { ...row, rev, takesPayment } : row,
     );
     this.api.shopData = { ...shopData, to: rev, registers };
+    await this.run('await sync.syncNow();');
+  }
+  /** เจ้าของเปลี่ยนค่าบริการจากเครื่องอื่น แล้วเครื่องนี้รับข้อมูลร้าน */
+  async setServiceCharge(serviceChargeBp: number) {
+    const { shopData } = this.api;
+    if (!shopData) throw new Error('ยังไม่มีข้อมูลร้าน');
+    const rev = shopData.to + 1;
+    const shops = shopData.shops.map((row) => ({
+      ...row,
+      rev,
+      modules: { ...row.modules, service_charge_bp: serviceChargeBp },
+    }));
+    this.api.shopData = { ...shopData, to: rev, shops };
     await this.run('await sync.syncNow();');
   }
   tabs = () => this.page.getByRole('navigation').getByRole('button').allInnerTexts();
@@ -235,8 +254,9 @@ class Station {
   /** ชิ้นเดียวแตะเลือก หลายชิ้นแตะเพิ่มทีละชิ้น */
   async choose(n: number, ...names: string[]) {
     for (const name of names) {
+      const text = name.replace(/[()]/g, '\\$&');
       await this.splitting(n)
-        .getByRole('button', { name: new RegExp(`^(เลือก|เพิ่มจำนวน) ${name}$`) })
+        .getByRole('button', { name: new RegExp(`^(เลือก|เพิ่มจำนวน) ${text}$`) })
         .click();
     }
   }
@@ -1279,6 +1299,247 @@ describe('แยกบิล', () => {
     await first.button('สั่งต่อ').waitFor();
     expect(await first.button('แยกบิล').count()).toBe(0);
   }, 60_000);
+});
+
+describe('ค่าบริการ', () => {
+  const Charged = { serviceChargeBp: 1000 };
+
+  it('บวกในบิลของโต๊ะให้เอง ไม่เปลี่ยนตามเจ้าของหรือเมื่อเปิดแอปใหม่ และบิลหน้าร้านไม่คิด', async () => {
+    const first = await Station.start(1, 'ฝน', { ...Charged, registerCount: 1 });
+    await first.order(5, 'โซดา', 'ปลาเส้น');
+    await first.text('ยอดยังไม่รวมค่าบริการ 10%').waitFor();
+    await first.askToPay(5, '22.00');
+    await first.button('รับเงิน 24.20').waitFor();
+    await first.setServiceCharge(500);
+    await first.button('รับเงิน 24.20').waitFor();
+    await first.page.reload();
+    await first.enter();
+    await first.text('ค่าบริการ 10%').waitFor();
+    await first.pauseTaps();
+    await first.payCash('24.20');
+    await first.button('ดูใบเสร็จ').click();
+    await first.dialog('ใบเสร็จ').getByText('ค่าบริการ 10%').waitFor();
+    await first.dialog('ใบเสร็จ').getByRole('button', { name: 'ปิด', exact: true }).click();
+    await first.button('กลับไปหน้าโต๊ะ').click();
+    await first.pauseTaps();
+
+    await first.button('ขายหน้าร้าน').click();
+    await first.pauseTaps();
+    await first.page
+      .getByRole('region', { name: 'สินค้า' })
+      .getByRole('button', { name: 'โซดา' })
+      .click();
+    await first.payCash('12.00');
+    const [atTable, atCounter] = await first.orders();
+    expect(atTable).toMatchObject({ serviceChargeBp: 1000, serviceChargeSatang: 220 });
+    expect(atCounter).toMatchObject({ serviceChargeBp: 0, totalSatang: 1200 });
+  }, 60_000);
+
+  it('กดไม่คิดได้ทั้งก่อนและหลังลดราคา กดกลับได้ และจำไว้เมื่อเปิดแอปใหม่', async () => {
+    const first = await Station.start(1, 'ฝน', { ...Charged, registerCount: 1 });
+    await first.order(5, 'ปลาเส้น', 'ปลาเส้น');
+    await first.askToPay(5, '20.00');
+    await first.button('รับเงิน 22.00').waitFor();
+    await first.pauseTaps();
+    await first.button('ไม่คิดค่าบริการ 10%').dblclick();
+    await first.button('รับเงิน 20.00').waitFor();
+    await first.pauseTaps();
+    await first.button('กลับมาคิดค่าบริการ 10%').click();
+    await first.button('รับเงิน 22.00').waitFor();
+    await first.pauseTaps();
+    await first.button(/^ส่วนลด/).click();
+    await first.dialog('ส่วนลดทั้งบิล').getByRole('button', { name: '5 %' }).click();
+    await first.button(/^ลด .* เหลือ 19.00/).click();
+    await first.button('รับเงิน 20.90').waitFor();
+    await first.pauseTaps();
+    await first.button('ไม่คิดค่าบริการ 10%').click();
+    await first.button('รับเงิน 19.00').waitFor();
+    // ค่าบริการไม่ทำให้ต้องขออนุมัติส่วนลดใหม่
+    expect(await first.text('ต้องให้เจ้าของอนุมัติ').count()).toBe(0);
+    await first.page.reload();
+    await first.enter();
+    await first.button('รับเงิน 19.00').waitFor();
+    await first.pauseTaps();
+    await first.payCash('19.00');
+    expect(await first.orders()).toMatchObject([
+      { serviceChargeBp: 0, waivedServiceChargeBp: 1000, totalSatang: 1900 },
+    ]);
+  }, 60_000);
+
+  it('จอเตือนตอนไม่มีเน็ตบอกยอดที่หักส่วนลดค้างไว้แล้ว ตรงกับหน้าคิดเงิน', async () => {
+    const [first] = await startTwo(Charged);
+    await first.order(5, 'ปลาเส้น', 'ปลาเส้น');
+    await first.askToPay(5, '20.00');
+    await first.button('รับเงิน 22.00').waitFor();
+    await first.pauseTaps();
+    await first.button(/^ส่วนลด/).click();
+    await first.dialog('ส่วนลดทั้งบิล').getByRole('button', { name: '5 %' }).click();
+    await first.button(/^ลด .* เหลือ 19.00/).click();
+    await first.button('รับเงิน 20.90').waitFor();
+    await first.pauseTaps();
+    await first.button('หน้าโต๊ะ').click();
+    await first.pauseTaps();
+    await first.setOnline(false);
+    await first.askToPay(5, '20.00');
+    await first.text('ยอด 20.90').waitFor();
+    await first.pauseTaps();
+    await first.button('ถามแล้ว คิดเงินต่อ').click();
+    await first.button('รับเงิน 20.90').waitFor();
+    await first.pauseTaps();
+    await first.button('หน้าโต๊ะ').click();
+    await first.pauseTaps();
+    // แยกตามรายการล้างส่วนลดของทั้งโต๊ะ
+    await first.startSplit(5);
+    await first.choose(5, 'ปลาเส้น');
+    await first.button('คิดเงินบิลนี้ 11.00').click();
+    await first.text('ยอด 11.00').waitFor();
+  }, 60_000);
+
+  it('บันทึกไม่คิดไม่สำเร็จ ยอดไม่เปลี่ยน แล้วลองใหม่ได้', async () => {
+    const first = await Station.start(1, 'ฝน', { ...Charged, registerCount: 1 });
+    await first.order(5, 'ปลาเส้น');
+    await first.askToPay(5, '10.00');
+    await first.button('รับเงิน 11.00').waitFor();
+    await first.pauseTaps();
+    await first.page.evaluate(() => {
+      const { put } = IDBObjectStore.prototype;
+      Object.assign(globalThis, {
+        repairSaving: () => Object.assign(IDBObjectStore.prototype, { put }),
+      });
+      IDBObjectStore.prototype.put = () => {
+        throw new DOMException('', 'QuotaExceededError');
+      };
+    });
+    await first.button('ไม่คิดค่าบริการ 10%').click();
+    await first.dialog('ยังไม่ได้เปลี่ยนค่าบริการ').waitFor();
+    await first.page.evaluate(() =>
+      (globalThis as unknown as { repairSaving(): void }).repairSaving(),
+    );
+    await first.dialog('ยังไม่ได้เปลี่ยนค่าบริการ').getByRole('button', { name: 'ลองใหม่' }).click();
+    await first.button('รับเงิน 10.00').waitFor();
+  }, 60_000);
+
+  it('แยกบิลและหารเท่ากันรวมค่าบริการ บิลที่มีสินค้ายกเว้น VAT ไม่คิดและบอกเหตุผล', async () => {
+    const [first] = await startTwo(Charged);
+    await first.order(5, 'ปลาเส้น', 'ปลาเส้น', 'ปลาเส้น', 'ไข่ไก่ (ฟอง)');
+    await first.startSplit(5);
+    await first.choose(5, 'ปลาเส้น');
+    await first.text('ยอดบนปุ่มรวมค่าบริการ 10% แล้ว').waitFor();
+    await first.paySplit('11.00');
+    await first.splitNext();
+    await first.choose(5, 'ไข่ไก่ (ฟอง)');
+    await first.button('คิดเงินบิลนี้ 5.00').click();
+    await first.text('ไม่คิดค่าบริการ 10% เพราะบิลนี้มีสินค้ายกเว้น VAT').waitFor();
+    expect(await first.button('ไม่คิดค่าบริการ 10%').count()).toBe(0);
+    await first.pauseTaps();
+    await first.payCash('5.00');
+    await first.pauseTaps();
+    await first.splitNext();
+    const panel = first.splitting(5);
+    await panel.getByText('หารเท่ากัน', { exact: true }).click();
+    expect(await panel.innerText()).toMatch(/คนที่ 1\s+11\.00\s+คนที่ 2\s+11\.00\s+รวม\s+22\.00/);
+    await first.button('รับเงินทีละคน 22.00').click();
+    await first.button('ไม่คิดค่าบริการ 10%').waitFor();
+    await first.pauseTaps();
+    await first.button('รับเงิน 22.00').click();
+    await first.pauseTaps();
+    for (const label of ['รับ 11.00', 'ปิดบิล']) {
+      await first.button('พอดี').click();
+      await first.button(label).click();
+      await first.pauseTaps();
+      // รับเงินบางส่วนแล้ว ค่าบริการเปลี่ยนไม่ได้ แม้หน้าอื่นที่เปิดค้างสั่งมา
+      if (label === 'รับ 11.00') {
+        expect(await first.button('ไม่คิดค่าบริการ 10%').count()).toBe(0);
+        const waive = `const table = await database.readState('cartTable');
+          return sync.waiveServiceCharge(database, table, true).then(() => '', (e) => e.code);`;
+        expect(await first.run(waive)).toBe('cart_has_payments');
+      }
+    }
+    await first.page.getByRole('region', { name: 'ปิดบิลแล้ว' }).waitFor();
+    const bills = await first.orders();
+    expect(bills.map(({ totalSatang }) => totalSatang)).toEqual([1100, 500, 2200]);
+    expect(bills[1]).not.toHaveProperty('waivedServiceChargeBp');
+    expect(bills[2]?.payments.map(({ amountSatang }) => amountSatang)).toEqual([1100, 1100]);
+  }, 90_000);
+
+  it('สองเครื่องที่ไม่มีเน็ตแยกจ่ายของเหมือนกันจากคนละรอบ โต๊ะว่างในทุกเครื่อง', async () => {
+    const [first, second] = await startTwo(Charged);
+    await first.order(5, 'โซดา');
+    await first.order(5, 'โซดา');
+    await second.card(5, 'มีลูกค้า\\s*24.00').waitFor();
+    for (const station of [first, second]) await station.setOnline(false);
+    for (const station of [first, second]) {
+      await station.startSplit(5);
+      await station.choose(5, 'โซดา');
+      await station.button('คิดเงินบิลนี้ 13.20').click();
+      await station.text('ยอด 13.20').waitFor();
+      await station.pauseTaps();
+      await station.button('ถามแล้ว คิดเงินต่อ').click();
+      await station.button('รับเงิน 13.20').waitFor();
+      await station.pauseTaps();
+      await station.payCash('13.20');
+      await station.pauseTaps();
+      await station.button('กลับไปหน้าโต๊ะ').click();
+    }
+    for (const station of [first, second]) await station.setOnline(true);
+    for (const station of [first, second]) await station.card(5, 'ว่าง').waitFor();
+    expect(tickets.left('5')).toEqual([]);
+    expect(new Set(tickets.settlements.map(({ itemId }) => itemId)).size).toBe(2);
+  }, 90_000);
+
+  it('แยกจ่ายจนเหลือแต่ของ 0 บาท จอบอกว่าโต๊ะยังไม่ว่าง แล้วปิดด้วยบิล 0 บาทได้', async () => {
+    const options = { ...Charged, registerCount: 1, freeProduct: 'ทิชชูม้วน' };
+    const first = await Station.start(1, 'ฝน', options);
+    await first.order(5, 'โซดา', 'ทิชชูม้วน', 'ทิชชูม้วน');
+    await first.startSplit(5);
+    await first.choose(5, 'โซดา');
+    await first.paySplit('13.20');
+    await first.text('เหลือของราคา 0 บาท 2 รายการ').waitFor();
+    await expectEverySize(first, 'free-left');
+    await first.pauseTaps();
+    await first.splitNext();
+    await first.choose(5, 'ทิชชูม้วน', 'ทิชชูม้วน');
+    await first.button('คิดเงินบิลนี้ 0.00').click();
+    await first.button('รับเงิน 0.00').click();
+    await first.pauseTaps();
+    await first.button('ปิดบิล').click();
+    await first.page.getByRole('region', { name: 'ปิดบิลแล้ว' }).waitFor();
+    expect(await first.text('โต๊ะยังไม่ว่าง').count()).toBe(0);
+    await first.pauseTaps();
+    await first.button('กลับไปหน้าโต๊ะ').click();
+    await first.card(5, 'ว่าง').waitFor();
+    expect((await first.orders()).map(({ totalSatang }) => totalSatang)).toEqual([1320, 0]);
+  }, 90_000);
+
+  it('หน้าที่มีค่าบริการไม่ล้นจอและเข้าถึงได้', async () => {
+    const [first] = await startTwo(Charged);
+    await first.order(5, 'โซดา', 'ปลาเส้น', 'ไข่ไก่ (ฟอง)');
+    await expectEverySize(first, 'charge-board');
+    await first.startSplit(5);
+    await first.choose(5, 'โซดา');
+    await expectEverySize(first, 'charge-split');
+    await first.pauseTaps();
+    await first.button('คิดเงินบิลนี้ 13.20').click();
+    await first.button('รับเงิน 13.20').waitFor();
+    await expectEverySize(first, 'charge-pay');
+    await first.pauseTaps();
+    await first.button('ไม่คิดค่าบริการ 10%').click();
+    await first.button('รับเงิน 12.00').waitFor();
+    await expectEverySize(first, 'charge-waived');
+    await first.pauseTaps();
+    await first.button('กลับมาคิดค่าบริการ 10%').click();
+    await first.button('รับเงิน 13.20').click();
+    await expectEverySize(first, 'charge-payment');
+    await first.pauseTaps();
+    await first.button('กลับไปที่บิล').click();
+    await first.button('หน้าโต๊ะ').click();
+    await first.pauseTaps();
+    await first.startSplit(5);
+    await first.choose(5, 'ไข่ไก่ (ฟอง)');
+    await first.button('คิดเงินบิลนี้ 5.00').click();
+    await first.text('เพราะบิลนี้มีสินค้ายกเว้น VAT').waitFor();
+    await expectEverySize(first, 'charge-exempt');
+  }, 120_000);
 });
 
 describe('ปิดกะขณะมีโต๊ะเปิด', () => {

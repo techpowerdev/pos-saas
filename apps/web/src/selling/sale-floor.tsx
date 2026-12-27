@@ -35,6 +35,7 @@ import styles from './sale.module.css';
 import { SalePage, type SalePageProps } from './sale-page.tsx';
 import { useBillSwitch } from './use-bill-switch.ts';
 import { loadCart, settleCart } from './use-saved-cart.ts';
+import { useVatRate } from './vat-rate.ts';
 
 type SaleFloorProps = Omit<SalePageProps, 'table' | 'isNewTable' | 'onTables' | 'people'> & {
   savedTable: CartTable | null;
@@ -125,6 +126,7 @@ type TablesProps = Omit<
 
 function Tables(props: TablesProps) {
   const { database, seller, onRenew, onTabReplaced, onSell } = props;
+  const vatRateBp = useVatRate(props.tax);
   const read = useCallback(() => readTables(database), [database]);
   const { result, retry } = useLiveRead(read);
   useWatchedTickets(true);
@@ -288,6 +290,7 @@ function Tables(props: TablesProps) {
         isClaiming={isClaiming}
         unchecked={unchecked}
         startsWithSplit={props.splitting !== null}
+        vatRateBp={vatRateBp}
         sellerId={seller.id}
         message={message}
         ticketId={selected?.ticketId ?? null}

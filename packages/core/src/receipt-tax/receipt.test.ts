@@ -199,9 +199,12 @@ it('ยอดบนใบบวกกันได้จริงในบิล�
       }
     }
     const total = amounts.get('รวม');
+    const serviceCharge = `ค่าบริการ ${source.order.serviceChargeBp / 100}%`;
     expect(total).toBe(source.order.totalSatang);
     expect(amounts.get('รวมรายการ') ?? total).toBe(items);
-    expect(items + (amounts.get('ส่วนลดท้ายบิล') ?? 0) + (amounts.get('ค่าบริการ') ?? 0)).toBe(total);
+    expect(items + (amounts.get('ส่วนลดท้ายบิล') ?? 0) + (amounts.get(serviceCharge) ?? 0)).toBe(
+      total,
+    );
     expect(receiptText(lines).join()).not.toMatch(/ใบกำกับภาษี|VAT/);
   }
 });

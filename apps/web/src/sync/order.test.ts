@@ -198,3 +198,41 @@ it('บิลของโต๊ะเก็บชื่อโต๊ะ และ
   });
   expect(valid(checkoutOf({}, [['cash', 100_000]]))).not.toHaveProperty('table');
 });
+
+describe('ค่าบริการ', () => {
+  const table = {
+    ...{ ticketId: testId(19, 1), tableId: testId(18, 1), tableName: 'โต๊ะ 5' },
+    ...{ openedBy: testId(12, 1), openedAt: soldAt, mode: 'pay' as const, serviceChargeBp: 1000 },
+  };
+  const build = (values: Partial<Checkout>, lines = [latte]) =>
+    buildOrder({ ...checkoutOf({ lines }, []), ...values }, { ...context, queueNo: null });
+  const cash = (amountSatang: number) => ({
+    totalSatang: amountSatang,
+    payments: [
+      { method: 'cash', amountSatang, tenderedSatang: amountSatang, paidAt: soldAt } as const,
+    ],
+  });
+
+  it('คิดเฉพาะบิลของโต๊ะ และบิลที่ไม่คิดบอกอัตราที่ไม่ได้คิด', () => {
+    const charged = build({ table, ...cash(16_500) });
+    expect(charged).toMatchObject({ serviceChargeBp: 1000, serviceChargeSatang: 1500 });
+    expect(charged).not.toHaveProperty('waivedServiceChargeBp');
+    const waived = build({ table: { ...table, isServiceChargeWaived: true }, ...cash(15_000) });
+    expect(waived).toMatchObject({ serviceChargeBp: 0, waivedServiceChargeBp: 1000 });
+    expect(build(cash(15_000))).toMatchObject({ serviceChargeBp: 0, serviceChargeSatang: 0 });
+    for (const order of [charged, waived]) {
+      expect(orderCreateSchema.parse(order)).toEqual(order);
+      expect(verifyBill(order)).toEqual([]);
+    }
+  });
+
+  it('บิลที่มีสินค้ายกเว้น VAT ไม่คิดและไม่ถือว่าคนขายไม่คิด', () => {
+    const order = build({ table, ...cash(15_000 + 6840) }, [latte, onion]);
+    expect(order).toMatchObject({ serviceChargeBp: 0, serviceChargeSatang: 0 });
+    expect(order).not.toHaveProperty('waivedServiceChargeBp');
+  });
+
+  it('ยอดบนจอไม่รวมค่าบริการที่บันทึกไว้ ต้องไม่ปิดบิล', () => {
+    expect(() => build({ table, ...cash(15_000) })).toThrow('amount_changed');
+  });
+});

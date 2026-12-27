@@ -7,6 +7,7 @@ import {
   type OrderCreate,
   type PullResponse,
   paymentTotals,
+  tableServiceCharge,
   usesQueue,
 } from '@pos/core';
 import type { Cart, CartPayment, CartTable, IssuedDocument } from './database.ts';
@@ -57,9 +58,16 @@ export function buildOrder(checkout: Checkout, context: OrderContext): OrderCrea
   const { cart, table, payments, soldAt } = checkout;
   const { shop, shiftId, queueNo, document } = context;
   const { taxProfileId, vatRateBp } = taxOf(checkout, context);
+  const rule = {
+    rateBp: table?.serviceChargeBp ?? 0,
+    isWaived: table?.isServiceChargeWaived === true,
+    vatRateBp,
+  };
+  const { status, rateBp, serviceChargeBp } = tableServiceCharge(rule, cart.lines);
   const { lines: amounts, ...totals } = calculateBill({
     lines: cart.lines,
     vatRateBp,
+    serviceChargeBp,
     ...(cart.discount && { discount: cart.discount }),
   });
   const { remainingSatang } = paymentTotals(totals.totalSatang, payments);
@@ -113,5 +121,7 @@ export function buildOrder(checkout: Checkout, context: OrderContext): OrderCrea
       issuedAt: soldAt,
     },
     ...(table && { table: { id: table.tableId, name: table.tableName } }),
+    // เจ้าของเห็นในประวัติว่าใครไม่คิดค่าบริการ
+    ...(status === 'waived' && { waivedServiceChargeBp: rateBp }),
   };
 }

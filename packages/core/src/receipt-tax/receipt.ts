@@ -1,5 +1,5 @@
 import { formatBaht, formatQuantity } from '../platform/index.ts';
-import { tableLabel } from '../restaurant/index.ts';
+import { serviceChargeLabel, tableLabel } from '../restaurant/index.ts';
 import { CHANNEL_NAMES, METHOD_NAMES, paymentTotals } from '../selling/index.ts';
 import type { OrderCreate } from '../sync/index.ts';
 import { calendarDate } from './calendar-date.ts';
@@ -142,7 +142,7 @@ function totalLines(order: OrderCreate): ReceiptLine[] {
 
   if (billDiscountSatang > 0 || serviceChargeSatang > 0) add('รวมรายการ', itemsSatang);
   if (billDiscountSatang > 0) add('ส่วนลดท้ายบิล', -billDiscountSatang);
-  if (serviceChargeSatang > 0) add('ค่าบริการ', serviceChargeSatang);
+  if (serviceChargeSatang > 0) add(serviceChargeLabel(order.serviceChargeBp), serviceChargeSatang);
   lines.push({ style: 'total', text: 'รวม', value: formatBaht(totalSatang) });
 
   const methodCount = new Set(payments.map(({ method }) => method)).size;

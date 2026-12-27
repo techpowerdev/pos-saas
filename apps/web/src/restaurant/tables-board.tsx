@@ -1,4 +1,4 @@
-import { type TicketClaim, tableLabel } from '@pos/core';
+import { serviceChargeLabel, type TicketClaim, tableLabel } from '@pos/core';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, formatBaht, Icon, ignoreRepeatTap, Notice, Snackbar } from '../platform/index.ts';
 import {
@@ -8,6 +8,7 @@ import {
   type OpenTicket,
   onlyChosen,
   orderedTotal,
+  payableTotal,
   timeText,
   useTicketFreshness,
 } from '../sync/index.ts';
@@ -72,6 +73,8 @@ type TablesBoardProps = {
   isClaiming: boolean;
   /** จองไม่ได้เพราะไม่ได้คำตอบ ต้องให้คนขายยืนยันก่อนคิดเงิน `null` คือไม่มีเรื่องนี้ */
   unchecked: PayPlan | null;
+  /** ใช้ตัดสินค่าบริการ `undefined` คือไม่รู้อัตราของวันนี้ */
+  vatRateBp: number | null | undefined;
   sellerId: string;
   message: string | null;
   /** โต๊ะที่เปิดดูรายละเอียดอยู่ */
@@ -215,14 +218,19 @@ export function TablesBoard(props: TablesBoardProps) {
     );
   }
 
+  const { serviceChargeBp } = value;
+  const serviceCharge = { rateBp: serviceChargeBp, vatRateBp: props.vatRateBp };
   let detail: ReactNode = null;
   if (selected) {
     const table = { id: selected.tableId, name: selected.tableName };
     const { claim } = selected;
     const { unchecked } = props;
-    const chosen = unchecked?.items && onlyChosen(selected.items, unchecked.items);
-    const total = unchecked?.items
-      ? chosen && orderedTotal(mergeOrdered(chosen))
+    const chosen = unchecked?.items
+      ? onlyChosen(selected.items, unchecked.items)
+      : unchecked && selected.items;
+    // แยกตามรายการล้างส่วนลดที่ใส่ไว้ทั้งโต๊ะ
+    const total = unchecked
+      ? chosen && payableTotal(chosen, unchecked.items ? null : selected.bill, serviceCharge)
       : totals.get(selected.id);
     const step = {
       tableName: selected.tableName,
@@ -272,6 +280,7 @@ export function TablesBoard(props: TablesBoardProps) {
         <SplitBill
           ticket={selected}
           draft={split}
+          serviceCharge={serviceCharge}
           isBusy={isBusy}
           isClaiming={props.isClaiming}
           onChange={setSplit}
@@ -287,6 +296,7 @@ export function TablesBoard(props: TablesBoardProps) {
           staffNames={value.staffNames}
           hasOtherRegisters={value.hasOtherRegisters}
           payAt={isOrderOnly ? value.payAt : null}
+          serviceCharge={serviceCharge}
           sellerId={props.sellerId}
           isBusy={isBusy}
           isClaiming={props.isClaiming}
@@ -320,6 +330,9 @@ export function TablesBoard(props: TablesBoardProps) {
               <h1>โต๊ะ</h1>
               {counter}
             </div>
+            {serviceChargeBp > 0 && value.tickets.length > 0 && (
+              <p className={styles.detail}>ยอดยังไม่รวม{serviceChargeLabel(serviceChargeBp)}</p>
+            )}
             <Snackbar message={message} />
             {value.lostMoves.map((move) => (
               <div key={move.id} className={styles.item}>

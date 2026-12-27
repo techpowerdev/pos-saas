@@ -1,4 +1,10 @@
-import { discountTotals, findVatRate, MoneyError, type Promptpay, tableLabel } from '@pos/core';
+import {
+  discountTotals,
+  MoneyError,
+  type Promptpay,
+  tableLabel,
+  tableServiceCharge,
+} from '@pos/core';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
@@ -29,6 +35,7 @@ import {
   MAX_HELD_BILLS,
   type NewOperation,
   newDiscard,
+  piecesInCart,
   pollTicketsNow,
   readCartTable,
   readHeldBills,
@@ -41,17 +48,11 @@ import {
   useShiftProblem,
   useSyncStatus,
   useWatchedTickets,
+  waiveServiceCharge,
 } from '../sync/index.ts';
 import { BillPanel, type Snack, type Totals } from './bill-panel.tsx';
 import { CameraPanel } from './camera-panel.tsx';
-import {
-  addToCart,
-  piecesInCart,
-  quantityByProduct,
-  removeLine,
-  replaceLines,
-  setQuantity,
-} from './cart.ts';
+import { addToCart, quantityByProduct, removeLine, replaceLines, setQuantity } from './cart.ts';
 import {
   type Catalog,
   findByBarcode,
@@ -77,9 +78,8 @@ import { useBillSwitch } from './use-bill-switch.ts';
 import { useCheckout } from './use-checkout.ts';
 import { useSavedCart } from './use-saved-cart.ts';
 import { useScanner } from './use-scanner.ts';
+import { type TaxInfo, useVatRate } from './vat-rate.ts';
 import { WeightDialog } from './weight-dialog.tsx';
-
-export type TaxInfo = Omit<Parameters<typeof findVatRate>[0], 'soldAt'>;
 
 export type SalePageProps = {
   catalog: Catalog;
@@ -144,18 +144,6 @@ type Sale = {
 
 const NO_PRODUCTS: OnHandByProduct = new Map();
 
-const HOUR_MS = 3_600_000;
-
-/** `undefined` คือไม่รู้อัตราของวันนี้ */
-function currentVatRate(hour: number, tax: TaxInfo): number | null | undefined {
-  try {
-    return findVatRate({ soldAt: new Date(hour * HOUR_MS), ...tax });
-  } catch (error) {
-    if (error instanceof MoneyError) return undefined;
-    throw error;
-  }
-}
-
 const PAYING_TABLE_TEXT = 'กำลังคิดเงิน สแกนเพิ่มไม่ได้ กลับไปหน้าโต๊ะแล้วกดสั่งเพิ่ม';
 const DEVICE_CHANGED_TEXT = 'เครื่องนี้ถูกเปลี่ยนการจับคู่แล้ว บิลนี้จึงเก็บต่อไม่ได้ โหลดหน้านี้ใหม่';
 
@@ -215,14 +203,19 @@ export function SalePage(props: SalePageProps) {
   // บิลที่ทำค้างปิดได้ และรายการสุดท้ายที่เพิ่งลบยังย้อนกลับได้
   const isLocked =
     isBlocked && lines.length === 0 && !sale.beforeRemove && (!table || isNewTable) && !closed;
-  // อัตราเปลี่ยนตอนเที่ยงคืนของร้านเท่านั้น จึงหาใหม่ชั่วโมงละครั้งแทนทุกครั้งที่แตะ
-  const hour = Math.floor(Date.now() / HOUR_MS);
-  const vatRateBp = useMemo(() => currentVatRate(hour, tax), [hour, tax]);
+  const vatRateBp = useVatRate(tax);
+  const [isWaived, setIsWaived] = useState(table?.isServiceChargeWaived === true);
+  const rateBp = (isPayingTable && table?.serviceChargeBp) || 0;
+  const serviceCharge = useMemo(
+    () => tableServiceCharge({ rateBp, vatRateBp, isWaived }, lines),
+    [rateBp, vatRateBp, isWaived, lines],
+  );
+  const { serviceChargeBp } = serviceCharge;
   const totals = useMemo((): Totals => {
     if (lines.length === 0) return { status: 'empty' };
     if (vatRateBp === undefined) return { status: 'failed', reason: 'no-vat-rate' };
     try {
-      return { status: 'ok', bill: calculateCart({ lines, discount }, vatRateBp) };
+      return { status: 'ok', bill: calculateCart({ lines, discount }, vatRateBp, serviceChargeBp) };
     } catch (error) {
       // บิลที่เก็บไว้อาจมาจากแอปรุ่นที่ใหม่กว่า ถ้าปล่อยให้ล้ม หน้าขายจะเปิดไม่ได้อีกเลย
       if (error instanceof MoneyError) {
@@ -233,7 +226,7 @@ export function SalePage(props: SalePageProps) {
       }
       throw error;
     }
-  }, [lines, discount, vatRateBp]);
+  }, [lines, discount, vatRateBp, serviceChargeBp]);
   const isApprovalMissing = totals.status === 'ok' && needsApproval(cart, totals.bill, seller);
   const quantities = useMemo(() => quantityByProduct(lines), [lines]);
   const stock = useLocalStock(database);
@@ -399,6 +392,20 @@ export function SalePage(props: SalePageProps) {
         if (isPayingTable) void pollTicketsNow();
         onTables?.(null);
       },
+    });
+  };
+  const changeWaived = (wanted: boolean) => {
+    if (!table) return;
+    void billSwitch.run({
+      name: 'service-charge',
+      work: () => waiveServiceCharge(database, table, wanted),
+      isDone: async () => {
+        const saved = await readCartTable(database);
+        return (
+          saved?.ticketId === table.ticketId && (saved.isServiceChargeWaived === true) === wanted
+        );
+      },
+      onDone: () => setIsWaived(wanted),
     });
   };
   const send = () => {
@@ -610,7 +617,7 @@ export function SalePage(props: SalePageProps) {
         receipt={receipt}
         onReceipt={setReceipt}
         onSplitNext={
-          table?.isSplit && closed.leftSatang !== 0
+          table?.isSplit && closed.left
             ? () => onTables?.(null, { ticketId: table.ticketId, tableName: table.tableName })
             : null
         }
@@ -770,6 +777,8 @@ export function SalePage(props: SalePageProps) {
           onClearDiscount={() =>
             updateSale((now) => ({ ...now, cart: { ...now.cart, discount: null, approval: null } }))
           }
+          serviceCharge={serviceCharge}
+          onWaive={changeWaived}
           onHold={hold}
           isBusy={billSwitch.isRunning}
           onPay={table?.mode === 'order' ? send : startPayment}

@@ -475,6 +475,27 @@
   font-size: 0.9375rem;
 }
 
+.amountRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin: 0;
+}
+
+.serviceAmount {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.serviceNote {
+  margin: 0;
+  color: var(--ink-2);
+}
+
 /* ตัวเลือกเมนู */
 
 .optionGroup {

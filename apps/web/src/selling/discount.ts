@@ -19,11 +19,12 @@ export type AskOwner = (request: {
   signal: AbortSignal;
 }) => Promise<{ approvedBy: string; approvedAt: string } | null>;
 
-/** ยอดของบิลที่ทำอยู่ รวมส่วนลดทุกแบบ */
+/** ยอดของบิลที่ทำอยู่ รวมส่วนลดทุกแบบ การขออนุมัติส่วนลดดูจากค่าอาหาร จึงไม่ใส่ค่าบริการ */
 export const calculateCart = (
   { lines, discount }: Pick<Cart, 'lines' | 'discount'>,
   vatRateBp: number | null,
-): Bill => calculateBill({ lines, vatRateBp, ...(discount && { discount }) });
+  serviceChargeBp = 0,
+): Bill => calculateBill({ lines, vatRateBp, serviceChargeBp, ...(discount && { discount }) });
 
 export const isOverCap = (bill: Bill, { role, discountCapBp }: Seller): boolean =>
   role !== 'owner' && exceedsDiscountCap(bill, discountCapBp);

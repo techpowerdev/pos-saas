@@ -5,14 +5,15 @@ import {
   paymentTotals,
   usesQueue,
 } from '@pos/core';
-import { clearCart } from './cart.ts';
-import type { DeviceDatabase, Operation } from './database.ts';
+import { clearCart, piecesInCart } from './cart.ts';
+import type { CartLine, DeviceDatabase, Operation } from './database.ts';
 import { recordWithDocument } from './document-number.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
 import { buildOrder, type Checkout } from './order.ts';
 import { takeQueueNo } from './queue-no.ts';
+import { orderedTotal } from './ticket-lines.ts';
 import { ticketTables } from './ticket-rows.ts';
-import { closeTicket, readUnpaidTotal, requirePayableTable } from './tickets.ts';
+import { closeTicket, readUnpaidLines, requirePayableTable } from './tickets.ts';
 
 /** สิ่งที่หน้าปิดบิลแล้วแสดง */
 export type ClosedBill = Pick<OrderCreate, 'channel' | 'queueNo' | 'totalSatang'> & {
@@ -23,13 +24,17 @@ export type ClosedBill = Pick<OrderCreate, 'channel' | 'queueNo' | 'totalSatang'
   changeSatang: number;
   /** `null` คือไม่ใช่บิลของโต๊ะ */
   tableName: string | null;
-  /** ยอดที่ยังไม่จ่ายของโต๊ะ `null` คือไม่ใช่บิลของโต๊ะ หรือคิดยอดไม่ได้ */
-  leftSatang: number | null;
+  /** สิ่งที่โต๊ะยังไม่จ่าย ของราคา 0 บาทก็ทำให้โต๊ะยังไม่ว่าง `null` คือไม่เหลือ หรือไม่ใช่บิลของโต๊ะ */
+  left: {
+    count: number;
+    /** ค่าอาหารก่อนค่าบริการ `null` คือคิดยอดไม่ได้ */
+    satang: number | null;
+  } | null;
 };
 
 function describeBill(
   { opId, payload, document }: Operation,
-  leftSatang: number | null,
+  left: readonly CartLine[],
 ): ClosedBill {
   const order = orderCreateSchema.safeParse(payload);
   if (!order.success || !document) throw new LocalError('operation_conflict');
@@ -43,12 +48,12 @@ function describeBill(
     // หารเท่ากันแต่ละคนได้เงินทอนไปแล้ว เหลือของคนที่จ่ายทีหลังสุด
     changeSatang: paymentTotals(totalSatang, payments.slice(-1)).changeSatang,
     tableName: table?.name ?? null,
-    leftSatang,
+    left: left.length > 0 ? { count: piecesInCart(left), satang: orderedTotal(left) } : null,
   };
 }
 
 const readLeft = async (database: DeviceDatabase, { table }: Pick<Checkout, 'table'>) =>
-  table ? readUnpaidTotal(database, table.ticketId) : null;
+  table ? readUnpaidLines(database, table.ticketId) : [];
 
 /** `null` คือบิลของคำขอนี้ไม่ได้ถูกบันทึก */
 export function readClosedBill(
@@ -108,7 +113,8 @@ export function closeBill(database: DeviceDatabase, checkout: Checkout): Promise
         docType: 'receipt',
         build: (document) => {
           const payload = {
-            ...buildOrder(checkout, { ...facts, document }),
+            // ค่าบริการของบิลเป็นตามที่บันทึกไว้กับโต๊ะ
+            ...buildOrder({ ...checkout, ...(table && { table }) }, { ...facts, document }),
             // เซิร์ฟเวอร์รู้จากช่องนี้ว่าโต๊ะจ่ายรายการไหนไปแล้ว
             ...(ticketItems && { ticketItems }),
           };

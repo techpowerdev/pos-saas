@@ -5,6 +5,7 @@ import {
   serviceChargeRate,
   tableLabel,
   tableOrderSchema,
+  tableServiceCharge,
   updateTableSchema,
   usesTables,
 } from './index.ts';
@@ -33,6 +34,24 @@ it('คิดค่าบริการเฉพาะอัตราที่�
   for (const value of [undefined, null, 0, 750, 3000, -1, '1000']) {
     expect(rate(value), String(value)).toBe(0);
   }
+});
+
+it('ร้านจด VAT ไม่คิดค่าบริการทั้งบิลเมื่อมีสินค้ายกเว้น และไม่รู้อัตราถือว่าจด', () => {
+  const food = { taxCategory: 'vat' } as const;
+  const egg = { taxCategory: 'exempt' } as const;
+  const of = (vatRateBp: number | null | undefined, lines: (typeof food | typeof egg)[]) =>
+    tableServiceCharge({ rateBp: 1000, vatRateBp }, lines);
+  expect(of(700, [food])).toEqual({ status: 'charged', rateBp: 1000, serviceChargeBp: 1000 });
+  for (const vatRateBp of [700, undefined]) {
+    expect(of(vatRateBp, [food, egg])).toMatchObject({ status: 'exempt', serviceChargeBp: 0 });
+  }
+  expect(of(null, [food, egg])).toMatchObject({ status: 'charged', serviceChargeBp: 1000 });
+  const waived = { rateBp: 1000, vatRateBp: 700, isWaived: true };
+  expect(tableServiceCharge(waived, [food])).toMatchObject({
+    status: 'waived',
+    serviceChargeBp: 0,
+  });
+  expect(tableServiceCharge({ ...waived, rateBp: 0 }, [egg]).status).toBe('none');
 });
 
 it('เพิ่มหลายโต๊ะในครั้งเดียว ตัดช่องว่างหัวท้าย และไม่เกินเพดาน', () => {

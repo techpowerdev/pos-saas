@@ -9,7 +9,14 @@ export {
   readBills,
 } from './bills.ts';
 export { isBrowserSafe } from './browser.ts';
-export { EMPTY_CART, readCart, readPayments, saveCart, savePayments } from './cart.ts';
+export {
+  EMPTY_CART,
+  piecesInCart,
+  readCart,
+  readPayments,
+  saveCart,
+  savePayments,
+} from './cart.ts';
 export type { CashMoveRequest } from './cash-move.ts';
 export {
   AFTER_COUNT_TEXT,
@@ -119,6 +126,7 @@ export { sendPreviousNow, startSync, syncNow } from './sync-loop.ts';
 export { SyncPill, useOffline } from './sync-pill.tsx';
 export { applyTicketChanges, readTicketCursor } from './ticket-changes.ts';
 export {
+  billTotal,
   type ChosenItem,
   chooseItems,
   mergeOrdered,
@@ -157,6 +165,7 @@ export {
   type ShownItem,
   sendRound,
   type TableMove,
+  waiveServiceCharge,
 } from './tickets.ts';
 export { useBill, useBillLookup, useBills } from './use-bills.ts';
 export { useHeldBills } from './use-held-bills.ts';

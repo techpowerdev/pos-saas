@@ -9,8 +9,7 @@ import {
   ignoreRepeatTap,
   Notice,
 } from '../platform/index.ts';
-import { type HeldBill, type LocalErrorCode, MAX_HELD_BILLS } from '../sync/index.ts';
-import { piecesInCart } from './cart.ts';
+import { type HeldBill, type LocalErrorCode, MAX_HELD_BILLS, piecesInCart } from '../sync/index.ts';
 import { heldAtText, heldItemsText, heldTotal } from './held-bill.ts';
 import styles from './sale.module.css';
 import type { SwitchFailure, SwitchName } from './use-bill-switch.ts';
@@ -139,6 +138,7 @@ const FAILED_TITLES: Record<SwitchName, string> = {
   'cancel-ticket': 'ยังไม่ได้ยกเลิกโต๊ะ',
   move: 'ยังไม่ได้ย้ายโต๊ะ',
   'forget-move': 'ยังไม่ได้บันทึกว่ารับทราบ',
+  'service-charge': 'ยังไม่ได้เปลี่ยนค่าบริการ',
 };
 
 function adviceOf(code: LocalErrorCode): ReactNode {

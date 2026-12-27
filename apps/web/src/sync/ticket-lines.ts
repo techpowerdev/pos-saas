@@ -1,4 +1,12 @@
-import { calculateBill, MoneyError, type TicketItemAmounts, unpaidMilli } from '@pos/core';
+import {
+  calculateBill,
+  type Discount,
+  MoneyError,
+  type ServiceChargeRule,
+  type TicketItemAmounts,
+  tableServiceCharge,
+  unpaidMilli,
+} from '@pos/core';
 import type { Cart, CartLine, TicketCancel, TicketItem, TicketSettlement } from './database.ts';
 
 /** รายการที่สั่งแล้ว และจำนวนที่ยังไม่จ่าย */
@@ -78,11 +86,21 @@ export const isSameOrder = (ordered: readonly CartLine[], cart: readonly CartLin
     );
   });
 
-/** ราคารวม VAT แล้ว ยอดจึงไม่ขึ้นกับอัตราของวันนี้ `null` คือแอปรุ่นนี้คิดไม่ได้ จึงห้ามเดายอด */
-export function orderedTotal(lines: readonly CartLine[]): number | null {
+/** ค่าอาหารก่อนค่าบริการ `null` คือแอปรุ่นนี้คิดไม่ได้ จึงห้ามเดายอด */
+export const orderedTotal = (lines: readonly CartLine[]): number | null =>
+  billTotal(lines, { rateBp: 0, vatRateBp: null });
+
+/** ยอดที่จะเก็บจากลูกค้ารวมค่าบริการ ราคารวม VAT แล้ว ยอดจึงไม่ขึ้นกับอัตรา VAT ของวันนี้ */
+export function billTotal(
+  lines: readonly CartLine[],
+  rule: ServiceChargeRule,
+  discount: Discount | null = null,
+): number | null {
   if (lines.length === 0) return 0;
+  const { serviceChargeBp } = tableServiceCharge(rule, lines);
   try {
-    return calculateBill({ lines, vatRateBp: null }).totalSatang;
+    return calculateBill({ lines, vatRateBp: null, serviceChargeBp, ...(discount && { discount }) })
+      .totalSatang;
   } catch (error) {
     if (error instanceof MoneyError) return null;
     throw error;
@@ -157,16 +175,14 @@ export function chooseItems(
   return chosen;
 }
 
-/** ยอดที่จะเก็บเมื่อคิดเงินทั้งโต๊ะ รวมส่วนลดที่ใส่ค้างไว้ถ้ายังใช้ได้ */
-export function payableTotal(items: readonly OrderedItem[], bill: Cart | null): number | null {
+/** ยอดที่จะเก็บเมื่อคิดเงินทั้งโต๊ะ รวมค่าบริการ และส่วนลดที่ใส่ค้างไว้ถ้ายังใช้ได้ */
+export function payableTotal(
+  items: readonly OrderedItem[],
+  bill: Cart | null,
+  rule: ServiceChargeRule,
+): number | null {
   const lines = mergeOrdered(items);
-  if (!bill || lines.length === 0 || !isSameOrder(lines, bill.lines)) return orderedTotal(lines);
-  try {
-    const { discount } = bill;
-    const input = { lines: bill.lines, vatRateBp: null, ...(discount && { discount }) };
-    return calculateBill(input).totalSatang;
-  } catch (error) {
-    if (error instanceof MoneyError) return null;
-    throw error;
-  }
+  return bill && isSameOrder(lines, bill.lines)
+    ? billTotal(bill.lines, rule, bill.discount)
+    : billTotal(lines, rule);
 }

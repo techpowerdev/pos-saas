@@ -8,6 +8,7 @@ import {
   paymentTotals,
   promptpayPayload,
   receivePayment,
+  serviceChargeLabel,
   shareEqually,
 } from '@pos/core';
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
@@ -188,6 +189,12 @@ export function PaymentPage(props: PaymentPageProps) {
           <p className={sale.discountRow}>
             <span>ส่วนลดทั้งบิล</span>
             <span>−{formatBaht(bill.billDiscountSatang)}</span>
+          </p>
+        )}
+        {bill && bill.serviceChargeSatang > 0 && (
+          <p className={sale.amountRow}>
+            <span>{serviceChargeLabel(bill.serviceChargeBp)}</span>
+            <span>{formatBaht(bill.serviceChargeSatang)}</span>
           </p>
         )}
       </div>
