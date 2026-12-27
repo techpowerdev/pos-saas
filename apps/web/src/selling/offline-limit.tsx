@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Button, Card, Notice } from '../platform/index.ts';
 import { OFFLINE_LIMIT_DAYS, type SyncStatus, syncNow } from '../sync/index.ts';
 import styles from './sale.module.css';
@@ -9,6 +9,10 @@ const FAILED = 'ยังต่อเซิร์ฟเวอร์ไม่ไ�
 function useRetry() {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  // เครื่องที่เพิ่งตื่นหรือถูกเลื่อนนาฬิกาอาจมีเน็ตอยู่แล้ว จึงลองเองหนึ่งครั้งโดยไม่รอรอบถัดไป
+  useEffect(() => {
+    void syncNow();
+  }, []);
   const retry = async () => {
     setBusy(true);
     setFailed(!(await syncNow()));

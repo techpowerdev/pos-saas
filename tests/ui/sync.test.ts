@@ -718,6 +718,16 @@ describe('ไม่ต่อเน็ตนาน', () => {
     expect((await status()).offline.level).toBe('ok');
   });
 
+  it('นาฬิกากระโดดไป 3 วันระหว่างมีเน็ต หน้าต่อเน็ตติดต่อเองแล้วขายต่อได้', async () => {
+    await openShop();
+    await button(/โซดา/).waitFor();
+    api.online = true;
+    expect(await syncNow()).toBe(true);
+    await lastContact(3);
+    await vi.waitFor(async () => expect((await status()).offline.level).toBe('ok'));
+    await button(/โซดา/).waitFor();
+  });
+
   it('หมุนนาฬิกาย้อนแล้วยังล็อก', async () => {
     await openShop();
     await run(`const record = await database.readState('sync');
