@@ -66,6 +66,8 @@ type CheckInput = {
 /** Excel เก็บเลขได้ 15 หลัก เกินนั้นเลขท้ายหายไปแล้ว */
 const MAX_EXACT = 1e15;
 const LOST_DIGITS = /^\d+(\.\d+)?e\+\d+$|^\d+\.\d+e\d+$/i;
+/** เช่น 8850000000017.5 ที่มาจากสูตรหรือพิมพ์ผิด สแกนแล้วไม่มีทางตรง */
+const DECIMAL_NUMBER = /^\d*\.\d+$/;
 /** UPC และ EAN-8 ที่ถูกตัดเลข 0 ข้างหน้าหนึ่งตัว */
 const SHORT_LENGTHS = new Set([7, 11]);
 
@@ -116,6 +118,7 @@ const FIELD_OF: Partial<Record<keyof FormValues, ImportField>> = {
   unitName: 'unit',
 };
 const LOST_DIGITS_ERROR = 'Excel ตัดเลขท้ายทิ้งไปแล้ว ใส่เลขเต็มจากตัวสินค้า';
+const DECIMAL_ERROR = 'บาร์โค้ดมีจุดทศนิยม ใส่เลขตามตัวสินค้า';
 
 /** บาร์โค้ดบางแบบมี / หรือช่องว่างในเลข จึงแยกที่สองตัวนี้เฉพาะเมื่อทุกส่วนเป็นเลขยาว */
 const LONG_NUMBERS = /^\d{8,}([\s/]+\d{8,})+$/;
@@ -164,6 +167,7 @@ function checkRow(row: Row, vatRegistered: boolean): FreshRow | InvalidRow {
   const barcodeKeys = barcodesOf(text).map(barcodeKey);
   if (new Set(barcodeKeys).size < barcodeKeys.length) errors.barcode = 'ใส่บาร์โค้ดเดียวกันซ้ำ';
   if (barcodesOf(text).some((code) => LOST_DIGITS.test(code))) errors.barcode = LOST_DIGITS_ERROR;
+  if (barcodesOf(text).some((code) => DECIMAL_NUMBER.test(code))) errors.barcode = DECIMAL_ERROR;
   if (LOST_DIGITS.test(text.sku.trim())) errors.sku = LOST_DIGITS_ERROR;
   if (hasStock && openingMilli === null) errors.stock = quantityError(sellBy);
   if (!taxCategory) errors.vat = 'เลือกว่ามี VAT หรือยกเว้น';

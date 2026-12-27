@@ -131,9 +131,15 @@ const HARMLESS_NOTES = new Set([
   'เฉพาะร้านที่จดvat',
 ]);
 
+/** VAT ที่อาจมีอัตราอยู่ก่อนหรือหลัง "7%" และ "7.00%" เหลือ 7 และ 700 เมื่อตัดเครื่องหมายแล้ว */
+const RATE = '(70{0,2})?';
+const VAT = `(of)?${RATE}(ค่า|มูลค่า)?(vat|ภาษี(มูลค่าเพิ่ม)?|tax)${RATE}`;
+const INCLUDED = '(included|including|include|inclusive|incl|inc)';
+
 /** เช่น "รวม VAT 7% แล้ว" บอกแค่ว่าเป็นราคาแบบที่ระบบใช้อยู่ */
-const WITH_VAT =
-  /(ที่)?(รวม|including|inclusive|incl|inc)(of)?(ค่า|มูลค่า)?(vat|ภาษี(มูลค่าเพิ่ม)?|tax)7?(แล้ว)?/;
+const WITH_VAT = new RegExp(
+  `(ที่)?(รวม|${INCLUDED})${VAT}(แล้ว)?|${VAT}(is)?(${INCLUDED}|รวม(อยู่)?แล้ว)`,
+);
 
 /** ไม่สนใจช่องว่าง เครื่องหมาย คำว่ารวม VAT และคำในวงเล็บที่ไม่เปลี่ยนความหมาย เช่น "ราคา (บาท)" */
 const headerKey = (text: string) =>
@@ -143,9 +149,10 @@ const headerKey = (text: string) =>
     ),
   ).replace(WITH_VAT, '');
 
-const VAT = '(vat|ภาษี|tax)';
+const NOT_INCLUDED = `ไม่(ได้)?(รวม|บวก)|not${INCLUDED}`;
+const EXCLUDED = '(excluded|excluding|exclude|exclusive|excl)';
 const WITHOUT_VAT = new RegExp(
-  `(ไม่รวม|ก่อน|ยังไม่บวก|ไม่มี|excl|excluding|exclusive|before|without|ex)(of)?(ค่า|มูลค่า)?${VAT}|${VAT}(excl|excluded|ไม่รวม)`,
+  `(${NOT_INCLUDED}|${EXCLUDED}|ก่อน|ไม่มี|before|without|ex)${VAT}|${VAT}(is|ยัง)?(${NOT_INCLUDED}|${EXCLUDED})`,
 );
 /** หัวที่บอกว่าราคายังไม่รวม VAT ใช้เป็นราคาขายแล้วราคาจะต่ำไป */
 export const isWithoutVat = (header: Cell | undefined) =>

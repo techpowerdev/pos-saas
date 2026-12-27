@@ -77,6 +77,17 @@ describe('จับคู่คอลัมน์', () => {
       'Price (excl. VAT)',
       'Price [Before Tax]',
       'ราคา (ไม่รวมภาษีมูลค่าเพิ่ม)',
+      'ราคาไม่ได้รวม VAT',
+      'ราคา (ยังไม่ได้รวมภาษี)',
+      'ราคาไม่รวม VAT 7.00%',
+      'ราคา (ไม่รวม 7% VAT)',
+      'ราคา (VAT ยังไม่รวม)',
+      'Price not incl. VAT',
+      'Price (not including 7% VAT)',
+      'Price VAT not included',
+      'Price (VAT is not included)',
+      'Price (VAT 7% excluded)',
+      'Price exclude VAT',
     ]) {
       expect([header, isWithoutVat(header), guess(header)]).toEqual([header, true, {}]);
       expect(guess(header, 'ราคา (รวม VAT)')).toEqual({ price: 1 });
@@ -89,10 +100,21 @@ describe('จับคู่คอลัมน์', () => {
       'ราคา (รวม VAT 7%)',
       'ราคาขาย (รวมภาษีมูลค่าเพิ่มแล้ว)',
       'Price incl. VAT',
+      'ราคารวม VAT 7.00%',
+      'ราคา (รวม 7% VAT)',
+      'ราคา (VAT 7% รวมแล้ว)',
+      'Price VAT included',
+      'Price (VAT is included)',
+      'Price (VAT 7% inclusive)',
+      'Selling Price (VAT incl.)',
+      'Price include VAT',
     ]) {
       expect([header, guess('ราคา', header)]).toEqual([header, { price: 1 }]);
+      expect([header, guess(header, 'ราคา')]).toEqual([header, { price: 0 }]);
+      expect([header, isWithoutVat(header)]).toEqual([header, false]);
     }
-    expect(guess('ราคารวม', 'รวม VAT')).toEqual({});
+    expect(guess('ราคารวม', 'รวม VAT', 'VAT included', 'ยอด VAT รวม')).toEqual({});
+    expect(isWithoutVat('Amount incl. VAT')).toBe(false);
     expect(['ราคา (รวม VAT)', 'Price (incl. VAT)', 'ราคา', null].map(isWithoutVat)).toEqual(
       Array(4).fill(false),
     );
@@ -198,6 +220,9 @@ describe('ตรวจแถว', () => {
     [{ barcode: '8850000000017, 8850000000017' }, 'barcode', 'ซ้ำ'],
     [{ barcode: '885000000001,0885000000001' }, 'barcode', 'ซ้ำ'],
     [{ barcode: '88.5E+11' }, 'barcode', 'ตัดเลขท้าย'],
+    [{ barcode: 8_850_000_000_017.5 }, 'barcode', 'จุดทศนิยม'],
+    [{ barcode: 123_456_789.5 }, 'barcode', 'จุดทศนิยม'],
+    [{ barcode: '8850000000024, 8850000000017.00' }, 'barcode', 'จุดทศนิยม'],
     [{ sku: 1e20 }, 'sku', 'ตัดเลขท้าย'],
     [{ vat: 'บางส่วน' }, 'vat', 'เลือกว่ามี VAT'],
     [{ vat: '.7' }, 'vat', 'เลือกว่ามี VAT'],
@@ -220,6 +245,7 @@ describe('ตรวจแถว', () => {
     }
     expect(codes("'8850000000017")).toEqual(['8850000000017']);
     expect(codes('AB 12/3')).toEqual(['AB 12/3']);
+    expect(codes('AB-12.3')).toEqual(['AB-12.3']);
   });
 
   it('เตือนเลขที่อาจขาด 0 ข้างหน้าเฉพาะช่องตัวเลข โดยไม่เติมให้ และหยุดเตือนเมื่อแก้แล้ว', () => {
