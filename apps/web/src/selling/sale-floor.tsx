@@ -22,6 +22,7 @@ import {
   readCartTable,
   readPayments,
   readTables,
+  SyncPill,
   useLiveRead,
   useMembership,
   useSyncStatus,
@@ -286,6 +287,7 @@ function Tables(props: TablesProps) {
         }}
         canOpenNew={!isBlocked}
         isOrderOnly={props.isOrderOnly}
+        syncPill={<SyncPill database={database} />}
         isBusy={billSwitch.isRunning || isClaiming}
         isClaiming={isClaiming}
         unchecked={unchecked}

@@ -274,6 +274,11 @@
   margin: 0 12px;
 }
 
+/* หน้ามือเดียวมีแถบของตัวเองที่บอกโต๊ะและสถานะการส่ง */
+.page[data-full-screen]:has([data-one-hand]) > :not(main) {
+  display: none;
+}
+
 .page[data-full-screen] > main {
   display: block;
   flex: 1;

@@ -119,7 +119,7 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | spec | [R3 หลายเครื่องใช้โต๊ะร่วมกัน](specs/restaurant/R3-shared-tables.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (26 ธ.ค. 2026) |
 | spec | [R4 ย้ายโต๊ะ รวมโต๊ะ และแยกบิล](specs/restaurant/R4-move-merge-split.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (27 ธ.ค. 2026) |
 | spec | [R5 ค่าบริการ](specs/restaurant/R5-service-charge.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (27 ธ.ค. 2026) |
-| spec | [R6 หน้ารับออเดอร์บนมือถือ](specs/restaurant/R6-one-hand-order.md) | ร่างแผน รอเจ้าของโปรเจกต์อนุมัติ |
+| spec | [R6 หน้ารับออเดอร์บนมือถือ](specs/restaurant/R6-one-hand-order.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (27 ธ.ค. 2026) |
 | ADR | [ข้อมูลบิลของโต๊ะ](adr/restaurant/R1-01-ticket-data.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [รวมโต๊ะจากหลายเครื่อง](adr/restaurant/R3-01-merge-shared-tables.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [ถามเซิร์ฟเวอร์เป็นรอบ](adr/restaurant/R3-02-poll-for-tables.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |

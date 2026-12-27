@@ -189,3 +189,33 @@ it('มีลูกค้า 100 โต๊ะ โต๊ะละ 30 รายก
   // ค่ากลาง เพราะเครื่องที่รันชุดทดสอบอาจสะดุดเอง
   expect(times[2]).toBeLessThanOrEqual(300);
 });
+
+it('สั่งเข้าโต๊ะด้วยมือเดียว แตะเมนูแล้วจอเปลี่ยนภายใน 100 มิลลิวินาที เมื่อหน่วงซีพียู 6 เท่า', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${web.url}?products=2000&tables=2`);
+  await page.getByRole('button', { name: /^โต๊ะ 1/ }).click();
+  await page.waitForTimeout(500);
+  await page.getByRole('button', { name: 'สั่งเพิ่ม' }).click();
+  await page.waitForTimeout(500);
+  const rows = page.getByRole('region', { name: 'สินค้า' }).getByRole('listitem');
+  const addable = rows.filter({ hasNotText: /หมด$|\/กก\.|\/เมตร/ });
+  const points: { x: number; y: number }[] = [];
+  for (let index = 0; index < 4; index += 1) {
+    const box = await addable.nth(index).boundingBox();
+    if (!box) throw new Error('ไม่เห็นเมนูบนจอ');
+    points.push({ x: box.x + 60, y: box.y + box.height / 2 });
+  }
+  await measureClicks();
+  for (let round = 0; round < 10; round += 1) {
+    for (const { x, y } of points) {
+      await page.mouse.click(x, y);
+      await page.waitForTimeout(100);
+    }
+  }
+  await page.waitForTimeout(300);
+  const slow = await slowestClicks();
+  console.log(`แตะ 40 ครั้ง จอเปลี่ยนช้าสุด ${slow.slice(0, 3)} มิลลิวินาที`);
+  await page.getByRole('button', { name: /^ดูรอบนี้ 40/ }).waitFor();
+  expect(slow.length).toBeGreaterThan(0);
+  expect(slow[2] ?? 0).toBeLessThanOrEqual(100);
+});
