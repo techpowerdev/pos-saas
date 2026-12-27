@@ -23,6 +23,7 @@ import {
   readTables,
   recordCashMovement,
   type ShiftReport,
+  saleTimeIso,
   useIsOrderOnly,
 } from '../sync/index.ts';
 import { CashMovePage, type CashMoveValues } from './cash-move-page.tsx';
@@ -195,7 +196,7 @@ function LoadedShift(props: LoadedShiftProps) {
         opId,
         shiftId,
         closedBy: sellerId,
-        closedAt: new Date().toISOString(),
+        closedAt: saleTimeIso(),
         countedSatang,
         expectedSatang: report.expectedSatang,
         reason,
@@ -233,7 +234,7 @@ function LoadedShift(props: LoadedShiftProps) {
         staffId: sellerId,
         opId: crypto.randomUUID(),
         movementId: crypto.randomUUID(),
-        occurredAt: new Date().toISOString(),
+        occurredAt: saleTimeIso(),
       };
       const failure = await recordCashMovement(database, request).then(() => null, codeOf);
       if (failure === 'tab_replaced') return onTabReplaced();

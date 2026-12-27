@@ -12,6 +12,7 @@ import {
   type LocalErrorCode,
   readClosedBill,
   readPayments,
+  saleTimeIso,
   savePayments,
 } from '../sync/index.ts';
 import { isOverCap, type Seller } from './discount.ts';
@@ -203,13 +204,12 @@ export function useCheckout(options: CheckoutOptions): CheckoutState {
           ...{ totalSatang, payments, method, offeredSatang, shareSatang },
         });
         if (!payment) return false;
-        const paidAt = new Date().toISOString();
+        const paidAt = saleTimeIso();
         const all = [...payments, { ...payment, paidAt }];
         if (paymentTotals(totalSatang, all).remainingSatang === 0) return closeWith(all, paidAt);
         return store(all, 'ยังไม่ได้บันทึกยอดที่รับ เพราะเก็บลงเครื่องไม่สำเร็จ ลองกดรับอีกครั้ง');
       }),
-    close: () =>
-      once(async () => (uncertain ? false : closeWith(payments, new Date().toISOString()))),
+    close: () => once(async () => (uncertain ? false : closeWith(payments, saleTimeIso()))),
     remove: (payment) =>
       once(async () =>
         uncertain

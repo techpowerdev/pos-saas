@@ -3,6 +3,7 @@ import { SyncStatus } from '../platform/index.ts';
 import { findAttention } from './attention.ts';
 import type { DeviceDatabase } from './database.ts';
 import { type StorageStatus, storageStatus } from './device.ts';
+import { saleTime } from './sale-clock.ts';
 import { SyncPanel } from './sync-panel.tsx';
 import { useSyncStatus } from './use-sync-status.ts';
 
@@ -44,7 +45,7 @@ export function SyncPill({ database }: { database: DeviceDatabase }) {
   const isOffline = useOffline();
   const [isOpen, setIsOpen] = useState(false);
   if (!status) return null;
-  const attention = findAttention(status, storage, Date.now());
+  const attention = findAttention(status, storage, saleTime());
   return (
     <>
       <SyncStatus

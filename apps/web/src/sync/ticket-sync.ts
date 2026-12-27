@@ -11,6 +11,7 @@ import { readDeviceAccess } from './device-access.ts';
 import { errorCode, NotFinished } from './exchange.ts';
 import { withLocalErrors } from './local-error.ts';
 import { type Repeating, repeat } from './repeat.ts';
+import { saleTime } from './sale-clock.ts';
 import {
   applyTicketChanges,
   readTicketCursor,
@@ -60,7 +61,7 @@ function setFreshness(next: TicketFreshness): void {
 }
 
 async function noteAnswer(database: DeviceDatabase): Promise<void> {
-  const now = Date.now();
+  const now = saleTime();
   failures = 0;
   setFreshness({ isStale: false, answeredAt: now });
   if (Math.abs(now - savedAt) < SAVE_ANSWER_MS) return;

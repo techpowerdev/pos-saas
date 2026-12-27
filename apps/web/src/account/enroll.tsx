@@ -6,6 +6,9 @@ import { Form, onlyDigits, Screen, useTask } from './screen.tsx';
 import { OUTDATED_BROWSER_TEXT } from './texts.ts';
 import { UnsentBeforePairing, UnsentNotice } from './unsent-notice.tsx';
 
+const AUTOMATIC_TIME_TEXT =
+  'เปิดการตั้งวันที่และเวลาอัตโนมัติในการตั้งค่าของเครื่องนี้ด้วย เวลาในใบเสร็จจะได้ตรงแม้ตอนไม่มีเน็ต';
+
 const grouped = (digits: string) =>
   digits.length > 4 ? `${digits.slice(0, 4)}-${digits.slice(4)}` : digits;
 
@@ -61,6 +64,7 @@ export function PairDevice({ dataLost, onDone, onOwner }: PairDeviceProps) {
           onChange={(event) => setCode(onlyDigits(event.target.value, 8))}
         />
         {dataLostNotice}
+        <Notice>{AUTOMATIC_TIME_TEXT}</Notice>
         <Notice>
           ถ้าใช้แทนเครื่องเดิม บิลที่ยังไม่ส่งจะอยู่ในเครื่องเดิม ให้เปิดแอปในเครื่องนั้นและต่อเน็ตไว้จนส่งครบ
           ส่วนเครื่องใหม่จะเริ่มเลขบิลชุดใหม่
@@ -91,7 +95,9 @@ export function ChooseDevice({ usesFirstPin, onEnrolled, onOther }: ChooseDevice
         </Notice>
       )}
       {isBrowserSafe() ? (
-        <Form submit="ขายด้วยเครื่องนี้" busy={busy} error={error} onSubmit={enrollThis} />
+        <Form submit="ขายด้วยเครื่องนี้" busy={busy} error={error} onSubmit={enrollThis}>
+          <Notice>{AUTOMATIC_TIME_TEXT}</Notice>
+        </Form>
       ) : (
         <Notice tone="error">{OUTDATED_BROWSER_TEXT}</Notice>
       )}

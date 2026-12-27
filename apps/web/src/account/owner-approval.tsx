@@ -1,6 +1,7 @@
 import type { DeviceProfile } from '@pos/core';
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, formatBaht, Notice } from '../platform/index.ts';
+import { saleTimeIso } from '../sync/index.ts';
 import styles from './account.module.css';
 import { messageOf } from './api.ts';
 import { deviceStore } from './device-store.ts';
@@ -94,7 +95,7 @@ function ApprovalDialog({ request, onFinish }: ApprovalDialogProps) {
       if (result === 'correct') {
         // เครื่องอาจเพิ่งรู้ว่าถูกถอดระหว่างที่หน้านี้เปิดอยู่
         if ((await deviceStore.access()).revoked) return REVOKED_TEXT;
-        onFinish({ approvedBy: owner.id, approvedAt: new Date().toISOString() });
+        onFinish({ approvedBy: owner.id, approvedAt: saleTimeIso() });
       }
       return result === 'wrong' ? WRONG_PIN_TEXT : null;
     },

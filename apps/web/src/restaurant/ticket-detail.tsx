@@ -21,6 +21,7 @@ import {
   type OpenTicket,
   orderedTotal,
   type ShownItem,
+  saleTimeIso,
   timeText,
 } from '../sync/index.ts';
 import { CancelDialog, type CancelRequest } from './cancel-dialog.tsx';
@@ -70,7 +71,7 @@ export function TicketDetail(props: TicketDetailProps) {
   const { message, onBack, onMove, onOrder, onPay, onSplit, onCancel } = props;
   /** `null` ข้างในคือทั้งโต๊ะ */
   const [cancelling, setCancelling] = useState<{ item: ShownItem | null } | null>(null);
-  const now = new Date().toISOString();
+  const now = saleTimeIso();
   const lines = mergeOrdered(ticket.items);
   const total = orderedTotal(lines);
   const { serviceChargeBp } = tableServiceCharge(props.serviceCharge, lines);

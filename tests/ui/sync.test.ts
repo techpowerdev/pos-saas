@@ -540,7 +540,7 @@ describe('ป้ายรอส่ง', () => {
     await pill('รอส่ง 1 รายการ ต้องดูแล').click();
     for (const text of [
       'มีรายการค้างเกิน 24 ชั่วโมง',
-      'นาฬิกาเครื่องนี้ช้าไป 7 นาที',
+      'นาฬิกาเครื่องนี้ช้าไป 7 นาที แอปใช้เวลาจริงในบิลให้แล้ว',
       'ระบบยังไม่รับ 1 รายการ',
       'พื้นที่ในเครื่องเหลือน้อย',
       'มี 2 รายการที่ระบบตรวจไม่ผ่าน',
@@ -607,18 +607,16 @@ describe('เปิดกะ', () => {
     expect(operation?.entityId).toBe(await run('return (await database.readState("shift")).id;'));
   });
 
-  it('รู้ว่านาฬิกาคลาด เตือนให้ตั้งเวลาก่อน แต่ยังเปิดกะได้', async () => {
+  it('เห็นเวลาที่จะลงในบิล และเปิดกะได้แม้รู้ว่านาฬิกาคลาด', async () => {
     await pair();
     await useShop({ hasShift: false });
     expect(await syncNow()).toBe(true);
     await enter();
     await openShift().waitFor();
-    const warning = page.getByText('เวลาในเครื่องนี้ไม่ตรงกับเวลาจริง');
-    expect(await warning.count()).toBe(0);
     api.online = false;
     await run(`const record = await database.readState('sync');
       await database.writeState('sync', { ...record, clockSkewMs: ${3 * DAY_MS} });`);
-    await warning.waitFor();
+    await page.getByText(/^เวลาที่จะลงในบิล .+ เวลา \d\d:\d\d น\.$/).waitFor();
     await page.setViewportSize({ width: 360, height: 800 });
     await expectAccessible(page);
     await openShift().click();

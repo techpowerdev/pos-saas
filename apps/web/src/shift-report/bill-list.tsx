@@ -5,6 +5,7 @@ import {
   type DeviceDatabase,
   fullReceiptNo,
   type LocalBill,
+  saleTimeIso,
   timeText,
   useBill,
   useBillLookup,
@@ -50,7 +51,7 @@ function BillRow({ bill, isOpen, isLocked, onOpen }: BillRowProps) {
         </span>
         <span className={styles.rowHeading}>
           <small>
-            {timeText(bill.soldAt, new Date().toISOString())} {paidBy(bill)}
+            {timeText(bill.soldAt, saleTimeIso())} {paidBy(bill)}
           </small>
           <small data-tone={status.tone}>{status.text}</small>
         </span>

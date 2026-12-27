@@ -9,6 +9,7 @@ import {
   saveResults,
   saveStuck,
 } from './queue.ts';
+import { timeRequest } from './sale-clock.ts';
 import { applyPull, readPullProgress } from './shop-data.ts';
 import { applyStock, readStockTime } from './stock.ts';
 
@@ -58,6 +59,7 @@ async function pushBatch(
   { deviceId, pendingCount, operations }: Batch,
   onRevoked: () => Promise<void>,
 ): Promise<Reply | null> {
+  const noteTime = timeRequest();
   const reply = await fetchJson('POST', '/v1/sync/push', {
     body: {
       deviceId,
@@ -73,7 +75,11 @@ async function pushBatch(
     },
     timeoutMs: TIMEOUT_MS,
   });
-  if (reply.ok) return readReply(reply.result);
+  if (reply.ok) {
+    const read = readReply(reply.result);
+    noteTime(read.serverTime);
+    return read;
+  }
   const code = errorCode(reply.result);
   if ((reply.status === 400 || reply.status === 413) && typeof code === 'string') return null;
   if (code === 'device_revoked') await onRevoked();
@@ -141,6 +147,7 @@ export async function pullAll(
 ): Promise<void> {
   for (;;) {
     const { cursor } = await readPullProgress(database);
+    const noteTime = timeRequest();
     const { ok, status, result } = await fetchJson('GET', `/v1/sync/pull?from=${cursor}`, {
       timeoutMs: TIMEOUT_MS,
     });
@@ -148,6 +155,8 @@ export async function pullAll(
       if (errorCode(result) === 'device_revoked') await onRevoked();
       throw new NotFinished(`pull ${status}`);
     }
+    // ก่อนเก็บข้อมูลร้าน หน้าขายที่อ่านใหม่จึงคิด VAT ของวันที่ถูก
+    noteTime((result as { serverTime?: unknown } | null)?.serverTime);
     const next = await applyPull(database, result);
     if ((result as { hasMore?: unknown }).hasMore !== true) return;
     if (next.cursor <= cursor) throw new NotFinished('ดึงแล้วไม่คืบหน้า');

@@ -1,6 +1,7 @@
 import { Dexie } from 'dexie';
 import { AppDatabase, DeviceDatabase, databaseName, type EnrolledDevice } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
+import { loadSaleClock } from './sale-clock.ts';
 
 type OpenOptions = {
   /** แอปรุ่นใหม่ในอีกแท็บขอปรับโครงข้อมูล แท็บนี้ใช้ฐานข้อมูลต่อไม่ได้ ต้องโหลดหน้าใหม่ */
@@ -79,6 +80,7 @@ export function enrollDevice(
       const previous = await readCurrentId();
       if (previous && previous !== deviceId) await retire(previous, deviceId);
       await writeCurrentId(deviceId);
+      await loadSaleClock(database);
     } catch (error) {
       database.close();
       throw error;
@@ -97,7 +99,10 @@ export function openCurrentDevice(options: OpenOptions = {}): Promise<DeviceData
       const database = await open(deviceId, options);
       const enrolled = await database.readState('device');
       const replacedBy: string | undefined = await database.readState('replacedBy');
-      if (enrolled && !replacedBy) return database;
+      if (enrolled && !replacedBy) {
+        await loadSaleClock(database);
+        return database;
+      }
       database.close();
       if (replacedBy) await writeCurrentId(replacedBy);
       deviceId = replacedBy;

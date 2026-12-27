@@ -611,7 +611,8 @@ describe('เปิดกะ', () => {
   });
 
   it.each([0, 700])('บันทึกช้า %i ms แตะปุ่มเปิดกะรัว ๆ ไม่ไปโดนสินค้าที่ขึ้นมาแทน', async (delay) => {
-    await page.setViewportSize({ width: 360, height: 800 });
+    // สูงพอให้ตำแหน่งปุ่มเปิดกะตรงกับสินค้าในหน้าขาย
+    await page.setViewportSize({ width: 360, height: 900 });
     await openWithoutShift();
     // ถ่วงการบันทึกด้วย transaction อื่นที่จองตารางเดียวกันไว้
     await page.evaluate(async (ms) => {

@@ -21,6 +21,7 @@ import {
   type OpenTicket,
   type OrderedItem,
   orderedTotal,
+  saleTimeIso,
 } from '../sync/index.ts';
 import { amountText, optionsText } from './table-text.ts';
 import styles from './tables.module.css';
@@ -57,7 +58,7 @@ export function CancelDialog(props: CancelDialogProps) {
   const confirm = () => {
     if (!reason || totalSatang === null) return;
     const cancelled = item ? [{ ...item, remainingMilli: qtyMilli }] : ticket.items;
-    const operation = newTicketCancel(ticket.id, {
+    const operation = newTicketCancel(ticket.id, saleTimeIso(), {
       ...{ tableName, cancelledBy: sellerId, reason, totalSatang },
       isWholeTicket: item === null,
       items: cancelled

@@ -32,7 +32,7 @@ export {
   recordCashMovement,
 } from './cash-movements.ts';
 export { type ClosedBill, closeBill, readClosedBill } from './checkout.ts';
-export { isClockSlow, type OfflineState, readSyncStatus, type SyncStatus } from './contact.ts';
+export { type OfflineState, readSyncStatus, type SyncStatus } from './contact.ts';
 export type {
   Cart,
   CartChannel,
@@ -94,6 +94,14 @@ export {
   recordRefund,
 } from './refund.ts';
 export { refundReasonText, refundText } from './refund-text.ts';
+export {
+  confirmSaleTime,
+  isSaleTimeUnsure,
+  readTimeQuestion,
+  saleTime,
+  saleTimeIso,
+  watchSaleClock,
+} from './sale-clock.ts';
 export { holdSaleTab, type SaleTabHold, type SaleTabState } from './sale-tab.ts';
 export { openShift, readShift } from './shift.ts';
 export {
@@ -171,6 +179,7 @@ export {
 export { useBill, useBillLookup, useBills } from './use-bills.ts';
 export { useHeldBills } from './use-held-bills.ts';
 export { type LiveRead, useLiveRead } from './use-live-read.ts';
+export { useSaleTime, useSaleTimeUnsure } from './use-sale-clock.ts';
 export { useSaleTab } from './use-sale-tab.ts';
 export { useIsOrderOnly, useOpenShift, useShiftProblem } from './use-shift.ts';
 export { useMembership, useSyncStatus } from './use-sync-status.ts';

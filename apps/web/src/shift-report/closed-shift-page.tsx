@@ -1,6 +1,6 @@
 import type { PaymentAmount } from '@pos/core';
 import { Button, Card, formatBaht, formatQuantity } from '../platform/index.ts';
-import { type ClosedShift, type OwnerApproval, timeText } from '../sync/index.ts';
+import { type ClosedShift, type OwnerApproval, saleTimeIso, timeText } from '../sync/index.ts';
 import { CashLines, differenceOf, Line } from './cash-lines.tsx';
 import { REASON_LABELS } from './reason-names.ts';
 import styles from './shift.module.css';
@@ -40,7 +40,7 @@ type ClosedShiftPageProps = {
 export function ClosedShiftPage({ closed, isOrderOnly, onSell }: ClosedShiftPageProps) {
   const { opened, closing, report } = closed;
   const { sales, approvals, movements, refunds } = report;
-  const now = new Date().toISOString();
+  const now = saleTimeIso();
   const difference = differenceOf(closing);
   const by = (name: string | null) => (name ? ` โดย ${name}` : '');
   return (

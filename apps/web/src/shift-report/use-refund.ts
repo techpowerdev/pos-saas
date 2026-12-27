@@ -1,15 +1,9 @@
-import {
-  REFUND_CLOCK_SLACK_MS,
-  REFUND_METHOD_NAMES,
-  type RefundQuantity,
-  type ServerBill,
-} from '@pos/core';
+import { REFUND_METHOD_NAMES, type RefundQuantity, type ServerBill } from '@pos/core';
 import { useEffect, useRef, useState } from 'react';
 import type { AskOwner } from '../selling/index.ts';
 import {
   type BillDetail,
   type DeviceDatabase,
-  isClockSlow,
   LocalError,
   type LocalErrorCode,
   type LocalRefund,
@@ -18,6 +12,7 @@ import {
   readBill,
   readRefund,
   recordRefund,
+  saleTimeIso,
 } from '../sync/index.ts';
 import { refundTotal } from './refund-draft.ts';
 
@@ -29,7 +24,6 @@ const NOT_CHECKED = {
   missing: `${NOT_REFUNDED} เซิร์ฟเวอร์ไม่มีบิลนี้แล้ว ค้นเลขบิลใหม่อีกครั้ง`,
   failed: `${NOT_REFUNDED} บิลนี้ไม่อยู่ในเครื่อง ต้องต่อเน็ตเพื่อดูยอดล่าสุดก่อนคืน ลองอีกครั้ง`,
 };
-const SLOW_CLOCK = `${NOT_REFUNDED} นาฬิกาของเครื่องนี้ช้ากว่าเวลาจริง ตั้งเวลาเครื่องให้ถูกแล้วลองอีกครั้ง`;
 
 const codeOf = (error: unknown): LocalErrorCode =>
   error instanceof LocalError ? error.code : 'storage_failed';
@@ -155,13 +149,6 @@ export function useRefund(options: RefundOptions): RefundState {
         setError(NOT_CHECKED[lookup.name === 'failed' ? 'failed' : 'missing']);
         return undefined;
       }
-      // เวลาขายอาจผิดเองเพราะนาฬิกาเคยเร็ว จึงหยุดเฉพาะเมื่อนาฬิกาตอนนี้ช้าจริง
-      const serverTime = lookup.name === 'found' ? lookup.bill.serverTime : null;
-      const isBeforeSale = Date.now() < Date.parse(bill.soldAt) - REFUND_CLOCK_SLACK_MS;
-      if (isBeforeSale && (await isClockSlow(database, serverTime))) {
-        setError(SLOW_CLOCK);
-        return undefined;
-      }
       if (isFound) onServerBill(lookup.bill);
       // ถามไม่ได้ก็ยังใช้สิ่งที่เคยรู้ของบิลในเครื่อง
       const server = isFound ? lookup.bill : bill.server;
@@ -201,7 +188,7 @@ export function useRefund(options: RefundOptions): RefundState {
         documentId: crypto.randomUUID(),
         staffId: sellerId,
         approvedBy: approval.approvedBy,
-        refundedAt: new Date().toISOString(),
+        refundedAt: saleTimeIso(),
       });
     });
 

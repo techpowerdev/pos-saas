@@ -19,6 +19,14 @@ const timeFormat = new Intl.DateTimeFormat('th-TH', {
 });
 const count = (value: number) => value.toLocaleString('en');
 
+const DAY_MINUTES = 24 * 60;
+/** นาฬิกาที่ตั้งผิดเป็นปีอ่านเป็นนาทีไม่รู้เรื่อง */
+function durationText(ms: number): string {
+  const minutes = Math.round(ms / MINUTE_MS);
+  if (minutes >= DAY_MINUTES) return `${count(Math.round(minutes / DAY_MINUTES))} วัน`;
+  return minutes >= 120 ? `${count(Math.round(minutes / 60))} ชั่วโมง` : `${count(minutes)} นาที`;
+}
+
 /** บอกว่าเกิดอะไร และต้องทำอะไรต่อ */
 function attentionText(
   name: Attention,
@@ -29,7 +37,7 @@ function attentionText(
     case 'pending_too_long':
       return 'มีรายการค้างเกิน 24 ชั่วโมง ต่ออินเทอร์เน็ตแล้วกดลองส่งอีกครั้ง';
     case 'wrong_clock':
-      return `นาฬิกาเครื่องนี้${skew > 0 ? 'เร็ว' : 'ช้า'}ไป ${count(Math.round(Math.abs(skew) / MINUTE_MS))} นาที เปิดการตั้งเวลาอัตโนมัติในการตั้งค่าของเครื่อง ไม่งั้นเวลาในบิลจะผิด`;
+      return `นาฬิกาเครื่องนี้${skew > 0 ? 'เร็ว' : 'ช้า'}ไป ${durationText(Math.abs(skew))} แอปใช้เวลาจริงในบิลให้แล้ว ขายต่อได้เลย ว่างแล้วเปิดการตั้งเวลาอัตโนมัติในการตั้งค่าของเครื่อง`;
     case 'stuck':
       return `ระบบยังไม่รับ ${count(stuck + previous.stuck)} รายการ แอปลองส่งให้เองเรื่อย ๆ ถ้ายังไม่หายให้ติดต่อผู้ดูแลระบบ`;
     case 'previous_refused':

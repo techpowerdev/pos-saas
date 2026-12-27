@@ -13,13 +13,16 @@ import {
   LocalError,
   type OpenShift,
   openShift,
+  saleTimeIso,
   useMembership,
+  useSaleTime,
   useSyncStatus,
 } from '../sync/index.ts';
 import type { Seller } from './discount.ts';
 import { MembershipLock } from './membership-limit.tsx';
 import { OfflineLock } from './offline-limit.tsx';
 import styles from './sale.module.css';
+import { saleTimeText } from './time-text.ts';
 import { ignoreScan, useScanner } from './use-scanner.ts';
 
 /** ไม่เกิน 999,999 บาท */
@@ -47,6 +50,7 @@ export function OpenShiftPage(props: OpenShiftPageProps) {
   const [digits, setDigits] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const now = useSaleTime();
   const isBusy = useRef(false);
   const lastTap = useRef<MouseEvent | null>(null);
   const status = useSyncStatus(database);
@@ -61,7 +65,7 @@ export function OpenShiftPage(props: OpenShiftPageProps) {
     setIsSaving(true);
     setError(null);
     try {
-      const openedAt = new Date().toISOString();
+      const openedAt = saleTimeIso();
       const shift = await openShift(database, {
         openedBy: seller.id,
         openedAt,
@@ -100,11 +104,9 @@ export function OpenShiftPage(props: OpenShiftPageProps) {
         >
           <h1>เปิดกะ</h1>
           <p>นับเงินทอนในลิ้นชักตอนนี้แล้วใส่ยอด ถ้าไม่มีให้เปิดกะด้วยยอด 0</p>
-          {status !== null && status.clockSkewMs !== null && (
-            <Notice tone="error">
-              เวลาในเครื่องนี้ไม่ตรงกับเวลาจริง ตั้งเวลาให้ตรงก่อนเปิดกะ ไม่งั้นบิลในกะนี้อาจตรวจไม่ผ่าน
-            </Notice>
-          )}
+          <p className={styles.openTime}>
+            เวลาที่จะลงในบิล <strong>{saleTimeText(now)}</strong>
+          </p>
           <div className={styles.weight}>
             <span>เงินทอนตั้งต้น (บาท)</span>
             <output aria-label="เงินทอนตั้งต้น">{formatBaht(openingFloatSatang)}</output>

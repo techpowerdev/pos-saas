@@ -7,7 +7,8 @@ type DialogProps = {
   title: string;
   /** ใช้เมื่อข้างหลังมีปุ่มที่แตะแล้วเปลี่ยนยอดเงิน การแตะปุ่มปิดหน้าต่างซ้ำเร็ว ๆ จะไม่ไปโดน */
   guardBehind?: boolean;
-  onClose: () => void;
+  /** ไม่มีคือปิดเองไม่ได้ ต้องเลือกปุ่มข้างใน */
+  onClose?: () => void;
   children: ReactNode;
 };
 
@@ -38,17 +39,21 @@ export function Dialog({ title, guardBehind = false, onClose, children }: Dialog
       onCancel={(event) => {
         if (event.target !== event.currentTarget) return;
         event.preventDefault();
-        onClose();
+        onClose?.();
       }}
       onClose={(event) => {
         // Chrome ปิดเองได้ถ้ากด Esc ซ้ำ ส่วนการเปิดใหม่ใน StrictMode ทิ้ง event ไว้ทั้งที่ยังเปิดอยู่
-        if (event.target === event.currentTarget && !event.currentTarget.open) onClose();
+        if (event.target !== event.currentTarget || event.currentTarget.open) return;
+        if (onClose) onClose();
+        else event.currentTarget.showModal();
       }}
     >
       <div className={styles.body}>
         <header className={styles.header}>
           <h2 id={titleId}>{title}</h2>
-          <IconButton icon="close" label="ปิด" variant="plain" size="small" onClick={onClose} />
+          {onClose && (
+            <IconButton icon="close" label="ปิด" variant="plain" size="small" onClick={onClose} />
+          )}
         </header>
         {children}
       </div>
