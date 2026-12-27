@@ -2,13 +2,13 @@ import { serviceChargeLabel, type TicketClaim, tableLabel } from '@pos/core';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, formatBaht, Icon, ignoreRepeatTap, Notice, Snackbar } from '../platform/index.ts';
 import {
-  billTotal,
   type LiveRead,
   mergeOrdered,
   type OpenTables,
   type OpenTicket,
   onlyChosen,
   orderedTotal,
+  payableTotal,
   timeText,
   useTicketFreshness,
 } from '../sync/index.ts';
@@ -228,8 +228,9 @@ export function TablesBoard(props: TablesBoardProps) {
     const chosen = unchecked?.items
       ? onlyChosen(selected.items, unchecked.items)
       : unchecked && selected.items;
+    // แยกตามรายการล้างส่วนลดที่ใส่ไว้ทั้งโต๊ะ
     const total = unchecked
-      ? chosen && billTotal(mergeOrdered(chosen), serviceCharge)
+      ? chosen && payableTotal(chosen, unchecked.items ? null : selected.bill, serviceCharge)
       : totals.get(selected.id);
     const step = {
       tableName: selected.tableName,

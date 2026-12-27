@@ -1366,6 +1366,35 @@ describe('ค่าบริการ', () => {
     ]);
   }, 60_000);
 
+  it('จอเตือนตอนไม่มีเน็ตบอกยอดที่หักส่วนลดค้างไว้แล้ว ตรงกับหน้าคิดเงิน', async () => {
+    const [first] = await startTwo(Charged);
+    await first.order(5, 'ปลาเส้น', 'ปลาเส้น');
+    await first.askToPay(5, '20.00');
+    await first.button('รับเงิน 22.00').waitFor();
+    await first.pauseTaps();
+    await first.button(/^ส่วนลด/).click();
+    await first.dialog('ส่วนลดทั้งบิล').getByRole('button', { name: '5 %' }).click();
+    await first.button(/^ลด .* เหลือ 19.00/).click();
+    await first.button('รับเงิน 20.90').waitFor();
+    await first.pauseTaps();
+    await first.button('หน้าโต๊ะ').click();
+    await first.pauseTaps();
+    await first.setOnline(false);
+    await first.askToPay(5, '20.00');
+    await first.text('ยอด 20.90').waitFor();
+    await first.pauseTaps();
+    await first.button('ถามแล้ว คิดเงินต่อ').click();
+    await first.button('รับเงิน 20.90').waitFor();
+    await first.pauseTaps();
+    await first.button('หน้าโต๊ะ').click();
+    await first.pauseTaps();
+    // แยกตามรายการล้างส่วนลดของทั้งโต๊ะ
+    await first.startSplit(5);
+    await first.choose(5, 'ปลาเส้น');
+    await first.button('คิดเงินบิลนี้ 11.00').click();
+    await first.text('ยอด 11.00').waitFor();
+  }, 60_000);
+
   it('บันทึกไม่คิดไม่สำเร็จ ยอดไม่เปลี่ยน แล้วลองใหม่ได้', async () => {
     const first = await Station.start(1, 'ฝน', { ...Charged, registerCount: 1 });
     await first.order(5, 'ปลาเส้น');
