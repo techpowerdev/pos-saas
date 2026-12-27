@@ -254,6 +254,18 @@ describe('ส่งบิลเอง', () => {
     expect(await status()).toMatchObject({ pending: 0, stuck: 0 });
   });
 
+  it('เซิร์ฟเวอร์ให้รอเพราะส่งข้อมูลเต็มเพดาน บิลยังอยู่ครบ ขายต่อได้ และส่งเองเมื่อรับได้', async () => {
+    await pairWithShop();
+    api.refusePush = () => FakeApi.refuse(429, 'send_limit', 'ส่งข้อมูลมากเกินไป');
+    const sold = await sell(3);
+    expect(await syncNow()).toBe(false);
+    expect(await status()).toMatchObject({ pending: 3, stuck: 0, quarantined: 0 });
+    sold.push(...(await sell(1)));
+    api.refusePush = () => null;
+    await pendingBecomes(0);
+    expect([...api.received.keys()]).toEqual(sold);
+  });
+
   it('พื้นที่เต็มจนเขียนลงเครื่องไม่ได้เลย ยังส่งบิลค้างถึงเซิร์ฟเวอร์ครบ และจบเองเมื่อมีที่ว่าง', async () => {
     await pairWithShop();
     api.online = false;

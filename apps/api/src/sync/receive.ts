@@ -7,6 +7,7 @@ import { isTransient, toRejected } from './database-error.ts';
 import { type OperationHandler, type ReceivedOperation, Rejected, type Sender } from './handler.ts';
 import { createOrder } from './order-create.ts';
 import { createRefund } from './refund-create.ts';
+import { receivedBytes } from './send-limit.ts';
 import { closeShift } from './shift-close.ts';
 import { openShift } from './shift-open.ts';
 import { moveStock } from './stock-move.ts';
@@ -65,16 +66,16 @@ export async function receiveOperation(
 async function reserve(
   tx: ShopTransaction,
   { shopId, deviceId }: Sender,
-  { opId, seq, type, payloadHash }: ReceivedOperation,
+  { opId, seq, type, payload, payloadHash }: ReceivedOperation,
 ): Promise<{ revoked: boolean } | null> {
   const { rows } = await tx.query<{ revoked: boolean }>(
     `INSERT INTO pos.sync_ops
-       (shop_id, op_id, device_id, device_seq, op_type, payload_hash, status)
-     VALUES ($1, $2, $3, $4, $5, $6, 'applied')
+       (shop_id, op_id, device_id, device_seq, op_type, payload_hash, status, received_bytes)
+     VALUES ($1, $2, $3, $4, $5, $6, 'applied', $7)
      ON CONFLICT DO NOTHING
      RETURNING (SELECT d.revoked_at IS NOT NULL FROM pos.devices d
                 WHERE d.shop_id = $1 AND d.id = $3) AS revoked`,
-    [shopId, opId, deviceId, seq, type, payloadHash],
+    [shopId, opId, deviceId, seq, type, payloadHash, receivedBytes(toStoredPayload(payload))],
   );
   return rows[0] ?? null;
 }
@@ -144,11 +145,12 @@ async function repeated(
     const { error_code: errorCode } = earlier;
     return { opId, status: errorCode ? 'quarantined' : 'duplicate', errorCode };
   }
+  const stored = toStoredPayload(payload);
   await tx.query(
     `INSERT INTO pos.sync_conflicts
        (shop_id, id, device_id, op_id, device_seq, op_type, entity_id, occurred_at,
-        payload_hash, payload)
-     VALUES ($1, uuidv7(), $2, $3, $4, $5, $6, $7, $8, $9)
+        payload_hash, payload, received_bytes)
+     VALUES ($1, uuidv7(), $2, $3, $4, $5, $6, $7, $8, $9, $10)
      ON CONFLICT DO NOTHING`,
     [
       shopId,
@@ -159,7 +161,8 @@ async function repeated(
       entityId,
       toStoredTime(occurredAt),
       payloadHash,
-      toStoredPayload(payload),
+      stored,
+      receivedBytes(stored),
     ],
   );
   return { opId, status: 'quarantined', errorCode: 'operation_conflict' };
