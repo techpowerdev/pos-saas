@@ -1,7 +1,9 @@
 import { defineConfig } from 'vitest/config';
+import { SizeSequencer } from './scripts/lib/shards.ts';
 
 export default defineConfig({
   test: {
+    sequence: { sequencer: SizeSequencer },
     projects: [
       {
         test: {
