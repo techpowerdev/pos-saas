@@ -90,19 +90,39 @@ export function registerAccess(app: FastifyInstance, options: Options): void {
     const { access } = request.routeOptions.config;
     if (!access) return;
     request.identity = await identify(options, request, reply);
-    requireAccess(request.identity, access);
+    requireAccess(request.identity, access, shownShopOf(request));
   });
 }
 
-function requireAccess({ device, owner }: Identity, access: Access): void {
+/** ร้านที่จอแสดงอยู่ แอปรุ่นก่อน A9 ไม่ส่ง ใช้เทียบอย่างเดียว ไม่ใช้เป็นตัวตน */
+const shownShopOf = ({ headers }: FastifyRequest) => headers['x-shown-shop-id'];
+type ShownShop = ReturnType<typeof shownShopOf>;
+
+/** อีกแท็บเปลี่ยนไปเข้าร้านอื่นได้ เพราะทุกแท็บใช้คุกกี้เดียวกัน */
+function requireShownShop(shown: ShownShop, shopId: string | undefined): void {
+  if (shown === undefined || shown === shopId) return;
+  throw new AppError(
+    409,
+    'shop_changed',
+    'เบราว์เซอร์นี้เข้าใช้อีกร้านแล้ว รายการนี้ยังไม่ถูกบันทึก กรุณาเปิดแอปใหม่',
+  );
+}
+
+function requireAccess({ device, owner }: Identity, access: Access, shown: ShownShop): void {
   if (access === 'public') return;
   if (access === 'device' || access === 'device-any') {
-    if (device && (device.status === 'active' || access === 'device-any')) return;
+    if (device && (device.status === 'active' || access === 'device-any')) {
+      requireShownShop(shown, device.shopId);
+      return;
+    }
     throw device
       ? new AppError(401, 'device_revoked', 'เครื่องนี้ถูกถอดออกจากร้านแล้ว กรุณาติดต่อเจ้าของร้าน')
       : new AppError(401, 'device_required', 'เครื่องนี้ยังไม่ได้จับคู่กับร้าน');
   }
-  if (access === 'device-or-owner' && device?.status === 'active') return;
+  if (access === 'device-or-owner' && device?.status === 'active') {
+    requireShownShop(shown, device.shopId);
+    return;
+  }
   if (access === 'operator' && owner) {
     if (owner.operator && !owner.operator.stale) return;
     throw owner.operator
@@ -117,6 +137,7 @@ function requireAccess({ device, owner }: Identity, access: Access): void {
     if (device?.status !== 'active') return;
     throw new AppError(409, 'device_enrolled', 'เครื่องนี้เป็นเครื่องขายของร้านแล้ว');
   }
+  requireShownShop(shown, owner.shop?.shopId);
   if (!owner.shop) throw new AppError(409, 'shop_required', 'กรุณาสร้างร้านก่อน');
 }
 

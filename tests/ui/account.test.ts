@@ -478,6 +478,31 @@ describe.each([360, 1280])('จอกว้าง %i px', (width) => {
     expect(api.promptpay).toBeNull();
   });
 
+  it('อีกแท็บเปลี่ยนไปเข้าอีกร้าน แท็บนี้ไม่บันทึกและพาไปร้านที่เข้าใช้อยู่', async () => {
+    api.signInAs('otp');
+    await page.goto(web.origin);
+    await button('พร้อมเพย์').click();
+    await field('เบอร์มือถือหรือเลข 13 หลักที่ผูกพร้อมเพย์').fill('0812345678');
+    await button('แสดง QR ทดสอบ 1 บาท').click();
+    await field('ชื่อบัญชีที่ขึ้นในแอปธนาคาร').fill('บัญชีของร้านแรก');
+
+    const { owner } = api.me;
+    if (!owner) throw new Error('ต้องเข้าใช้แล้ว');
+    const secondShop = { id: '00000000-0000-4000-8000-000000000099', name: 'ร้านที่สอง' };
+    api.me.owner = { ...owner, shop: secondShop };
+    await button('ชื่อถูกต้อง เริ่มใช้').click();
+    await heading('เบราว์เซอร์นี้เข้าใช้อีกร้านแล้ว').waitFor();
+    await page.getByText('ยังไม่ถูกบันทึก').waitFor();
+    expect(api.promptpay).toBeNull();
+    await look('shop-changed');
+
+    await button('เปิดร้านที่เข้าใช้อยู่').click();
+    await page.getByText('ร้านที่สอง', { exact: true }).waitFor();
+    await button('พร้อมเพย์').click();
+    await field('เบอร์มือถือหรือเลข 13 หลักที่ผูกพร้อมเพย์').waitFor();
+    expect(await heading('เบราว์เซอร์นี้เข้าใช้อีกร้านแล้ว').count()).toBe(0);
+  });
+
   it('ดูประวัติ กรอง และดูต่อ', async () => {
     api.auditLogs = auditLogs();
     await openEnrolled();

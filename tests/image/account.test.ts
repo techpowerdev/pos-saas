@@ -1162,9 +1162,9 @@ describe('ใครเรียก API ไหนได้', () => {
   };
   // Fastify เพิ่ม HEAD ให้ทุก GET และใช้ตัวตรวจสิทธิ์เดียวกัน
   const routes = () => app.apiRoutes.filter((route) => route.method !== 'HEAD');
-  const call = (client: Client, key: string, target: Shop) => {
+  const call = (client: Client, key: string, target: Shop, headers?: Record<string, string>) => {
     const [url, payload] = requests[key]?.(target) ?? [''];
-    return client.copy().send(key.split(' ')[0] ?? '', url, payload);
+    return client.copy().send(key.split(' ')[0] ?? '', url, payload, headers);
   };
 
   it('ทุก API มีคำขอทดสอบ', () => {
@@ -1230,6 +1230,33 @@ describe('ใครเรียก API ไหนได้', () => {
     expect((await other.owner.get('/v1/staff')).status, 'อีกร้านยังใช้ได้').toBe(200);
   });
 
+  it('จอแสดงอีกร้านอยู่ ทุก API ของเจ้าของและเครื่องขายไม่ทำอะไร', async () => {
+    const shared = ['public', 'account', 'operator'];
+    const inShop = routes().filter((route) => !shared.includes(route.access));
+    expect(inShop.length).toBeGreaterThan(50);
+    const signedIn = await clients.pin.post('/v1/auth/pin', {
+      staffId: own.ownerId,
+      pin: ownerPin,
+    });
+    expect(signedIn.status).toBe(200);
+    const users = {
+      device: [clients.pin],
+      'device-any': [clients.pin],
+      'device-or-owner': [clients.pin, clients.otp],
+      owner: [clients.pin, clients.otp],
+      'owner-otp': [clients.otp],
+    };
+    for (const { method, url, access } of inShop) {
+      const key = `${method} ${url}`;
+      for (const client of users[access as keyof typeof users]) {
+        const reply = await call(client, key, own, { 'x-shown-shop-id': other.shopId });
+        expect([reply.status, reply.body.code], key).toEqual([409, 'shop_changed']);
+      }
+      const nobody = await call(clients.nobody, key, own, { 'x-shown-shop-id': own.shopId });
+      expect(nobody.status, `${key} รหัสร้านไม่ให้สิทธิ์ใด`).toBe(401);
+    }
+  });
+
   it('แต่ละตัวตนผ่านเฉพาะ API ที่ประกาศไว้', async () => {
     const allowed = {
       public: ['nobody', 'device', 'pin', 'otp', 'operator'],
@@ -1263,6 +1290,31 @@ describe('ใครเรียก API ไหนได้', () => {
       }
     }
   });
+});
+
+it('เบราว์เซอร์เปลี่ยนไปเข้าอีกร้าน แท็บของร้านเดิมบันทึกลงร้านใดไม่ได้', async () => {
+  const first = await openShop();
+  const second = await openShop();
+  const save = (client: Client, shownShopId?: string) =>
+    client.send(
+      'POST',
+      '/v1/products',
+      { id: randomUUID(), name: 'ชาเย็น', priceSatang: 4500 },
+      shownShopId === undefined ? {} : { 'x-shown-shop-id': shownShopId },
+    );
+  const products = (shopId: string) =>
+    admin('SELECT id FROM pos.products WHERE shop_id = $1', [shopId]);
+
+  // คุกกี้ของเบราว์เซอร์เป็นของร้านที่สองแล้ว
+  expect((await save(second.owner, first.shopId)).body.code).toBe('shop_changed');
+  expect([await products(first.shopId), await products(second.shopId)]).toEqual([[], []]);
+
+  expect((await save(second.owner, second.shopId)).status).toBe(201);
+  expect((await save(second.owner)).status, 'แอปรุ่นก่อนไม่แนบรหัสร้าน').toBe(201);
+
+  const newcomer = new Client(app);
+  await signIn(newcomer, newPhone());
+  expect((await save(newcomer, first.shopId)).body.code, 'เบอร์ที่ยังไม่มีร้าน').toBe('shop_changed');
 });
 
 describe('บทบาทฐานข้อมูลของบัญชี', () => {

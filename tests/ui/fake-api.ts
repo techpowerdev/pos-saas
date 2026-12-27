@@ -193,6 +193,7 @@ export class FakeApi {
     } else if (url.pathname.startsWith('/v1/tickets')) this.syncCalls.push(path);
     else if (path !== 'GET /v1/recoveries/current') this.calls.push(path);
     const { status = 200, json } =
+      this.shopMismatch(request.headers()['x-shown-shop-id'], url.pathname) ??
       this.overrides.get(path) ??
       (await this.handle({
         path,
@@ -207,6 +208,19 @@ export class FakeApi {
       return route.abort('connectionreset');
     }
     await route.fulfill({ status, json: body });
+  }
+
+  /** เทียบร้านบนจอกับร้านที่เข้าใช้ เหมือน `requireShownShop` ของเซิร์ฟเวอร์ */
+  private shopMismatch(shown: string | undefined, path: string): Reply | null {
+    // ชุดทดสอบที่ตอบ `/v1/me` แทนถือว่าเบราว์เซอร์เข้าใช้ร้านนั้นอยู่จริง
+    const replaced = this.overrides.get('GET /v1/me')?.json as Partial<Me> | undefined;
+    const { device, owner } = replaced?.owner ? { ...this.me, ...replaced } : this.me;
+    const isShared = /^\/v1\/(me|auth|recoveries|operator|legal|shops|devices\/enroll)(\/|$)/.test(
+      path,
+    );
+    const shopId = owner ? owner.shop?.id : device?.shopId;
+    if (shown === undefined || isShared || (!owner && !device) || shown === shopId) return null;
+    return FakeApi.refuse(409, 'shop_changed', 'เบราว์เซอร์นี้เข้าใช้อีกร้านแล้ว');
   }
 
   private async answerSync(route: Route, path: string, query: URLSearchParams): Promise<void> {
@@ -485,7 +499,8 @@ export class FakeApi {
     this.me.owner = {
       method,
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      shop: hasShop ? { id: id(90), name: this.shopName } : null,
+      // session บนเครื่องขายเป็นของร้านเดียวกับเครื่องเสมอ
+      shop: hasShop ? { id: this.me.device?.shopId ?? id(90), name: this.shopName } : null,
       operator: this.membership.isOperator && !this.me.device,
     };
   }
@@ -844,7 +859,8 @@ export class FakeApi {
             },
           };
         }
-        this.signInAs('otp', this.me.device !== null);
+        // ยืนยันเบอร์เดิมซ้ำยังได้ร้านเดิม
+        this.signInAs('otp', this.me.device !== null || Boolean(this.me.owner?.shop));
         return ok;
       case 'POST /v1/auth/phone-restore':
         this.phone = this.signInPhone;

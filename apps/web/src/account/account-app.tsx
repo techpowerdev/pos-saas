@@ -1,12 +1,12 @@
 import type { DeviceProfile } from '@pos/core';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CatalogStart } from '../catalog/index.ts';
 import { Button, Notice, useLeaveGuard } from '../platform/index.ts';
 import { SaleScreen, type Seller as SaleSeller } from '../selling/index.ts';
 import { BillsScreen, ShiftScreen } from '../shift-report/index.ts';
 import { removeLeftPractice, SyncPill, startSync, useIsOrderOnly } from '../sync/index.ts';
 import styles from './account.module.css';
-import { ApiError, api, canWorkLocally, messageOf } from './api.ts';
+import { ApiError, api, canWorkLocally, messageOf, setShownShop } from './api.ts';
 import { CatalogTab, type OwnerSignIn, StockTab } from './catalog-tab.tsx';
 import { CreateShopSteps } from './create-shop.tsx';
 import { DatabaseOpening } from './database-opening.tsx';
@@ -37,7 +37,7 @@ import { useShopSetup } from './use-shop-setup.ts';
 
 type OwnShop = { id: string; name: string };
 type View =
-  | { name: 'loading' | 'sign-in' | 'create-shop' | 'revoked' }
+  | { name: 'loading' | 'sign-in' | 'create-shop' | 'revoked' | 'shop-changed' }
   | { name: 'recovery'; on: 'phone' | 'revoked' }
   | { name: 'pair'; dataLost: boolean }
   | { name: 'choose-device'; usesFirstPin: boolean }
@@ -60,7 +60,7 @@ async function findView(justSignedIn: boolean): Promise<View> {
     const dataLost =
       device?.status === 'active' && device.deviceId !== (await deviceStore.deviceId());
     if (device?.status === 'active' && !dataLost) {
-      const profile = await api.device();
+      const profile = await api.device(device.shopId);
       await deviceStore.saveProfile(profile);
       return { name: 'device', profile };
     }
@@ -96,10 +96,20 @@ async function storedView(): Promise<View | null> {
   return profile && { name: 'device', profile };
 }
 
+function shopIdOf(view: View): string | null {
+  if (view.name === 'device') return view.profile.shop.id;
+  return view.name === 'owner' || view.name === 'operator' ? (view.shop?.id ?? null) : null;
+}
+
 const REFRESH_MS = 60_000;
 
 export function AccountApp() {
   const [view, setView] = useState<View>({ name: 'loading' });
+  const shownShopId = shopIdOf(view);
+  // ต้องรู้ก่อนที่หน้าข้างในจะเริ่มเรียกเซิร์ฟเวอร์ใน useEffect
+  useLayoutEffect(() => {
+    setShownShop(shownShopId, () => setView({ name: 'shop-changed' }));
+  }, [shownShopId]);
   const goPair = () => setView({ name: 'pair', dataLost: false });
   /** `restored` คือเพิ่งเอาเบอร์กลับหรือกู้ร้าน จึงเปิดหน้าเครื่องขายให้ตรวจก่อน */
   const load = useCallback(
@@ -158,6 +168,17 @@ export function AccountApp() {
         <Screen title="เปิดแอปไม่สำเร็จ" lead={view.message}>
           <Button variant="next" onClick={start}>
             ลองใหม่
+          </Button>
+        </Screen>
+      );
+    case 'shop-changed':
+      return (
+        <Screen
+          title="เบราว์เซอร์นี้เข้าใช้อีกร้านแล้ว"
+          lead="อีกแท็บเปลี่ยนไปเข้าร้านอื่น ค่าที่กรอกค้างไว้ในแท็บนี้ยังไม่ถูกบันทึก ถ้าจะแก้ร้านเดิม ให้ออกจากระบบแล้วเข้าด้วยเบอร์ของร้านนั้น"
+        >
+          <Button variant="next" onClick={start}>
+            เปิดร้านที่เข้าใช้อยู่
           </Button>
         </Screen>
       );

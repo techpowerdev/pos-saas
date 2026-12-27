@@ -77,11 +77,17 @@ export class Client {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: คำตอบต่างกันทุก API และชุดทดสอบตรวจค่าเอง
-  async send<T = any>(method: string, url: string, payload?: object): Promise<Reply<T>> {
+  async send<T = any>(
+    method: string,
+    url: string,
+    payload?: object,
+    headers: Record<string, string> = {},
+  ): Promise<Reply<T>> {
     const response = await this.app.inject({
       method: method as 'GET',
       url,
       headers: {
+        ...headers,
         origin: this.origin,
         'x-forwarded-for': this.ip,
         cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; '),
