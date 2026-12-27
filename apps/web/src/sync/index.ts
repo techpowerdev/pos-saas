@@ -72,6 +72,7 @@ export {
 } from './held-bills.ts';
 export { LocalError, type LocalErrorCode } from './local-error.ts';
 export type { DeviceMembership } from './membership.ts';
+export { OFFLINE_LIMIT_DAYS } from './offline-days.ts';
 export { countPending, readPending, recordOperations } from './operations.ts';
 export { buildOrder, type Checkout } from './order.ts';
 export {

@@ -1,15 +1,18 @@
 import type { SyncRecord } from './database.ts';
 
-const DAY_MS = 86_400_000;
-const WARNING_DAYS = 11;
-const BLOCKED_DAYS = 14;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const WARNING_DAYS = 1;
+/** ไม่ได้ติดต่อเซิร์ฟเวอร์ครบเท่านี้แล้วเปิดบิลใหม่ไม่ได้ */
+export const OFFLINE_LIMIT_DAYS = 2;
 
 export type OfflineState = {
   /** `warning` คือใกล้ครบ และ `blocked` คือเปิดบิลใหม่ไม่ได้จนกว่าจะต่อเน็ต */
   level: 'ok' | 'warning' | 'blocked';
   /** จำนวนวันเต็มที่ไม่ได้ติดต่อเซิร์ฟเวอร์ */
   days: number;
-  daysLeft: number;
+  /** ปัดขึ้น จึงเป็นศูนย์เมื่อครบกำหนดแล้วเท่านั้น */
+  hoursLeft: number;
 };
 
 type Elapsed = Pick<SyncRecord, 'offlineMs' | 'seenAt'>;
@@ -29,9 +32,11 @@ export const serverMs = (
   record.serverMs === undefined ? undefined : record.serverMs + sinceSeen(record, now);
 
 export function offlineState(record: Elapsed, now: number): OfflineState {
-  const days = Math.floor(offlineMs(record, now) / DAY_MS);
+  const elapsedMs = offlineMs(record, now);
+  const days = Math.floor(elapsedMs / DAY_MS);
+  const leftMs = OFFLINE_LIMIT_DAYS * DAY_MS - elapsedMs;
   let level: OfflineState['level'] = 'ok';
-  if (days >= BLOCKED_DAYS) level = 'blocked';
+  if (days >= OFFLINE_LIMIT_DAYS) level = 'blocked';
   else if (days >= WARNING_DAYS) level = 'warning';
-  return { level, days, daysLeft: Math.max(0, BLOCKED_DAYS - days) };
+  return { level, days, hoursLeft: Math.max(0, Math.ceil(leftMs / HOUR_MS)) };
 }

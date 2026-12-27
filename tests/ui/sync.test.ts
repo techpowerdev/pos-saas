@@ -625,13 +625,13 @@ describe('เปิดกะ', () => {
     await button(/โซดา/).waitFor();
   });
 
-  it('ไม่ได้ต่อเน็ตครบ 14 วัน บอกให้ต่อเน็ตก่อน แต่มีบิลค้างเปิดกะเพื่อขายบิลนั้นต่อได้', async () => {
+  it('ไม่ได้ต่อเน็ตครบ 2 วัน บอกให้ต่อเน็ตก่อน แต่มีบิลค้างเปิดกะเพื่อขายบิลนั้นต่อได้', async () => {
     await pair();
     await useShop({ hasShift: false });
     expect(await syncNow()).toBe(true);
     api.online = false;
     await run(`const record = await database.readState('sync');
-      await database.writeState('sync', { ...record, offlineMs: ${15 * DAY_MS} });`);
+      await database.writeState('sync', { ...record, offlineMs: ${2 * DAY_MS} });`);
     await enter();
     await heading('ต่อเน็ตก่อนเปิดบิลใหม่').waitFor();
     await run(`const soda = (await sync.readCatalog(database)).products
@@ -660,47 +660,62 @@ describe('ไม่ต่อเน็ตนาน', () => {
     await enter();
   }
 
-  it.each([360, 1280])('จอ %i px เตือนวันที่ 11 ล็อกวันที่ 14 และต่อเน็ตแล้วขายต่อได้ทันที', async (width) => {
-    await page.setViewportSize({ width, height: 800 });
-    await openShop();
-    await button(/โซดา/).waitFor();
-    await sell(3);
-    await lastContact(11);
-    await page.getByText('ไม่ได้ต่อเน็ตมา 11 วัน').waitFor();
-    await page.getByText('เหลืออีก 3 วัน').waitFor();
-    await page.getByText('มี 3 รายการรอส่ง').waitFor();
-    await expectAccessible(page);
-    await page.screenshot({ path: `test-results/ui/offline-${width}-warning.png` });
-    await button(/โซดา/).click();
+  it.each([360, 1280])(
+    'จอ %i px เตือนเมื่อครบ 1 วัน ล็อกเมื่อครบ 2 วัน และต่อเน็ตแล้วขายต่อได้ทันที',
+    async (width) => {
+      await page.setViewportSize({ width, height: 800 });
+      await openShop();
+      await button(/โซดา/).waitFor();
+      await sell(3);
+      await lastContact(1.5);
+      await page.getByText('ไม่ได้ต่อเน็ตมา 1 วัน').waitFor();
+      await page.getByText('เหลืออีก 12 ชั่วโมง').waitFor();
+      await page.getByText('มี 3 รายการรอส่ง').waitFor();
+      await expectAccessible(page);
+      await page.screenshot({ path: `test-results/ui/offline-${width}-warning.png` });
+      await button(/โซดา/).click();
 
-    // บิลที่ทำค้างยังปิดได้
-    await lastContact(15);
-    await page.getByText('ปิดบิลนี้ได้ แต่เปิดบิลใหม่ไม่ได้').waitFor();
-    if (width < 960) await button(/^ดูบิล/).click();
-    await page.waitForTimeout(550);
-    await button(/^รับเงิน/).click();
-    await button('พอดี').click();
-    await button('ปิดบิล').click();
-    await page.getByRole('heading', { name: 'ปิดบิลแล้ว' }).waitFor();
-    await button('ขายบิลต่อไป').click();
+      // บิลที่ทำค้างยังปิดได้
+      await lastContact(2);
+      await page.getByText('ปิดบิลนี้ได้ แต่เปิดบิลใหม่ไม่ได้').waitFor();
+      if (width < 960) await button(/^ดูบิล/).click();
+      await page.waitForTimeout(550);
+      await button(/^รับเงิน/).click();
+      await button('พอดี').click();
+      await button('ปิดบิล').click();
+      await page.getByRole('heading', { name: 'ปิดบิลแล้ว' }).waitFor();
+      await button('ขายบิลต่อไป').click();
+      await heading('ต่อเน็ตก่อนเปิดบิลใหม่').waitFor();
+      await reopen();
+      await enter();
+      await heading('ต่อเน็ตก่อนเปิดบิลใหม่').waitFor();
+      await page.getByText('มี 4 รายการรอส่ง').waitFor();
+      await page.keyboard.type('8850000000013');
+      await page.keyboard.press('Enter');
+      await page.getByText('เปิดฮอตสปอตในมือถือที่มีเน็ต').waitFor();
+      await expectAccessible(page);
+      await page.screenshot({ path: `test-results/ui/offline-${width}-lock.png` });
+      await button('ลองเชื่อมต่ออีกครั้ง').click();
+      await page.getByText('ยังต่อเซิร์ฟเวอร์ไม่ได้').waitFor();
+
+      api.online = true;
+      await button('ลองเชื่อมต่ออีกครั้ง').click();
+      await button(/โซดา/).waitFor();
+      expect(await run('return (await sync.readCart(database)).lines;')).toEqual([]);
+      await pendingBecomes(0);
+      expect(api.received.size).toBe(4);
+    },
+  );
+
+  it('ปิดร้าน 3 วันแล้วเปิดเครื่องตอนมีเน็ต ขายได้เลยโดยไม่ต้องกดต่อเน็ต', async () => {
+    await openShop();
+    await lastContact(3);
     await heading('ต่อเน็ตก่อนเปิดบิลใหม่').waitFor();
+    api.online = true;
     await reopen();
     await enter();
-    await heading('ต่อเน็ตก่อนเปิดบิลใหม่').waitFor();
-    await page.getByText('มี 4 รายการรอส่ง').waitFor();
-    await page.keyboard.type('8850000000013');
-    await page.keyboard.press('Enter');
-    await expectAccessible(page);
-    await page.screenshot({ path: `test-results/ui/offline-${width}-lock.png` });
-    await button('ลองเชื่อมต่ออีกครั้ง').click();
-    await page.getByText('ยังต่อเซิร์ฟเวอร์ไม่ได้').waitFor();
-
-    api.online = true;
-    await button('ลองเชื่อมต่ออีกครั้ง').click();
     await button(/โซดา/).waitFor();
-    expect(await run('return (await sync.readCart(database)).lines;')).toEqual([]);
-    await pendingBecomes(0);
-    expect(api.received.size).toBe(4);
+    expect((await status()).offline.level).toBe('ok');
   });
 
   it('หมุนนาฬิกาย้อนแล้วยังล็อก', async () => {
@@ -708,7 +723,7 @@ describe('ไม่ต่อเน็ตนาน', () => {
     await run(`const record = await database.readState('sync');
       const now = Date.now();
       await database.writeState('sync',
-        { ...record, offlineMs: ${14 * DAY_MS}, seenAt: now + ${DAY_MS} });`);
+        { ...record, offlineMs: ${2 * DAY_MS}, seenAt: now + ${DAY_MS} });`);
     await heading('ต่อเน็ตก่อนเปิดบิลใหม่').waitFor();
     // งานใหม่ที่เวลาย้อนหลังต้องไม่ลดเวลาที่เคยเห็น
     await sell();

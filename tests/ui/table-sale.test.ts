@@ -504,11 +504,11 @@ it('เจ้าของเลิกใช้โต๊ะที่มีลู�
   expect(await orders()).toMatchObject([{ table: { name: '5' } }]);
 });
 
-it('ไม่ต่อเน็ตครบ 14 วัน โต๊ะเดิมสั่งเพิ่มและคิดเงินได้ แต่เปิดโต๊ะใหม่ไม่ได้', async () => {
+it('ไม่ต่อเน็ตครบ 2 วัน โต๊ะเดิมสั่งเพิ่มและคิดเงินได้ แต่เปิดโต๊ะใหม่ไม่ได้', async () => {
   await openTables();
   await order(5, 'โซดา');
   await setOnline(false);
-  await page.clock.install({ time: Date.now() + 15 * DAY_MS });
+  await page.clock.install({ time: Date.now() + 2 * DAY_MS });
   await setOnline(true);
   api.overrides.set('GET /v1/sync/pull', FakeApi.refuse(500, 'internal', ''));
   await page.reload();

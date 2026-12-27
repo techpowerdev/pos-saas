@@ -637,13 +637,13 @@ it('อีกแท็บขายแทนแล้ว เห็นบิลท
   await page.getByRole('heading', { name: 'แอปเปิดอยู่ในอีกแท็บ' }).waitFor();
 });
 
-it.each([360, 1280])('จอ %i px ครบ 14 วันยังเรียกบิลที่พักมาขายต่อได้', async (width) => {
+it.each([360, 1280])('จอ %i px ครบ 2 วันยังเรียกบิลที่พักมาขายต่อได้', async (width) => {
   await page.setViewportSize({ width, height: 800 });
   await openSale();
   await seed([31]);
   await setOnline(false);
   await run(`const record = await database.readState('sync');
-    await database.writeState('sync', { ...record, offlineMs: ${14 * DAY_MS} });`);
+    await database.writeState('sync', { ...record, offlineMs: ${2 * DAY_MS} });`);
   await page.getByRole('heading', { name: 'ต่อเน็ตก่อนเปิดบิลใหม่' }).waitFor();
   await expectAccessible(page);
   await page.screenshot({ path: `test-results/ui/held-lock-${width}.png` });
