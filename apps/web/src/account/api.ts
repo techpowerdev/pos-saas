@@ -84,14 +84,26 @@ const done: Schema<void> = { parse: () => undefined };
 /** 5xx ที่ API ตั้งใจตอบ นอกนั้นคือเซิร์ฟเวอร์หรือฐานข้อมูลใช้งานไม่ได้ เครื่องต้องทำงานเองต่อได้ */
 const EXPECTED_5XX = ['sms_failed', 'try_again', 'shop_busy'];
 
+/** ร้านที่จอของแท็บนี้แสดงอยู่ คุกกี้ใช้ร่วมกันทุกแท็บ จึงอาจเป็นของร้านอื่นไปแล้ว (A9) */
+let shownShopId: string | null = null;
+let onShopChanged = () => {};
+
+/** บอกว่าจอแสดงร้านไหน `null` คือยังไม่ได้อยู่ในร้าน */
+export function setShownShop(shopId: string | null, onChanged: () => void): void {
+  shownShopId = shopId;
+  onShopChanged = onChanged;
+}
+
 async function send<T>(
   schema: Schema<T>,
   method: string,
   url: string,
   body?: object,
   timeoutMs = 15_000,
+  shopId = shownShopId,
 ): Promise<T> {
-  const response = await fetchJson(method, url, { body, timeoutMs }).catch(() => {
+  const headers = shopId === null ? undefined : { 'x-shown-shop-id': shopId };
+  const response = await fetchJson(method, url, { body, timeoutMs, headers }).catch(() => {
     throw offline();
   });
   const { result } = response;
@@ -100,6 +112,8 @@ async function send<T>(
   if (response.status >= 500 && !EXPECTED_5XX.includes(code ?? '')) throw offline();
   // บันทึกไม่ได้ก็ยังต้องบอกว่าเครื่องถูกถอด
   if (code === 'device_revoked') await deviceStore.markRevoked().catch(() => {});
+  // จออาจเปลี่ยนร้านไปแล้วระหว่างรอคำตอบ
+  if (code === 'shop_changed' && shopId === shownShopId) onShopChanged();
   throw new ApiError(code ?? 'unknown', message ?? messageOf(null));
 }
 
@@ -115,9 +129,9 @@ const logout = () => {
 };
 
 /** ล็อกหน้าจอตอนไม่มีเน็ตแล้ว สิทธิ์เจ้าของต้องจบก่อนคำขออื่นเมื่อเน็ตกลับมา */
-const call: typeof send = async (schema, method, url, body, timeoutMs) => {
+const call: typeof send = async (schema, method, url, body, timeoutMs, shopId) => {
   if (deviceStore.ownerMustEnd()) await logout();
-  return send(schema, method, url, body, timeoutMs);
+  return send(schema, method, url, body, timeoutMs, shopId);
 };
 
 export const api = {
@@ -175,7 +189,9 @@ export const api = {
   },
   legal: () => call(legalStatusSchema, 'GET', '/v1/legal'),
   createShop: (shop: CreateShop) => call(done, 'POST', '/v1/shops', shop),
-  device: () => call(deviceProfileSchema, 'GET', '/v1/device'),
+  /** `shopId` คือร้านที่จะแสดงต่อจากนี้ ถ้าไม่ใส่คือร้านที่จอแสดงอยู่ */
+  device: (shopId?: string) =>
+    call(deviceProfileSchema, 'GET', '/v1/device', undefined, undefined, shopId),
   async enroll(target: { code: string } | { registerId: string }) {
     await deviceStore.requireReady();
     const body = { ...target, label: deviceLabel() };
