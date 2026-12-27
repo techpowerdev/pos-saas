@@ -6,6 +6,7 @@ export {
   type PaymentTotals,
   paymentTotals,
   receivePayment,
+  shareEqually,
 } from './payment.ts';
 export { MAX_PROMPTPAY_SATANG, promptpayPayload } from './promptpay.ts';
 export { formatQueueNo, usesQueue } from './queue.ts';

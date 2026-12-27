@@ -143,7 +143,9 @@ export class FakeTickets {
     } else {
       // บางชุดทดสอบส่งบิลย่อที่มีไม่ครบทุกช่อง
       const { ticketItems = [] } = (payload ?? {}) as Partial<OrderCreate>;
-      for (const row of ticketItems) this.settlements.push({ orderId: entityId, ...row, rev });
+      for (const { itemId, qtyMilli } of ticketItems) {
+        this.settlements.push({ orderId: entityId, itemId, qtyMilli, rev });
+      }
       changed = ticketItems.flatMap(({ itemId }) => this.items.get(itemId)?.ticketId ?? []);
     }
     for (const root of new Set(changed.map((id) => this.rootOf(id)))) {

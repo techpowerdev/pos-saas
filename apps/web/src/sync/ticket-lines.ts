@@ -1,5 +1,5 @@
 import { calculateBill, MoneyError, type TicketItemAmounts, unpaidMilli } from '@pos/core';
-import type { CartLine, TicketCancel, TicketItem, TicketSettlement } from './database.ts';
+import type { Cart, CartLine, TicketCancel, TicketItem, TicketSettlement } from './database.ts';
 
 /** รายการที่สั่งแล้ว และจำนวนที่ยังไม่จ่าย */
 export type OrderedItem = TicketItem &
@@ -83,6 +83,88 @@ export function orderedTotal(lines: readonly CartLine[]): number | null {
   if (lines.length === 0) return 0;
   try {
     return calculateBill({ lines, vatRateBp: null }).totalSatang;
+  } catch (error) {
+    if (error instanceof MoneyError) return null;
+    throw error;
+  }
+}
+
+/** รายการที่บิลหนึ่งคิดเงิน และจำนวนของแต่ละรายการ */
+export type ChosenItem = { itemId: string; qtyMilli: number };
+
+/** เฉพาะรายการที่เลือก `null` คือมีรายการที่ถูกจ่ายหรือยกเลิกไปแล้ว */
+export function onlyChosen(
+  items: readonly OrderedItem[],
+  chosen: readonly ChosenItem[],
+): OrderedItem[] | null {
+  const wanted = new Map(chosen.map(({ itemId, qtyMilli }) => [itemId, qtyMilli]));
+  const found = items.flatMap((item) => {
+    const qtyMilli = wanted.get(item.id);
+    return qtyMilli !== undefined && qtyMilli <= item.remainingMilli
+      ? { ...item, remainingMilli: qtyMilli }
+      : [];
+  });
+  return found.length === chosen.length ? found : null;
+}
+
+/** แถวที่เลือกแยกบิลได้ */
+export type SplitRow<Item extends OrderedItem = OrderedItem> = {
+  /** คงเดิมแม้เครื่องอื่นสั่งเพิ่มหรือยกเลิก */
+  key: string;
+  /** จำนวนคือที่ยังไม่จ่าย */
+  line: CartLine;
+  items: Item[];
+};
+export type SplitGroup<Item extends OrderedItem = OrderedItem> = {
+  /** โต๊ะที่สั่ง `null` คือไม่รู้ เพราะสั่งจากแอปรุ่นก่อน */
+  tableName: string | null;
+  rows: SplitRow<Item>[];
+};
+
+/** แถวให้เลือก แยกตามโต๊ะที่สั่ง ลูกค้าของแต่ละโต๊ะที่รวมกันจึงเลือกคนละบิลได้ */
+export function splitGroups<Item extends OrderedItem>(items: readonly Item[]): SplitGroup<Item>[] {
+  const groups = new Map<string | null, Map<string, SplitRow<Item>>>();
+  for (const item of items) {
+    if (item.remainingMilli <= 0) continue;
+    const tableName = item.tableName ?? null;
+    const rows = groups.get(tableName) ?? new Map<string, SplitRow<Item>>();
+    groups.set(tableName, rows);
+    // ของที่ชั่งแบ่งไม่ได้และไม่รวมแถว
+    const kind = item.line.sellBy === 'piece' ? keyOf(item.line) : item.id;
+    const key = JSON.stringify([tableName, kind]);
+    const row = rows.get(key) ?? { key, line: { ...item.line, qtyMilli: 0 }, items: [] };
+    row.line = { ...row.line, qtyMilli: row.line.qtyMilli + item.remainingMilli };
+    row.items.push(item);
+    rows.set(key, row);
+  }
+  return [...groups].map(([tableName, rows]) => ({ tableName, rows: [...rows.values()] }));
+}
+
+/** รายการจริงของจำนวนที่เลือก ชิ้นที่เหมือนกันคิดเงินจากรอบเก่าก่อน */
+export function chooseItems(
+  groups: readonly SplitGroup[],
+  wanted: Readonly<Record<string, number>>,
+): ChosenItem[] {
+  const chosen: ChosenItem[] = [];
+  for (const { key, items } of groups.flatMap(({ rows }) => rows)) {
+    let left = wanted[key] ?? 0;
+    for (const { id, remainingMilli } of items) {
+      const qtyMilli = Math.min(left, remainingMilli);
+      if (qtyMilli > 0) chosen.push({ itemId: id, qtyMilli });
+      left -= qtyMilli;
+    }
+  }
+  return chosen;
+}
+
+/** ยอดที่จะเก็บเมื่อคิดเงินทั้งโต๊ะ รวมส่วนลดที่ใส่ค้างไว้ถ้ายังใช้ได้ */
+export function payableTotal(items: readonly OrderedItem[], bill: Cart | null): number | null {
+  const lines = mergeOrdered(items);
+  if (!bill || lines.length === 0 || !isSameOrder(lines, bill.lines)) return orderedTotal(lines);
+  try {
+    const { discount } = bill;
+    const input = { lines: bill.lines, vatRateBp: null, ...(discount && { discount }) };
+    return calculateBill(input).totalSatang;
   } catch (error) {
     if (error instanceof MoneyError) return null;
     throw error;

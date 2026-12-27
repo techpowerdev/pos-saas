@@ -1,6 +1,11 @@
 import { type TicketClaim, tableLabel } from '@pos/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type CancelRequest, type MoveRequest, TablesBoard } from '../restaurant/index.ts';
+import {
+  type CancelRequest,
+  type MoveRequest,
+  type PayPlan,
+  TablesBoard,
+} from '../restaurant/index.ts';
 import {
   type Cart,
   type CartPayment,
@@ -31,7 +36,7 @@ import { SalePage, type SalePageProps } from './sale-page.tsx';
 import { useBillSwitch } from './use-bill-switch.ts';
 import { loadCart, settleCart } from './use-saved-cart.ts';
 
-type SaleFloorProps = Omit<SalePageProps, 'table' | 'isNewTable' | 'onTables'> & {
+type SaleFloorProps = Omit<SalePageProps, 'table' | 'isNewTable' | 'onTables' | 'people'> & {
   savedTable: CartTable | null;
   hasTables: boolean;
   /** เครื่องนี้สั่งและยกเลิกได้ แต่ไม่มีหน้ารับเงิน */
@@ -48,8 +53,12 @@ type Selling = {
   isNewTable: boolean;
   /** สั่งเพิ่มแล้วส่วนลดที่ใส่ไว้จะหาย ต้องบอกคนขาย */
   hadDiscount: boolean;
+  /** จำนวนคนที่หารเท่ากัน */
+  people: number | null;
 };
-type Place = Selling | { name: 'tables'; message: string | null };
+type OpenedTable = { ticketId: string; tableName: string };
+/** `splitting` คือโต๊ะที่เพิ่งคิดเงินไปบางส่วน และจะแยกบิลคนต่อไป */
+type Place = Selling | { name: 'tables'; message: string | null; splitting: OpenedTable | null };
 
 const DISCOUNT_CLEARED = 'ส่วนลดที่ใส่ไว้ถูกล้าง ให้ใส่ใหม่ตอนคิดเงิน';
 
@@ -62,10 +71,11 @@ export function SaleFloor(props: SaleFloorProps) {
   const [place, setPlace] = useState<Place>(() =>
     // บิลหน้าร้านที่ทำค้างต้องเห็นก่อน เว้นแต่เครื่องนี้รับเงินไม่ได้
     hasTables && !savedTable && (isOrderOnly || savedCart.lines.length === 0)
-      ? { name: 'tables', message: null }
+      ? { name: 'tables', message: null, splitting: null }
       : {
           ...{ name: 'sale', visit: 0, cart: savedCart, payments: savedPayments },
           ...{ table: savedTable, isNewTable: false, hadDiscount: false },
+          people: null,
         },
   );
 
@@ -75,11 +85,12 @@ export function SaleFloor(props: SaleFloorProps) {
         {...sale}
         isOrderOnly={isOrderOnly}
         message={place.message}
+        splitting={place.splitting}
         onSell={(next) => setPlace({ name: 'sale', visit: Date.now(), ...next })}
       />
     );
   }
-  const { visit, cart, payments, table, isNewTable, hadDiscount } = place;
+  const { visit, cart, payments, table, isNewTable, hadDiscount, people } = place;
   return (
     <SalePage
       key={visit}
@@ -88,12 +99,14 @@ export function SaleFloor(props: SaleFloorProps) {
       savedPayments={payments}
       table={table}
       isNewTable={isNewTable}
+      people={people}
       onTables={
         hasTables || table
-          ? (message) =>
+          ? (message, splitting = null) =>
               setPlace({
                 name: 'tables',
                 message: message && hadDiscount ? `${message} ${DISCOUNT_CLEARED}` : message,
+                splitting,
               })
           : null
       }
@@ -106,6 +119,7 @@ type TablesProps = Omit<
   'savedTable' | 'hasTables' | 'savedCart' | 'savedPayments'
 > & {
   message: string | null;
+  splitting: OpenedTable | null;
   onSell: (next: Omit<Selling, 'name' | 'visit'>) => void;
 };
 
@@ -116,9 +130,9 @@ function Tables(props: TablesProps) {
   useWatchedTickets(true);
   const [message, setMessage] = useState(props.message);
   /** โต๊ะที่เปิดดูอยู่ ชื่อใช้บอกเมื่อเครื่องอื่นทำให้โต๊ะว่าง */
-  const [selected, setSelected] = useState<{ ticketId: string; tableName: string } | null>(null);
+  const [selected, setSelected] = useState<OpenedTable | null>(props.splitting);
   const [isClaiming, setIsClaiming] = useState(false);
-  const [isUnchecked, setIsUnchecked] = useState(false);
+  const [unchecked, setUnchecked] = useState<PayPlan | null>(null);
   const [hasFailed, setHasFailed] = useState(false);
   const billSwitch = useBillSwitch(database, onTabReplaced);
   const status = useSyncStatus(database);
@@ -141,7 +155,7 @@ function Tables(props: TablesProps) {
     if (isRunning) return;
     if (!selected || !tickets || tickets.some(({ ids }) => ids.includes(selected.ticketId))) return;
     setSelected(null);
-    setIsUnchecked(false);
+    setUnchecked(null);
     setMessage((now) => now ?? `${tableLabel(selected.tableName)} คิดเงินหรือยกเลิกที่เครื่องอื่นแล้ว`);
   }, [selected, tickets, isRunning]);
 
@@ -149,7 +163,7 @@ function Tables(props: TablesProps) {
     try {
       const cart = await loadCart(database);
       const payments = await readPayments(database);
-      onSell({ cart, payments, table: null, isNewTable: false, hadDiscount: false });
+      onSell({ cart, payments, table: null, isNewTable: false, hadDiscount: false, people: null });
     } catch {
       setHasFailed(true);
     }
@@ -159,6 +173,7 @@ function Tables(props: TablesProps) {
     table: { id: string; name: string },
     ticket: OpenTicket | null,
     mode: CartTable['mode'],
+    { items, people }: PayPlan = { items: null, people: null },
   ) => {
     const now = new Date().toISOString();
     const wanted: CartTable = {
@@ -168,6 +183,7 @@ function Tables(props: TablesProps) {
       openedBy: ticket?.openedBy ?? seller.id,
       openedAt: ticket?.openedAt ?? now,
       mode,
+      ...(items && { isSplit: true, items }),
     };
     const hold = { id: crypto.randomUUID(), heldAt: now };
     let current = EMPTY_CART;
@@ -184,7 +200,7 @@ function Tables(props: TablesProps) {
       },
       onDone: ({ cart, table }) =>
         onSell({
-          ...{ cart, table, payments: [], isNewTable: ticket === null },
+          ...{ cart, table, payments: [], isNewTable: ticket === null, people },
           hadDiscount: mode === 'order' && ticket !== null && hasDiscount(ticket),
         }),
     });
@@ -195,6 +211,7 @@ function Tables(props: TablesProps) {
     table: { id: string; name: string },
     ticket: OpenTicket,
     takeOver: TicketClaim | null,
+    plan: PayPlan,
   ) => {
     if (isClaiming || billSwitch.isRunningNow()) return;
     // นับเครื่องรับออเดอร์ด้วย เพราะอาจสั่งเพิ่มไปแล้ว หรือยังรับเงินได้จนปิดกะ
@@ -210,8 +227,8 @@ function Tables(props: TablesProps) {
         // ไปหน้าอื่นแล้ว การจองที่ได้มาถูกเลิกเองในรอบถัดไป
         if (!isShown.current) return;
         if (outcome.name === 'claimed' || (outcome.name === 'unanswered' && isAlone)) {
-          await open(table, ticket, 'pay');
-        } else if (outcome.name === 'unanswered') setIsUnchecked(true);
+          await open(table, ticket, 'pay', plan);
+        } else if (outcome.name === 'unanswered') setUnchecked(plan);
       });
     } finally {
       setIsClaiming(false);
@@ -269,19 +286,20 @@ function Tables(props: TablesProps) {
         isOrderOnly={props.isOrderOnly}
         isBusy={billSwitch.isRunning || isClaiming}
         isClaiming={isClaiming}
-        isUnchecked={isUnchecked}
+        unchecked={unchecked}
+        startsWithSplit={props.splitting !== null}
         sellerId={seller.id}
         message={message}
         ticketId={selected?.ticketId ?? null}
         onSelect={(ticket) => {
           setMessage(null);
-          setIsUnchecked(false);
+          setUnchecked(null);
           setSelected(ticket && { ticketId: ticket.id, tableName: ticket.tableName });
         }}
         onOrder={(table, ticket) => void open(table, ticket, 'order')}
-        onPay={(table, ticket, takeOver) => void pay(table, ticket, takeOver)}
-        onPayUnchecked={(table, ticket) => void open(table, ticket, 'pay')}
-        onLeaveUnchecked={() => setIsUnchecked(false)}
+        onPay={(...request) => void pay(...request)}
+        onPayUnchecked={(table, ticket, plan) => void open(table, ticket, 'pay', plan)}
+        onLeaveUnchecked={() => setUnchecked(null)}
         onCancel={cancel}
         onMove={move}
         onForgetMove={(id) =>

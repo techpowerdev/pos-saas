@@ -118,7 +118,17 @@ export {
 export { sendPreviousNow, startSync, syncNow } from './sync-loop.ts';
 export { SyncPill, useOffline } from './sync-pill.tsx';
 export { applyTicketChanges, readTicketCursor } from './ticket-changes.ts';
-export { mergeOrdered, type OrderedItem, orderedTotal } from './ticket-lines.ts';
+export {
+  type ChosenItem,
+  chooseItems,
+  mergeOrdered,
+  type OrderedItem,
+  onlyChosen,
+  orderedTotal,
+  payableTotal,
+  type SplitRow,
+  splitGroups,
+} from './ticket-lines.ts';
 export {
   type NewTicketCancel,
   type NewTicketMove,

@@ -1,5 +1,6 @@
 import {
   type Bill,
+  MAX_PAYMENTS,
   MAX_PROMPTPAY_SATANG,
   METHOD_NAMES,
   type PaymentAmount,
@@ -7,6 +8,7 @@ import {
   paymentTotals,
   promptpayPayload,
   receivePayment,
+  shareEqually,
 } from '@pos/core';
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
@@ -20,6 +22,7 @@ import {
   Keypad,
   Notice,
   QrCode,
+  QuantityStepper,
 } from '../platform/index.ts';
 import { type CartLine, type CartPayment, useOffline } from '../sync/index.ts';
 import { formatQuantity, modifierNames } from './cart.ts';
@@ -58,14 +61,23 @@ type PaymentPageProps = {
   checkout: CheckoutState;
   /** `null` คือร้านยังไม่ใช้พร้อมเพย์ */
   promptpay: Promptpay | null;
+  /** จำนวนคนที่หารเท่ากัน รวมคนที่จ่ายแล้ว `null` คือไม่หาร */
+  people: number | null;
+  /** บิลของโต๊ะที่คิดเงินทั้งโต๊ะ */
+  canShare: boolean;
+  onPeople: (people: number | null) => void;
   /** มีคนสแกนสินค้าระหว่างรับเงิน */
   scanRejected: boolean;
   warning: ReactNode;
   onBack: () => void;
 };
 
+const changeOf = ({ amountSatang, tenderedSatang }: PaymentAmount) =>
+  (tenderedSatang ?? amountSatang) - amountSatang;
+
 export function PaymentPage(props: PaymentPageProps) {
   const { lines, bill, checkout, promptpay, scanRejected, warning, onBack } = props;
+  const { people, canShare, onPeople } = props;
   const { payments, isBusy, isUncertain, error } = checkout;
   const isOffline = useOffline();
   const [method, setMethod] = useState<Method>('cash');
@@ -79,20 +91,37 @@ export function PaymentPage(props: PaymentPageProps) {
 
   const totalSatang = bill?.totalSatang ?? 0;
   const { remainingSatang } = paymentTotals(totalSatang, payments);
+  /** คนที่ยังไม่จ่าย รวมคนที่กำลังรับอยู่ หนึ่งคนจ่ายหนึ่งครั้ง */
+  const waiting = people === null ? null : Math.max(1, people - payments.length);
+  const shares =
+    waiting === null || remainingSatang <= 0 ? null : shareEqually(remainingSatang, waiting);
+  const hasNoShare = waiting !== null && remainingSatang > 0 && !shares;
+  const shareSatang = shares?.[0];
+  const dueSatang = shareSatang ?? Math.max(0, remainingSatang);
   const isPaid = bill !== null && remainingSatang === 0;
-  const offer = { totalSatang, payments, method, offeredSatang: tender.satang };
-  const next = bill && receivePayment(offer);
+  const offer = { totalSatang, payments, method, offeredSatang: tender.satang, shareSatang };
+  const next = bill && !hasNoShare ? receivePayment(offer) : null;
   const after = next ? paymentTotals(totalSatang, [...payments, next]) : null;
+  let difference: number | null = null;
+  if (next && shares) difference = changeOf(next);
+  else if (after && next) difference = after.remainingSatang || changeOf(next);
   const isLocked = isBusy || isUncertain;
 
-  const canUsePromptpay = promptpay !== null && remainingSatang <= MAX_PROMPTPAY_SATANG;
+  const canUsePromptpay = promptpay !== null && dueSatang <= MAX_PROMPTPAY_SATANG;
   const choose = (wanted: Method) => {
     // ร้านอาจเลิกใช้พร้อมเพย์ขณะที่ QR เปิดอยู่
     const value = wanted === 'promptpay' && !canUsePromptpay ? 'cash' : wanted;
     setIsQrHidden(false);
     setMethod(value);
     setAccount(value === 'promptpay' ? promptpay : null);
-    setTender(value === 'cash' ? NO_TENDER : exactTender(remainingSatang));
+    setTender(value === 'cash' ? NO_TENDER : exactTender(dueSatang));
+  };
+  /** ยอดของคนนี้เปลี่ยน ยอดที่ใส่ไว้และ QR จึงใช้ต่อไม่ได้ */
+  const changePeople = (wanted: number | null) => {
+    onPeople(wanted);
+    setMethod('cash');
+    setAccount(null);
+    setTender(NO_TENDER);
   };
   /** กลับไปที่เงินสดและยอดว่าง ปุ่มเหลืองจึงกดซ้ำแล้วไม่รับยอดถัดไปเอง */
   const settle = (isDone: boolean) => {
@@ -115,7 +144,7 @@ export function PaymentPage(props: PaymentPageProps) {
     ignoreRepeatTap(nativeEvent);
     if (isUncertain) return settle(await checkout.checkAgain());
     if (isPaid) return settle(await checkout.close());
-    const isDone = await checkout.receive(method, tender.satang);
+    const isDone = await checkout.receive(method, tender.satang, shareSatang);
     if (!isDone && method === 'promptpay') setIsQrHidden(true);
     settle(isDone);
   };
@@ -171,17 +200,58 @@ export function PaymentPage(props: PaymentPageProps) {
             </Button>
           </div>
           <div className={styles.due}>
-            <h1>{payments.length > 0 ? 'ยอดที่เหลือ' : 'ยอดที่ต้องรับ'}</h1>
-            <output aria-label="ยอดที่ต้องรับ">
-              {bill ? formatBaht(Math.max(0, remainingSatang)) : '–'}
-            </output>
+            <h1>
+              {shares
+                ? `คนที่ ${payments.length + 1} จาก ${people}`
+                : payments.length > 0
+                  ? 'ยอดที่เหลือ'
+                  : 'ยอดที่ต้องรับ'}
+            </h1>
+            <output aria-label="ยอดที่ต้องรับ">{bill ? formatBaht(dueSatang) : '–'}</output>
           </div>
+          {canShare &&
+            bill &&
+            remainingSatang > 0 &&
+            people === null &&
+            payments.length < MAX_PAYMENTS - 1 && (
+              <div>
+                <Button
+                  size="small"
+                  disabled={isLocked}
+                  onClick={() => changePeople(payments.length + 2)}
+                >
+                  {payments.length > 0 ? 'หารที่เหลือเท่ากัน' : 'หารเท่ากัน'}
+                </Button>
+              </div>
+            )}
+          {waiting !== null && remainingSatang > 0 && (
+            <div className={styles.share}>
+              <span>เหลือทั้งบิล {formatBaht(remainingSatang)}</span>
+              <span>คนที่ยังไม่จ่าย</span>
+              <QuantityStepper
+                name="คนที่ยังไม่จ่าย"
+                value={waiting}
+                max={MAX_PAYMENTS - payments.length}
+                onChange={(count) => {
+                  if (!isLocked) changePeople(payments.length + count);
+                }}
+              />
+              <Button size="small" disabled={isLocked} onClick={() => changePeople(null)}>
+                ไม่หาร
+              </Button>
+            </div>
+          )}
+          {hasNoShare && <Notice tone="error">ยอดน้อยเกินไป บางคนจะไม่ต้องจ่าย ลดจำนวนคนก่อน</Notice>}
           {payments.length > 0 && (
             <div className={styles.received}>
               <ul aria-label="ยอดที่รับแล้ว">
                 {payments.map((payment) => (
                   <li key={payment.paidAt + payment.amountSatang}>
-                    <span>รับ{METHOD_NAMES[payment.method]}แล้ว</span>
+                    <span>
+                      รับ{METHOD_NAMES[payment.method]}แล้ว
+                      {/* หารเท่ากัน คนที่จ่ายก่อนได้เงินทอนก่อนปิดบิล */}
+                      {changeOf(payment) > 0 && ` ทอน ${formatBaht(changeOf(payment))}`}
+                    </span>
                     <strong>{formatBaht(payment.amountSatang)}</strong>
                     <IconButton
                       icon="bin"
@@ -204,7 +274,7 @@ export function PaymentPage(props: PaymentPageProps) {
           {bill && remainingSatang < 0 && (
             <Notice tone="error">ยอดที่รับไว้มากกว่ายอดบิล ลบยอดที่รับแล้วใส่ใหม่ให้ตรง</Notice>
           )}
-          {bill && remainingSatang > 0 && (
+          {bill && remainingSatang > 0 && !hasNoShare && (
             <fieldset className={styles.entry} disabled={isLocked}>
               <legend className={sale.srOnly}>ใส่ยอดที่รับ</legend>
               <div className={styles.methods}>
@@ -240,17 +310,19 @@ export function PaymentPage(props: PaymentPageProps) {
                     </div>
                     <div>
                       <span>
-                        {method !== 'cash' || (after && after.remainingSatang > 0)
-                          ? 'ยังขาด'
-                          : 'เงินทอน'}
+                        {shares && method === 'cash'
+                          ? 'เงินทอนคนนี้'
+                          : method !== 'cash' || (after && after.remainingSatang > 0)
+                            ? 'ยังขาด'
+                            : 'เงินทอน'}
                       </span>
                       <output aria-label="ผลต่าง">
-                        {after ? formatBaht(after.remainingSatang || after.changeSatang) : '–'}
+                        {difference === null ? '–' : formatBaht(difference)}
                       </output>
                     </div>
                   </div>
                   <div className={styles.quick}>
-                    <Button size="small" onClick={() => setTender(exactTender(remainingSatang))}>
+                    <Button size="small" onClick={() => setTender(exactTender(dueSatang))}>
                       {method === 'cash' ? 'พอดี' : 'เต็มจำนวน'}
                     </Button>
                     {method === 'cash' &&
@@ -276,9 +348,11 @@ export function PaymentPage(props: PaymentPageProps) {
           {CONFIRM[method].advice && next && <Notice>{CONFIRM[method].advice}</Notice>}
           {bill && tender.satang > 0 && remainingSatang > 0 && !next && (
             <Notice tone="error">
-              {method !== 'cash' && tender.satang > remainingSatang
-                ? 'รับเกินยอดที่เหลือไม่ได้ เงินทอนมีเฉพาะเงินสด'
-                : 'แบ่งรับได้ไม่เกิน 10 ครั้ง ครั้งนี้ต้องรับให้ครบ'}
+              {shares && tender.satang < dueSatang
+                ? `ใส่ให้ครบยอดของคนนี้ ${formatBaht(dueSatang)}`
+                : method !== 'cash' && tender.satang > dueSatang
+                  ? 'รับเกินยอดที่เหลือไม่ได้ เงินทอนมีเฉพาะเงินสด'
+                  : 'แบ่งรับได้ไม่เกิน 10 ครั้ง ครั้งนี้ต้องรับให้ครบ'}
             </Notice>
           )}
           {error && <Notice tone="error">{error}</Notice>}

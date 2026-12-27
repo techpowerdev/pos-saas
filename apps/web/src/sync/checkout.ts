@@ -12,7 +12,7 @@ import { LocalError, withLocalErrors } from './local-error.ts';
 import { buildOrder, type Checkout } from './order.ts';
 import { takeQueueNo } from './queue-no.ts';
 import { ticketTables } from './ticket-rows.ts';
-import { closeTicket, requirePayableTable } from './tickets.ts';
+import { closeTicket, readUnpaidTotal, requirePayableTable } from './tickets.ts';
 
 /** สิ่งที่หน้าปิดบิลแล้วแสดง */
 export type ClosedBill = Pick<OrderCreate, 'channel' | 'queueNo' | 'totalSatang'> & {
@@ -23,9 +23,14 @@ export type ClosedBill = Pick<OrderCreate, 'channel' | 'queueNo' | 'totalSatang'
   changeSatang: number;
   /** `null` คือไม่ใช่บิลของโต๊ะ */
   tableName: string | null;
+  /** ยอดที่ยังไม่จ่ายของโต๊ะ `null` คือไม่ใช่บิลของโต๊ะ หรือคิดยอดไม่ได้ */
+  leftSatang: number | null;
 };
 
-function describeBill({ opId, payload, document }: Operation): ClosedBill {
+function describeBill(
+  { opId, payload, document }: Operation,
+  leftSatang: number | null,
+): ClosedBill {
   const order = orderCreateSchema.safeParse(payload);
   if (!order.success || !document) throw new LocalError('operation_conflict');
   const { channel, queueNo, totalSatang, payments, table } = order.data;
@@ -35,18 +40,26 @@ function describeBill({ opId, payload, document }: Operation): ClosedBill {
     queueNo,
     totalSatang,
     documentNo: formatDocumentNo(document.prefix, document.docNo),
-    changeSatang: paymentTotals(totalSatang, payments).changeSatang,
+    // หารเท่ากันแต่ละคนได้เงินทอนไปแล้ว เหลือของคนที่จ่ายทีหลังสุด
+    changeSatang: paymentTotals(totalSatang, payments.slice(-1)).changeSatang,
     tableName: table?.name ?? null,
+    leftSatang,
   };
 }
 
-/** `null` คือบิลของรหัสงานนี้ไม่ได้ถูกบันทึก */
-export function readClosedBill(database: DeviceDatabase, opId: string): Promise<ClosedBill | null> {
+const readLeft = async (database: DeviceDatabase, { table }: Pick<Checkout, 'table'>) =>
+  table ? readUnpaidTotal(database, table.ticketId) : null;
+
+/** `null` คือบิลของคำขอนี้ไม่ได้ถูกบันทึก */
+export function readClosedBill(
+  database: DeviceDatabase,
+  checkout: Pick<Checkout, 'opId' | 'table'>,
+): Promise<ClosedBill | null> {
   return withLocalErrors(() =>
-    database.transaction('r', database.state, database.operations, async () => {
+    database.transaction('r', ticketTables(database), async () => {
       await database.requireDevice();
-      const operation = await database.operations.get({ opId });
-      return operation ? describeBill(operation) : null;
+      const operation = await database.operations.get({ opId: checkout.opId });
+      return operation ? describeBill(operation, await readLeft(database, checkout)) : null;
     }),
   );
 }
@@ -63,9 +76,16 @@ export function closeBill(database: DeviceDatabase, checkout: Checkout): Promise
       await database.requireSaleTab();
       const { opId, orderId, soldAt } = checkout;
       const existing = await operations.get({ opId });
-      if (existing) return describeBill(existing);
+      if (existing) return describeBill(existing, await readLeft(database, checkout));
 
       const table = await requirePayableTable(database, checkout.table, checkout.cart);
+      const itemIds = table?.items.map(({ itemId }) => itemId) ?? [];
+      const ordered = await database.ticketItems.bulkGet(itemIds);
+      const ticketItems = table?.items.map((item, index) => {
+        const orderedMilli = ordered[index]?.line.qtyMilli;
+        // งานสั่งอาจถูกกักหรือถึงทีหลัง เซิร์ฟเวอร์จึงต้องรู้ว่ายังเหลือเท่าไร
+        return { ...item, ...(orderedMilli !== undefined && { orderedMilli }) };
+      });
       const shift = await database.readState('shift');
       if (!shift) throw new LocalError('no_shift');
       const shop = await shops.toCollection().first();
@@ -90,7 +110,7 @@ export function closeBill(database: DeviceDatabase, checkout: Checkout): Promise
           const payload = {
             ...buildOrder(checkout, { ...facts, document }),
             // เซิร์ฟเวอร์รู้จากช่องนี้ว่าโต๊ะจ่ายรายการไหนไปแล้ว
-            ...(table && { ticketItems: [...table.items] }),
+            ...(ticketItems && { ticketItems }),
           };
           // บิลที่เซิร์ฟเวอร์อ่านไม่ได้จะถูกกัก จึงต้องหยุดตั้งแต่ก่อนออกเลข
           const parsed = orderCreateSchema.safeParse(payload);
@@ -104,7 +124,7 @@ export function closeBill(database: DeviceDatabase, checkout: Checkout): Promise
       });
       const [operation] = recorded.operations;
       if (!operation) throw new LocalError('storage_failed');
-      return describeBill(operation);
+      return describeBill(operation, await readLeft(database, checkout));
     }),
   );
 }

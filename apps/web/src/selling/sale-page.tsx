@@ -105,7 +105,15 @@ export type SalePageProps = {
   /** โต๊ะยังไม่เคยสั่ง ถ้าเครื่องเปิดบิลใหม่ไม่ได้ก็เปิดโต๊ะนี้ไม่ได้ */
   isNewTable: boolean;
   /** ไปหน้าโต๊ะ `null` คือร้านไม่ใช้โต๊ะ `message` บอกสิ่งที่เพิ่งทำ */
-  onTables: ((message: string | null) => void) | null;
+  onTables:
+    | ((
+        message: string | null,
+        /** โต๊ะที่จะแยกบิลคนต่อไป */
+        splitting?: { ticketId: string; tableName: string } | null,
+      ) => void)
+    | null;
+  /** จำนวนคนที่หารเท่ากัน `null` คือไม่หาร */
+  people: number | null;
 };
 
 /** จอกว้างเห็นสินค้ากับบิลพร้อมกัน ส่วนมือถือเห็นทีละส่วน หน้ารับเงินและปิดบิลแล้วเต็มจอเสมอ */
@@ -173,6 +181,7 @@ export function SalePage(props: SalePageProps) {
   const [view, setView] = useState<View>(
     savedPayments.length > 0 ? 'payment' : isPayingTable ? 'bill' : 'products',
   );
+  const [people, setPeople] = useState(props.people);
   const [closed, setClosed] = useState<ClosedBill | null>(null);
   const [receipt, setReceipt] = useState<ReceiptView>('closed');
   const [scannedInPayment, setScannedInPayment] = useState(false);
@@ -589,7 +598,7 @@ export function SalePage(props: SalePageProps) {
         หน้าโต๊ะ
       </Button>
       <strong>{table ? tableLabel(table.tableName) : 'ขายหน้าร้าน'}</strong>
-      {table && <span>{isPayingTable ? 'คิดเงิน' : 'กำลังสั่ง'}</span>}
+      {table && <span>{table.isSplit ? 'แยกบิล' : isPayingTable ? 'คิดเงิน' : 'กำลังสั่ง'}</span>}
     </div>
   );
 
@@ -600,6 +609,11 @@ export function SalePage(props: SalePageProps) {
         closed={closed}
         receipt={receipt}
         onReceipt={setReceipt}
+        onSplitNext={
+          table?.isSplit && closed.leftSatang !== 0
+            ? () => onTables?.(null, { ticketId: table.ticketId, tableName: table.tableName })
+            : null
+        }
         onNext={() => (table ? onTables?.(null) : setClosed(null))}
       />
     );
@@ -627,6 +641,9 @@ export function SalePage(props: SalePageProps) {
           bill={totals.status === 'ok' ? totals.bill : null}
           checkout={checkout}
           promptpay={promptpay}
+          people={people}
+          canShare={isPayingTable && !table?.isSplit}
+          onPeople={setPeople}
           scanRejected={scannedInPayment}
           warning={
             <>

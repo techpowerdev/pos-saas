@@ -44,7 +44,7 @@ function closeErrorText(code: LocalErrorCode): string {
 
 /** เบราว์เซอร์อาจบอกว่าล้มทั้งที่บันทึกแล้ว จึงดูในเครื่องก่อนบอกว่ายังไม่ได้ปิด */
 async function closeOrFind(database: DeviceDatabase, request: Checkout): Promise<ClosedBill> {
-  const find = () => readClosedBill(database, request.opId);
+  const find = () => readClosedBill(database, request);
   try {
     return await closeBill(database, request);
   } catch (error) {
@@ -96,7 +96,12 @@ export type CheckoutState = {
   isUncertain: boolean;
   error: string | null;
   /** รับบางส่วนแล้วเก็บไว้ หรือปิดบิลถ้าครบ `true` คือสำเร็จ */
-  receive: (method: PaymentAmount['method'], offeredSatang: number) => Promise<boolean>;
+  receive: (
+    method: PaymentAmount['method'],
+    offeredSatang: number,
+    /** ยอดของคนนี้เมื่อหารเท่ากัน */
+    shareSatang?: number,
+  ) => Promise<boolean>;
   /** ปิดบิลด้วยยอดที่รับไว้แล้ว ใช้กับบิล 0 บาท */
   close: () => Promise<boolean>;
   remove: (payment: CartPayment) => Promise<boolean>;
@@ -190,11 +195,13 @@ export function useCheckout(options: CheckoutOptions): CheckoutState {
     isBusy,
     isUncertain: uncertain !== null,
     error,
-    receive: (method, offeredSatang) =>
+    receive: (method, offeredSatang, shareSatang) =>
       once(async () => {
         if (!bill || uncertain) return false;
         const { totalSatang } = bill;
-        const payment = receivePayment({ totalSatang, payments, method, offeredSatang });
+        const payment = receivePayment({
+          ...{ totalSatang, payments, method, offeredSatang, shareSatang },
+        });
         if (!payment) return false;
         const paidAt = new Date().toISOString();
         const all = [...payments, { ...payment, paidAt }];

@@ -25,6 +25,7 @@ import {
   isSameOrder,
   mergeOrdered,
   type OrderedItem,
+  onlyChosen,
   orderedTotal,
   payableItems,
   withRemaining,
@@ -271,6 +272,8 @@ async function putAwayCart(
   }
   const { ticket, items } = await readBill(database, table.ticketId);
   if (table.mode === 'pay') {
+    // บิลที่แยกเลือกใหม่ได้ ไม่เก็บไว้เป็นบิลของทั้งโต๊ะ
+    if (table.isSplit) return;
     // เครื่องอื่นคิดเงินหรือยกเลิกไปแล้ว ห้ามสร้างกลับมา
     if (ticket && !isEmpty(items)) await database.tickets.put({ ...ticket, bill: cart });
     return;
@@ -330,15 +333,18 @@ export function openTable(
         await database.tickets.put({ ...ticket, draft: [] });
       }
     } else {
-      const lines = mergeOrdered(items);
-      if (!ticket || ticket.draft.length > 0 || lines.length === 0) {
+      const chosen = table.isSplit ? onlyChosen(items, table.items ?? []) : items;
+      const lines = mergeOrdered(chosen ?? []);
+      if (!ticket || !chosen || ticket.draft.length > 0 || lines.length === 0) {
         throw new LocalError('ticket_changed');
       }
-      const isKept = ticket.bill && isSameOrder(lines, ticket.bill.lines);
+      // ส่วนลดของทั้งโต๊ะใช้กับบิลที่แยกไม่ได้ เพราะเจ้าของอนุมัติจากยอดอื่น
+      if (table.isSplit) await database.tickets.put({ ...ticket, bill: null });
+      const isKept = !table.isSplit && ticket.bill && isSameOrder(lines, ticket.bill.lines);
       cart = isKept && ticket.bill ? ticket.bill : { ...EMPTY_ROUND, lines };
       const { deviceId } = await database.requireDevice();
       const seenClaim = othersClaim(ticket, deviceId);
-      placed = { ...placed, items: payableItems(items), seenClaim };
+      placed = { ...placed, items: payableItems(chosen), seenClaim };
     }
     await putUnpaidCart(database, cart);
     await database.writeState('cartTable', placed);
@@ -562,7 +568,7 @@ export type PayProblem =
 
 async function findPayProblem(
   database: DeviceDatabase,
-  { ticketId, items: expected, seenClaim }: CartTable,
+  { ticketId, items: expected, isSplit, seenClaim }: CartTable,
 ): Promise<PayProblem | null> {
   const { ticket, items } = await readBill(database, ticketId);
   const { deviceId } = await database.requireDevice();
@@ -572,6 +578,8 @@ async function findPayProblem(
   if (claim && !isSeen) return { name: 'taken', claim };
   const now = payableItems(items);
   if (now.length === 0) return { name: 'gone' };
+  // รายการที่เครื่องอื่นสั่งเพิ่มไม่เกี่ยวกับบิลที่แยก
+  if (isSplit) return onlyChosen(items, expected ?? []) ? null : { name: 'changed' };
   const isSame =
     !expected ||
     (now.length === expected.length &&
@@ -608,11 +616,17 @@ export async function requirePayableTable(
     return { ...now, items: now.items };
   }
   const { items } = await readBill(database, now.ticketId);
-  if ((await findPayProblem(database, now)) || !isSameOrder(mergeOrdered(items), cart.lines)) {
+  const chosen = now.isSplit ? onlyChosen(items, now.items ?? []) : items;
+  const isPayable = chosen && !(await findPayProblem(database, now));
+  if (!isPayable || !isSameOrder(mergeOrdered(chosen), cart.lines)) {
     throw new LocalError('ticket_changed');
   }
-  return { ...now, items: payableItems(items) };
+  return { ...now, items: payableItems(chosen) };
 }
+
+/** ยอดที่ยังไม่จ่ายของโต๊ะ `null` คือแอปรุ่นนี้คิดไม่ได้ เรียกใน transaction ที่อ่านตารางของโต๊ะได้ */
+export const readUnpaidTotal = async (database: DeviceDatabase, ticketId: string) =>
+  orderedTotal(mergeOrdered((await readBill(database, ticketId)).items));
 
 /** เรียกใน transaction ที่บันทึกบิลของโต๊ะแล้ว รายการที่บิลนี้ไม่ได้คิดเงินยังค้างที่โต๊ะ */
 export async function closeTicket(

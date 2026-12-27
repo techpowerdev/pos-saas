@@ -1,4 +1,4 @@
-import { tableLabel } from '@pos/core';
+import { MAX_BILL_LINES, tableLabel } from '@pos/core';
 import { useState } from 'react';
 import { Button, formatBaht, Icon, ignoreRepeatTap, Notice, Snackbar } from '../platform/index.ts';
 import {
@@ -29,6 +29,7 @@ type TicketDetailProps = {
   onMove: () => void;
   onOrder: () => void;
   onPay: () => void;
+  onSplit: () => void;
   onCancel: (request: CancelRequest, onCancelled: () => void) => void;
 };
 
@@ -48,12 +49,13 @@ const totalText = (satang: number | null) => (satang === null ? '–' : formatBa
 /** รายการของโต๊ะแยกตามรอบ */
 export function TicketDetail(props: TicketDetailProps) {
   const { ticket, staffNames, hasOtherRegisters, payAt, sellerId, isBusy, isClaiming } = props;
-  const { message, onBack, onMove, onOrder, onPay, onCancel } = props;
+  const { message, onBack, onMove, onOrder, onPay, onSplit, onCancel } = props;
   /** `null` ข้างในคือทั้งโต๊ะ */
   const [cancelling, setCancelling] = useState<{ item: ShownItem | null } | null>(null);
   const now = new Date().toISOString();
   const lines = mergeOrdered(ticket.items);
   const total = orderedTotal(lines);
+  const isTooLong = lines.length > MAX_BILL_LINES;
   const opener = staffNames[ticket.openedBy];
   const title = tableLabel(ticket.tableName);
   const hasDraft = ticket.draft.length > 0;
@@ -172,6 +174,11 @@ export function TicketDetail(props: TicketDetailProps) {
           </Notice>
         )}
         {hasDraft && <Notice>รอบนี้ยังไม่ได้สั่ง กดสั่งต่อเพื่อสั่งหรือลบออก แล้วจึงคิดเงินได้</Notice>}
+        {!payAt && isTooLong && (
+          <Notice tone="error">
+            โต๊ะนี้มีรายการเกิน {MAX_BILL_LINES} แบบ กด "แยกบิล" เพื่อคิดเงินทีละส่วน
+          </Notice>
+        )}
         {payAt && (
           <>
             <p className={styles.item}>
@@ -197,6 +204,18 @@ export function TicketDetail(props: TicketDetailProps) {
               ย้ายโต๊ะ
             </Button>
           )}
+          {!payAt && !hasDraft && lines.length > 0 && (
+            <Button
+              disabled={isBusy}
+              onClick={({ nativeEvent }) => {
+                // รายการให้เลือกขึ้นมาแทนที่ปุ่มนี้
+                ignoreRepeatTap(nativeEvent);
+                onSplit();
+              }}
+            >
+              แยกบิล
+            </Button>
+          )}
           {lines.length > 0 && (
             <Button
               variant="danger"
@@ -211,7 +230,7 @@ export function TicketDetail(props: TicketDetailProps) {
         {!payAt && !hasDraft && (
           <Button
             variant="next"
-            disabled={isBusy || lines.length === 0}
+            disabled={isBusy || lines.length === 0 || isTooLong}
             onClick={({ nativeEvent }) => {
               // ปุ่มรับเงินขึ้นมาแทนที่ปุ่มนี้
               ignoreRepeatTap(nativeEvent);

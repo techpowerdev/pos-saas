@@ -12,12 +12,16 @@ type ClosedPageProps = {
   closed: ClosedBill;
   receipt: ReceiptView;
   onReceipt: (view: ReceiptView) => void;
+  /** `null` คือไม่ได้แยกบิล หรือจ่ายครบแล้ว */
+  onSplitNext: (() => void) | null;
   onNext: () => void;
 };
 
 /** แสดงหลังบันทึกบิลลงเครื่องสำเร็จแล้วเท่านั้น */
-export function ClosedPage({ database, closed, receipt, onReceipt, onNext }: ClosedPageProps) {
-  const { opId, documentNo, totalSatang, changeSatang, queueNo, channel, tableName } = closed;
+export function ClosedPage(props: ClosedPageProps) {
+  const { database, closed, receipt, onReceipt, onSplitNext, onNext } = props;
+  const { opId, documentNo, totalSatang, changeSatang, queueNo, channel, tableName, leftSatang } =
+    closed;
   const nextText = tableName === null ? 'ขายบิลต่อไป' : 'กลับไปหน้าโต๊ะ';
   const channelName = CHANNEL_NAMES[channel];
   const { isPractice } = database;
@@ -41,6 +45,11 @@ export function ClosedPage({ database, closed, receipt, onReceipt, onNext }: Clo
                   <strong>{tableLabel(tableName)}</strong>
                 </div>
               )}
+              {leftSatang !== null && leftSatang > 0 && (
+                <p className={styles.left}>
+                  ยังไม่จ่าย <strong>{formatBaht(leftSatang)}</strong>
+                </p>
+              )}
               {queueNo && (
                 <div className={styles.queue}>
                   <span>คิว</span>
@@ -49,8 +58,20 @@ export function ClosedPage({ database, closed, receipt, onReceipt, onNext }: Clo
                 </div>
               )}
             </div>
+            {onSplitNext && (
+              <Button
+                variant="next"
+                onClick={({ nativeEvent }) => {
+                  // รายการให้เลือกขึ้นมาแทนที่ปุ่มนี้
+                  ignoreRepeatTap(nativeEvent);
+                  onSplitNext();
+                }}
+              >
+                แยกบิลคนต่อไป
+              </Button>
+            )}
             <Button
-              variant="next"
+              variant={onSplitNext ? 'secondary' : 'next'}
               onClick={({ nativeEvent }) => {
                 // หน้าขายมาแทนที่ปุ่มนี้ทันที การแตะซ้ำจึงอาจไปโดนสินค้า
                 ignoreRepeatTap(nativeEvent);

@@ -6,12 +6,14 @@ import {
   mergeOrdered,
   type OpenTables,
   type OpenTicket,
+  onlyChosen,
   orderedTotal,
   timeText,
   useTicketFreshness,
 } from '../sync/index.ts';
 import type { CancelRequest } from './cancel-dialog.tsx';
 import { MoveConfirm, type MoveRequest } from './move-confirm.tsx';
+import { NEW_SPLIT, type PayPlan, SplitBill, type SplitDraft, WHOLE_TABLE } from './split-bill.tsx';
 import { STATUS_NAMES, sittingText, statusOf } from './table-text.ts';
 import styles from './tables.module.css';
 import { ClaimedTicket, UncheckedPayment } from './ticket-claimed.tsx';
@@ -68,18 +70,20 @@ type TablesBoardProps = {
   isBusy: boolean;
   /** กำลังจองคิดเงินกับเซิร์ฟเวอร์ */
   isClaiming: boolean;
-  /** จองไม่ได้เพราะไม่ได้คำตอบ ต้องให้คนขายยืนยันก่อนคิดเงิน */
-  isUnchecked: boolean;
+  /** จองไม่ได้เพราะไม่ได้คำตอบ ต้องให้คนขายยืนยันก่อนคิดเงิน `null` คือไม่มีเรื่องนี้ */
+  unchecked: PayPlan | null;
   sellerId: string;
   message: string | null;
   /** โต๊ะที่เปิดดูรายละเอียดอยู่ */
   ticketId: string | null;
+  /** เปิดหน้าแยกบิลของโต๊ะนั้นเลย เพราะเพิ่งคิดเงินคนก่อนไป */
+  startsWithSplit: boolean;
   onSelect: (ticket: OpenTicket | null) => void;
   onOrder: (table: Table, ticket: OpenTicket | null) => void;
   /** `takeOver` คือการจองของเครื่องอื่นที่คนขายเห็นแล้วขอคิดเงินแทน */
-  onPay: (table: Table, ticket: OpenTicket, takeOver: TicketClaim | null) => void;
+  onPay: (table: Table, ticket: OpenTicket, takeOver: TicketClaim | null, plan: PayPlan) => void;
   /** คิดเงินจากข้อมูลในเครื่องหลังถามเครื่องอื่นแล้ว */
-  onPayUnchecked: (table: Table, ticket: OpenTicket) => void;
+  onPayUnchecked: (table: Table, ticket: OpenTicket, plan: PayPlan) => void;
   onLeaveUnchecked: () => void;
   onCancel: (request: CancelRequest, onCancelled: () => void) => void;
   onMove: (request: MoveRequest, onMoved: () => void) => void;
@@ -135,6 +139,20 @@ function MoveHeading({ ticket, total, isBusy, onBack }: MoveHeadingProps) {
   );
 }
 
+/** รอบที่ยังไม่สั่งของสองโต๊ะรวมกันไปแล้วในเครื่องนี้ จึงให้ดูก่อนสั่งเข้าบิลผิดโต๊ะ */
+function lostMoveText(
+  { from, to, now }: OpenTables['lostMoves'][number],
+  tickets: readonly OpenTicket[],
+): string {
+  const drafts = tickets
+    .filter(({ tableName, draft }) => draft.length > 0 && [from, to, now].includes(tableName))
+    .map(({ tableName }) => tableLabel(tableName));
+  const text = `${tableLabel(from)} ไม่ได้อยู่ที่${tableLabel(to)} เพราะเครื่องอื่นย้ายหรือคิดเงิน ตอนนี้อยู่ที่${tableLabel(now)}`;
+  return drafts.length > 0
+    ? `${text} รอบที่ยังไม่สั่งอยู่ที่${drafts.join(' และ')} ตรวจว่าเป็นของโต๊ะนั้นก่อนสั่ง`
+    : text;
+}
+
 /** ทุกโต๊ะที่ทุกเครื่องในร้านใช้ร่วมกัน แตะโต๊ะว่างเพื่อสั่ง แตะโต๊ะที่มีลูกค้าเพื่อดูรายการ */
 export function TablesBoard(props: TablesBoardProps) {
   const { read, canOpenNew, isOrderOnly, isBusy, message, ticketId } = props;
@@ -164,6 +182,7 @@ export function TablesBoard(props: TablesBoardProps) {
   // เครื่องอื่นเปิด ปิด หรือเริ่มคิดเงินโต๊ะนั้นหลังแตะ ต้องเลือกใหม่จากสิ่งที่เห็นตอนนี้
   const isChanged = to !== null && ((target?.id ?? null) !== to.targetId || target?.claim != null);
   const isPicking = isMoving && (to === null || isChanged);
+  const [split, setSplit] = useState<SplitDraft | null>(props.startsWithSplit ? NEW_SPLIT : null);
   const choose = (to: Moving['to']) => {
     if (selected) setMoving({ ticketId: selected.id, fromId: selected.tableId, to });
   };
@@ -200,13 +219,20 @@ export function TablesBoard(props: TablesBoardProps) {
   if (selected) {
     const table = { id: selected.tableId, name: selected.tableName };
     const { claim } = selected;
-    const total = totals.get(selected.id);
+    const { unchecked } = props;
+    const chosen = unchecked?.items && onlyChosen(selected.items, unchecked.items);
+    const total = unchecked?.items
+      ? chosen && orderedTotal(mergeOrdered(chosen))
+      : totals.get(selected.id);
     const step = {
       tableName: selected.tableName,
       total: typeof total === 'number' ? formatBaht(total) : '–',
       isBusy,
     };
-    const onBack = () => onSelect(null);
+    const onBack = () => {
+      setSplit(null);
+      onSelect(null);
+    };
     if (isPicking) detail = null;
     else if (to) {
       detail = (
@@ -220,7 +246,7 @@ export function TablesBoard(props: TablesBoardProps) {
           onConfirm={(request) => props.onMove(request, () => setMoving(null))}
         />
       );
-    } else if (props.isUnchecked) {
+    } else if (unchecked) {
       detail = (
         <UncheckedPayment
           {...step}
@@ -228,7 +254,7 @@ export function TablesBoard(props: TablesBoardProps) {
           answeredAt={answeredAt}
           claim={claim}
           onBack={props.onLeaveUnchecked}
-          onConfirm={() => props.onPayUnchecked(table, selected)}
+          onConfirm={() => props.onPayUnchecked(table, selected, unchecked)}
         />
       );
     } else if (claim && !isStale) {
@@ -238,7 +264,19 @@ export function TablesBoard(props: TablesBoardProps) {
           claim={claim}
           now={now}
           onBack={onBack}
-          onTakeOver={isOrderOnly ? null : () => props.onPay(table, selected, claim)}
+          onTakeOver={isOrderOnly ? null : () => props.onPay(table, selected, claim, WHOLE_TABLE)}
+        />
+      );
+    } else if (split && !isOrderOnly && selected.draft.length === 0) {
+      detail = (
+        <SplitBill
+          ticket={selected}
+          draft={split}
+          isBusy={isBusy}
+          isClaiming={props.isClaiming}
+          onChange={setSplit}
+          onBack={() => setSplit(null)}
+          onPay={(plan) => props.onPay(table, selected, claim, plan)}
         />
       );
     } else {
@@ -256,7 +294,8 @@ export function TablesBoard(props: TablesBoardProps) {
           onBack={onBack}
           onMove={() => choose(null)}
           onOrder={() => onOrder(table, selected)}
-          onPay={() => props.onPay(table, selected, claim)}
+          onPay={() => props.onPay(table, selected, claim, WHOLE_TABLE)}
+          onSplit={() => setSplit(NEW_SPLIT)}
           onCancel={props.onCancel}
         />
       );
@@ -282,13 +321,10 @@ export function TablesBoard(props: TablesBoardProps) {
               {counter}
             </div>
             <Snackbar message={message} />
-            {value.lostMoves.map(({ id, from, to, now }) => (
-              <div key={id} className={styles.item}>
-                <Notice tone="error">
-                  {tableLabel(from)} ไม่ได้ไป{tableLabel(to)} เพราะเครื่องอื่นย้ายหรือคิดเงินก่อน ตอนนี้อยู่ที่
-                  {tableLabel(now)}
-                </Notice>
-                <Button size="small" disabled={isBusy} onClick={() => props.onForgetMove(id)}>
+            {value.lostMoves.map((move) => (
+              <div key={move.id} className={styles.item}>
+                <Notice tone="error">{lostMoveText(move, value.tickets)}</Notice>
+                <Button size="small" disabled={isBusy} onClick={() => props.onForgetMove(move.id)}>
                   รับทราบ
                 </Button>
               </div>
@@ -341,8 +377,10 @@ export function TablesBoard(props: TablesBoardProps) {
                         if (isMoving) {
                           const targetId = ticket?.id ?? null;
                           choose({ table, targetId });
-                        } else if (ticket) onSelect(ticket);
-                        else onOrder(table, null);
+                        } else if (ticket) {
+                          if (ticket !== selected) setSplit(null);
+                          onSelect(ticket);
+                        } else onOrder(table, null);
                       }}
                     >
                       <strong>{tableLabel(ticket?.tableName ?? table.name)}</strong>
