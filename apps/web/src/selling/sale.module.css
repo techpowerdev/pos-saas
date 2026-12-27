@@ -625,6 +625,159 @@
   overflow-wrap: anywhere;
 }
 
+/* สั่งเข้าโต๊ะด้วยมือเดียว เมนูอยู่บน ปุ่มที่ใช้ทุกรอบอยู่ล่าง */
+
+.frame[data-one-hand] > header {
+  padding: 0 12px 6px;
+}
+
+.frame[data-one-hand] {
+  background: var(--ground);
+}
+
+.products[data-one-hand] {
+  gap: 8px;
+  padding: 0 12px 12px;
+}
+
+.tools > .categories {
+  flex: 1;
+  margin: -4px 0 -4px -4px;
+}
+
+.menuScroll {
+  flex: 1;
+  min-height: 0;
+  margin: 0 -12px;
+  overflow-y: auto;
+}
+
+.menuRows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.menuRow {
+  position: relative;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.menuRow[data-in-round] {
+  background: var(--brand-soft);
+}
+
+.menuPick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 62px;
+  padding: 4px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.menuPick[aria-disabled="true"] {
+  background: var(--disabled);
+  color: var(--disabled-ink);
+  cursor: not-allowed;
+}
+
+.menuPick:active:not([aria-disabled="true"]) {
+  filter: brightness(0.94);
+}
+
+.menuText {
+  flex: 1;
+  min-width: 0;
+}
+
+.menuName {
+  display: block;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.menuDetail {
+  display: block;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menuPrice {
+  flex: none;
+  font-size: var(--text-xs);
+}
+
+.menuPrice strong {
+  font-size: var(--text-md);
+}
+
+/* จองที่ปุ่ม − และจำนวนไว้ตั้งแต่ยังไม่แตะ ชื่อจึงไม่ตัดบรรทัดใหม่ระหว่างแตะ */
+.menuQuantity {
+  flex: none;
+  width: calc(56px + 1.75rem);
+  color: var(--brand);
+  font-size: 1.25rem;
+  font-weight: 700;
+  text-align: right;
+}
+
+.menuQuantity .soldOut {
+  color: var(--disabled-ink);
+  font-size: var(--text-sm);
+}
+
+.menuLess {
+  position: absolute;
+  top: calc(50% - 24px);
+  right: calc(12px + 1.75rem);
+}
+
+.nextRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.nextRow > :first-child {
+  flex: none;
+}
+
+.wideButton.nextRow > :first-child {
+  width: auto;
+}
+
+.wideButton.nextRow > :last-child,
+.nextRow > :last-child {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.bill[data-one-hand] .lines {
+  display: flex;
+  flex-direction: column;
+}
+
+.bill[data-one-hand] .line {
+  flex: none;
+}
+
+.bill[data-one-hand] .line:first-child {
+  margin-top: auto;
+}
+
 /* จองที่หนึ่งบรรทัดไว้ตั้งแต่บิลว่าง ถ้าคำเตือนดันรายการสินค้าขึ้น การแตะรัวที่แถวล่างสุดจะพลาดไปโดนคำเตือน */
 
 .phoneSnack {

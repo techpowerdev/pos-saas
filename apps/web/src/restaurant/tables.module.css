@@ -201,6 +201,12 @@
   margin: 0;
 }
 
+.orderBar h1 {
+  margin: 0;
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
+
 .board h1:focus,
 .detailPane h1:focus {
   outline: none;
@@ -326,6 +332,76 @@
 @media (max-width: 959.98px) {
   .floor[data-view="detail"] .board {
     display: none;
+  }
+}
+
+/* หน้ามือเดียว */
+
+.orderBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.orderBar > div {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  min-width: 0;
+}
+
+/* ป้ายรอส่งย่อได้เมื่อข้อความยาว ชื่อโต๊ะต้องเห็นเสมอ */
+.orderBar > button {
+  flex: 0 1 auto;
+  min-width: 48px;
+  text-align: left;
+}
+
+.nextRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.nextRow > :last-child {
+  flex: 1;
+}
+
+.detailPane[data-one-hand] .rounds {
+  margin-inline: -4px;
+  padding-inline: 4px;
+}
+
+.detailPane[data-one-hand] .rounds > :first-child {
+  margin-top: auto;
+}
+
+.detailPane[data-one-hand] .rounds > * {
+  flex: none;
+}
+
+@media (max-width: 599.98px) {
+  /* 3 โต๊ะต่อแถว ตัวหนังสือใหญ่เหลือ 2 */
+  .cards {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 6.25rem), 1fr));
+  }
+
+  .tableCard {
+    min-height: 112px;
+    padding: 10px;
+  }
+
+  .cardTotal {
+    font-size: var(--text-lg);
+  }
+
+  /* โต๊ะไม่เต็มจอให้ชิดล่าง นิ้วโป้งถึง */
+  .board > section:first-of-type {
+    margin-top: auto;
   }
 }
 

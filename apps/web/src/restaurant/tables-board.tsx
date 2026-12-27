@@ -68,6 +68,8 @@ type TablesBoardProps = {
   canOpenNew: boolean;
   /** ไม่มีปุ่มคิดเงินและขายหน้าร้าน */
   isOrderOnly: boolean;
+  /** ใช้ในหน้าที่ซ่อนหัวร้าน */
+  syncPill: ReactNode;
   isBusy: boolean;
   /** กำลังจองคิดเงินกับเซิร์ฟเวอร์ */
   isClaiming: boolean;
@@ -296,6 +298,7 @@ export function TablesBoard(props: TablesBoardProps) {
           staffNames={value.staffNames}
           hasOtherRegisters={value.hasOtherRegisters}
           payAt={isOrderOnly ? value.payAt : null}
+          syncPill={props.syncPill}
           serviceCharge={serviceCharge}
           sellerId={props.sellerId}
           isBusy={isBusy}

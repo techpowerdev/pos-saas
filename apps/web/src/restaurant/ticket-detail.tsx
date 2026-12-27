@@ -5,8 +5,17 @@ import {
   tableLabel,
   tableServiceCharge,
 } from '@pos/core';
-import { useState } from 'react';
-import { Button, formatBaht, Icon, ignoreRepeatTap, Notice, Snackbar } from '../platform/index.ts';
+import { type ReactNode, useState } from 'react';
+import {
+  Button,
+  formatBaht,
+  Icon,
+  IconButton,
+  ignoreRepeatTap,
+  Notice,
+  Snackbar,
+  usePhone,
+} from '../platform/index.ts';
 import {
   mergeOrdered,
   type OpenTicket,
@@ -15,6 +24,7 @@ import {
   timeText,
 } from '../sync/index.ts';
 import { CancelDialog, type CancelRequest } from './cancel-dialog.tsx';
+import { OrderBar } from './order-bar.tsx';
 import { amountText, optionsText } from './table-text.ts';
 import styles from './tables.module.css';
 
@@ -25,6 +35,7 @@ type TicketDetailProps = {
   hasOtherRegisters: boolean;
   /** จุดที่คิดเงินได้ เมื่อเครื่องนี้รับออเดอร์อย่างเดียว `null` คือคิดเงินที่เครื่องนี้ได้ */
   payAt: readonly string[] | null;
+  syncPill: ReactNode;
   serviceCharge: ServiceChargeRule;
   sellerId: string;
   isBusy: boolean;
@@ -67,6 +78,9 @@ export function TicketDetail(props: TicketDetailProps) {
   const opener = staffNames[ticket.openedBy];
   const title = tableLabel(ticket.tableName);
   const hasDraft = ticket.draft.length > 0;
+  /** เครื่องที่ถือเดินรับออเดอร์ ปุ่มที่ใช้ทุกรอบอยู่ล่างจอ ปุ่มที่ใช้น้อยอยู่บน */
+  const isOneHand = usePhone() && payAt !== null;
+  const opened = `เปิด ${timeText(ticket.openedAt, now)}${opener ? ` โดย ${opener}` : ''}`;
   const orderButton = (
     <Button
       variant={hasDraft || payAt ? 'next' : 'secondary'}
@@ -79,22 +93,53 @@ export function TicketDetail(props: TicketDetailProps) {
       {hasDraft ? 'สั่งต่อ' : 'สั่งเพิ่ม'}
     </Button>
   );
+  // เซิร์ฟเวอร์ไม่ย้ายโต๊ะที่กำลังคิดเงิน
+  const moveButton = !ticket.claim && (
+    <Button
+      disabled={isBusy}
+      onClick={({ nativeEvent }) => {
+        // โต๊ะให้เลือกขึ้นมาแทนที่ปุ่มนี้
+        ignoreRepeatTap(nativeEvent);
+        onMove();
+      }}
+    >
+      ย้ายโต๊ะ
+    </Button>
+  );
+  const cancelButton = lines.length > 0 && (
+    <Button variant="danger" disabled={isBusy} onClick={() => setCancelling({ item: null })}>
+      ยกเลิกทั้งโต๊ะ
+    </Button>
+  );
 
   return (
-    <section className={styles.detailPane} aria-label={title}>
-      <div className={styles.phoneOnly}>
-        <Button size="small" disabled={isBusy} onClick={onBack}>
-          <Icon name="back" size={20} />
-          ทุกโต๊ะ
-        </Button>
-      </div>
-      <header>
-        <h1>{title}</h1>
-        <p className={styles.detail}>
-          เปิด {timeText(ticket.openedAt, now)}
-          {opener && ` โดย ${opener}`}
-        </p>
-      </header>
+    <section
+      className={styles.detailPane}
+      aria-label={title}
+      data-one-hand={isOneHand ? '' : undefined}
+    >
+      {isOneHand ? (
+        <>
+          <OrderBar title={title} detail={opened} syncPill={props.syncPill} />
+          <div className={styles.actions}>
+            {moveButton}
+            {cancelButton}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className={styles.phoneOnly}>
+            <Button size="small" disabled={isBusy} onClick={onBack}>
+              <Icon name="back" size={20} />
+              ทุกโต๊ะ
+            </Button>
+          </div>
+          <header>
+            <h1>{title}</h1>
+            <p className={styles.detail}>{opened}</p>
+          </header>
+        </>
+      )}
       <div className={styles.phoneOnly}>
         <Snackbar message={message} />
       </div>
@@ -188,56 +233,55 @@ export function TicketDetail(props: TicketDetailProps) {
           </Notice>
         )}
         {payAt && (
-          <>
-            <p className={styles.item}>
-              ยอดตอนนี้ <strong>{totalText(total)}</strong>
-            </p>
-            <Notice>
-              เครื่องนี้รับออเดอร์อย่างเดียว {payAt.length > 0 && `คิดเงินที่ ${payAt.join(' หรือ ')}`}
-            </Notice>
-          </>
+          <p className={styles.item}>
+            <span>ยอดตอนนี้{isOneHand && payAt.length > 0 && ` คิดเงินที่ ${payAt.join(' หรือ ')}`}</span>
+            <strong>{totalText(total)}</strong>
+          </p>
+        )}
+        {payAt && !isOneHand && (
+          <Notice>
+            เครื่องนี้รับออเดอร์อย่างเดียว {payAt.length > 0 && `คิดเงินที่ ${payAt.join(' หรือ ')}`}
+          </Notice>
         )}
         {serviceChargeBp > 0 && (
           <p className={styles.detail}>ยอดยังไม่รวม{serviceChargeLabel(serviceChargeBp)}</p>
         )}
-        <div className={styles.actions}>
-          {!payAt && orderButton}
-          {/* เซิร์ฟเวอร์ไม่ย้ายโต๊ะที่กำลังคิดเงิน */}
-          {!ticket.claim && (
-            <Button
+        {!isOneHand && (
+          <div className={styles.actions}>
+            {!payAt && orderButton}
+            {moveButton}
+            {!payAt && !hasDraft && lines.length > 0 && (
+              <Button
+                disabled={isBusy}
+                onClick={({ nativeEvent }) => {
+                  // รายการให้เลือกขึ้นมาแทนที่ปุ่มนี้
+                  ignoreRepeatTap(nativeEvent);
+                  onSplit();
+                }}
+              >
+                แยกบิล
+              </Button>
+            )}
+            {cancelButton}
+          </div>
+        )}
+        {isOneHand ? (
+          <div className={styles.nextRow}>
+            <IconButton
+              icon="back"
+              label="ทุกโต๊ะ"
               disabled={isBusy}
               onClick={({ nativeEvent }) => {
-                // โต๊ะให้เลือกขึ้นมาแทนที่ปุ่มนี้
+                // โต๊ะขึ้นมาแทนที่ปุ่มนี้
                 ignoreRepeatTap(nativeEvent);
-                onMove();
+                onBack();
               }}
-            >
-              ย้ายโต๊ะ
-            </Button>
-          )}
-          {!payAt && !hasDraft && lines.length > 0 && (
-            <Button
-              disabled={isBusy}
-              onClick={({ nativeEvent }) => {
-                // รายการให้เลือกขึ้นมาแทนที่ปุ่มนี้
-                ignoreRepeatTap(nativeEvent);
-                onSplit();
-              }}
-            >
-              แยกบิล
-            </Button>
-          )}
-          {lines.length > 0 && (
-            <Button
-              variant="danger"
-              disabled={isBusy}
-              onClick={() => setCancelling({ item: null })}
-            >
-              ยกเลิกทั้งโต๊ะ
-            </Button>
-          )}
-        </div>
-        {payAt && orderButton}
+            />
+            {orderButton}
+          </div>
+        ) : (
+          payAt && orderButton
+        )}
         {!payAt && !hasDraft && (
           <Button
             variant="next"

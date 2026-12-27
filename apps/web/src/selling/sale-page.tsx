@@ -16,7 +16,10 @@ import {
   Notice,
   Snackbar,
   TextField,
+  useKeyboardFrame,
+  usePhone,
 } from '../platform/index.ts';
+import { OrderBar } from '../restaurant/index.ts';
 import {
   type Cart,
   type CartLine,
@@ -40,6 +43,7 @@ import {
   readCartTable,
   readHeldBills,
   recallBill,
+  SyncPill,
   sendRound,
   useHeldBills,
   useLocalStock,
@@ -66,6 +70,7 @@ import { DiscountDialog } from './discount-dialog.tsx';
 import { heldTotal, newHeldBill } from './held-bill.ts';
 import { DiscardDialog, HeldBar, HeldBillsDialog, SwitchFailedDialog } from './held-bills.tsx';
 import { MembershipLock, MembershipNotice } from './membership-limit.tsx';
+import { MenuRows } from './menu-rows.tsx';
 import { OfflineLock, OfflineNotice } from './offline-limit.tsx';
 import { OptionsDialog } from './options-dialog.tsx';
 import { PayProblemDialog, PayProblemNotice } from './pay-problem.tsx';
@@ -177,6 +182,11 @@ export function SalePage(props: SalePageProps) {
   const [category, setCategory] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const search = useRef<HTMLInputElement>(null);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  /** สั่งเข้าโต๊ะบนมือถือ ปุ่มที่ใช้ทุกรอบอยู่ล่างจอ */
+  const isOneHand = usePhone() && table?.mode === 'order';
+  const [isSearching, setIsSearching] = useState(false);
+  const keyboardFrame = useKeyboardFrame(isOneHand && isSearching && view === 'products');
 
   const billSwitch = useBillSwitch(database, onTabReplaced);
   const { isRunningNow } = billSwitch;
@@ -438,6 +448,35 @@ export function SalePage(props: SalePageProps) {
     [catalog, add],
   );
 
+  const remove = (line: CartLine) =>
+    updateSale((now) => ({
+      cart: replaceLines(now.cart, removeLine(now.cart.lines, line.id)),
+      message: `ลบ ${line.name} แล้ว`,
+      beforeRemove: now.cart,
+      lastAdded: null,
+    }));
+  /** ลดหนึ่งชิ้นจากแถวเมนู `null` คือต้องไปเลือกแถวในรอบนี้เอง */
+  const less = useCallback(
+    (lineId: number | null) => {
+      if (lineId === null) return setView('bill');
+      updateSale((now) => {
+        const line = now.cart.lines.find(({ id }) => id === lineId);
+        if (!line) return now;
+        const isLast = line.qtyMilli <= 1000;
+        const next = isLast
+          ? removeLine(now.cart.lines, lineId)
+          : setQuantity(now.cart.lines, lineId, line.qtyMilli - 1000);
+        return {
+          cart: replaceLines(now.cart, next),
+          message: isLast ? `ลบ ${line.name} แล้ว` : null,
+          beforeRemove: isLast ? now.cart : null,
+          lastAdded: null,
+        };
+      });
+    },
+    [updateSale],
+  );
+
   /** สแกนระหว่างนี้จะทิ้งค่าที่ใส่ไว้ จึงไม่รับ */
   const isFilling =
     popup?.name === 'weight' || popup?.name === 'options' || popup?.name === 'discount';
@@ -491,6 +530,7 @@ export function SalePage(props: SalePageProps) {
   };
   const searchByName = () => {
     setPopup(null);
+    setIsSearching(true);
     setView('products');
     // รอให้หน้าต่างปิดก่อน เพราะเบราว์เซอร์คืนโฟกัสให้ปุ่มเดิม
     requestAnimationFrame(clearSearch);
@@ -520,7 +560,9 @@ export function SalePage(props: SalePageProps) {
           setView('bill');
         }}
       >
-        <span>ดูบิล {piecesInCart(lines)} รายการ</span>
+        <span>
+          {isOneHand ? `ดูรอบนี้ ${piecesInCart(lines)}` : `ดูบิล ${piecesInCart(lines)} รายการ`}
+        </span>
         {totals.status === 'ok' && (
           <span className={styles.total}>{formatBaht(totals.bill.totalSatang)}</span>
         )}
@@ -609,6 +651,98 @@ export function SalePage(props: SalePageProps) {
     </div>
   );
 
+  const searchField = (
+    <TextField
+      ref={search}
+      label="ค้นหาสินค้า"
+      hideLabel
+      icon="search"
+      placeholder="ค้นหาสินค้า"
+      enterKeyHint="search"
+      autoComplete="off"
+      value={query}
+      onChange={(event) => setQuery(event.target.value)}
+    />
+  );
+  const scanButton = <IconButton icon="scan" label="สแกนด้วยกล้อง" onClick={() => setView('scan')} />;
+  const categories = catalog.categories.length > 0 && (
+    <fieldset className={styles.categories}>
+      <legend className={styles.srOnly}>หมวดสินค้า</legend>
+      {[{ id: null, name: 'ทั้งหมด' }, ...catalog.categories].map(({ id, name }) => (
+        <button
+          key={id ?? 'all'}
+          type="button"
+          className={styles.category}
+          aria-pressed={selectedCategory === id}
+          onClick={() => {
+            setCategory(id);
+            setQuery('');
+          }}
+        >
+          {name}
+        </button>
+      ))}
+    </fieldset>
+  );
+  const openSearch = () => {
+    setIsSearching(true);
+    // ช่องค้นหาเพิ่งขึ้นมาแทนแถบหมวด
+    requestAnimationFrame(() => search.current?.focus());
+  };
+  const toTables = (
+    <IconButton
+      icon="back"
+      label="หน้าโต๊ะ"
+      disabled={billSwitch.isRunning}
+      onClick={({ nativeEvent }) => {
+        // โต๊ะขึ้นมาแทนที่ปุ่มนี้
+        ignoreRepeatTap(nativeEvent);
+        leave();
+      }}
+    />
+  );
+  const menu = (
+    <section className={styles.products} aria-label="สินค้า" data-one-hand="">
+      <MenuRows
+        key={`${selectedCategory}/${wanted}`}
+        products={products}
+        modifierGroups={catalog.modifierGroups}
+        lines={lines}
+        lowStock={lowStock}
+        onPick={pick}
+        onLess={less}
+        onClearSearch={wanted ? clearSearch : null}
+      />
+      {phoneSnack}
+      <div className={styles.tools}>
+        {isSearching ? (
+          <>
+            <div className={styles.search}>{searchField}</div>
+            {scanButton}
+            <IconButton
+              icon="close"
+              label="ปิดค้นหา"
+              onClick={() => {
+                setIsSearching(false);
+                setQuery('');
+                requestAnimationFrame(() => searchButton.current?.focus());
+              }}
+            />
+          </>
+        ) : (
+          <>
+            {categories || <div className={styles.search} />}
+            <IconButton ref={searchButton} icon="search" label="ค้นหาสินค้า" onClick={openSearch} />
+          </>
+        )}
+      </div>
+      <div className={styles.nextRow}>
+        {toTables}
+        {openBill}
+      </div>
+    </section>
+  );
+
   if (closed) {
     return (
       <ClosedPage
@@ -667,8 +801,16 @@ export function SalePage(props: SalePageProps) {
     );
   }
   return (
-    <div className={styles.frame}>
-      {placeBar}
+    <div className={styles.frame} data-one-hand={isOneHand ? '' : undefined} style={keyboardFrame}>
+      {isOneHand && table ? (
+        <OrderBar
+          title={tableLabel(table.tableName)}
+          detail={view === 'bill' ? 'ทวนก่อนสั่ง' : 'กำลังสั่ง'}
+          syncPill={<SyncPill database={database} />}
+        />
+      ) : (
+        placeBar
+      )}
       {status && status.offline.level !== 'ok' && <OfflineNotice status={status} />}
       {membership && !isOffline && (
         <MembershipNotice membership={membership} role={seller.role} onRenew={onRenew} />
@@ -684,54 +826,43 @@ export function SalePage(props: SalePageProps) {
       <div className={styles.sale} data-view={view} data-paying={isPayingTable ? '' : undefined}>
         {isPayingTable ? null : view === 'scan' ? (
           <section className={styles.scan} aria-label="สแกนด้วยกล้อง">
-            <div>
-              <Button onClick={() => setView('products')}>
-                <Icon name="back" />
-                กลับหน้าขาย
-              </Button>
-            </div>
+            {!isOneHand && (
+              <div>
+                <Button onClick={() => setView('products')}>
+                  <Icon name="back" />
+                  กลับหน้าขาย
+                </Button>
+              </div>
+            )}
             <CameraPanel mode={cameraMode} onCode={scan} />
             {phoneSnack}
-            {openBill}
+            {isOneHand ? (
+              <div className={styles.nextRow}>
+                <IconButton
+                  icon="back"
+                  label="กลับไปเลือกเมนู"
+                  onClick={({ nativeEvent }) => {
+                    // ปุ่มกลับหน้าโต๊ะขึ้นมาแทนที่ปุ่มนี้
+                    ignoreRepeatTap(nativeEvent);
+                    setView('products');
+                  }}
+                />
+                {openBill}
+              </div>
+            ) : (
+              openBill
+            )}
           </section>
+        ) : isOneHand ? (
+          menu
         ) : (
           <section className={styles.products} aria-label="สินค้า">
             <div className={styles.tools}>
-              <div className={styles.search}>
-                <TextField
-                  ref={search}
-                  label="ค้นหาสินค้า"
-                  hideLabel
-                  icon="search"
-                  placeholder="ค้นหาสินค้า"
-                  enterKeyHint="search"
-                  autoComplete="off"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                />
-              </div>
-              <IconButton icon="scan" label="สแกนด้วยกล้อง" onClick={() => setView('scan')} />
+              <div className={styles.search}>{searchField}</div>
+              {scanButton}
             </div>
             {heldBar}
-            {catalog.categories.length > 0 && (
-              <fieldset className={styles.categories}>
-                <legend className={styles.srOnly}>หมวดสินค้า</legend>
-                {[{ id: null, name: 'ทั้งหมด' }, ...catalog.categories].map(({ id, name }) => (
-                  <button
-                    key={id ?? 'all'}
-                    type="button"
-                    className={styles.category}
-                    aria-pressed={selectedCategory === id}
-                    onClick={() => {
-                      setCategory(id);
-                      setQuery('');
-                    }}
-                  >
-                    {name}
-                  </button>
-                ))}
-              </fieldset>
-            )}
+            {categories}
             <ProductGrid
               key={`${selectedCategory}/${wanted}`}
               products={products}
@@ -752,6 +883,7 @@ export function SalePage(props: SalePageProps) {
           oversold={oversold}
           snack={snack}
           warning={warning}
+          isOneHand={isOneHand}
           onBack={() => setView('products')}
           onChannel={(next) =>
             updateSale((now) => ({
@@ -761,14 +893,7 @@ export function SalePage(props: SalePageProps) {
             }))
           }
           onQuantity={(id, qtyMilli) => change((now) => setQuantity(now, id, qtyMilli))}
-          onRemove={(line) =>
-            updateSale((now) => ({
-              cart: replaceLines(now.cart, removeLine(now.cart.lines, line.id)),
-              message: `ลบ ${line.name} แล้ว`,
-              beforeRemove: now.cart,
-              lastAdded: null,
-            }))
-          }
+          onRemove={remove}
           discount={discount}
           isApprovalMissing={isApprovalMissing}
           onDiscount={(line) =>

@@ -60,23 +60,12 @@ const ProductTile = memo(function ProductTile(props: TileProps) {
   );
 });
 
-type GridProps = {
-  products: readonly Product[];
-  quantities: ReadonlyMap<string, number>;
-  /** คงเหลือของสินค้าที่ใกล้หมด */
-  lowStock: OnHandByProduct;
-  onPick: (product: Product) => void;
-  /** มีเมื่อกำลังค้นหาอยู่ */
-  onClearSearch: (() => void) | null;
-};
-
-/** ใส่ `key` ใหม่เมื่อเปลี่ยนหมวดหรือคำค้น เพื่อเริ่มจากบนสุด */
-export const ProductGrid = memo(function ProductGrid(props: GridProps) {
-  const { products, quantities, lowStock, onPick, onClearSearch } = props;
+/** วาดรายการยาวเพิ่มเมื่อเลื่อนใกล้ถึงท้าย */
+export function usePaging(total: number) {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const scroller = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
-  const hasMore = limit < products.length;
+  const hasMore = limit < total;
 
   // สร้างตัวจับใหม่ทุกครั้งที่วาดเพิ่ม เพราะถ้าท้ายรายการยังอยู่ในระยะ ตัวเดิมจะไม่แจ้งซ้ำ
   // biome-ignore lint/correctness/useExhaustiveDependencies: limit ทำให้เริ่มจับใหม่
@@ -92,14 +81,33 @@ export const ProductGrid = memo(function ProductGrid(props: GridProps) {
     return () => observer.disconnect();
   }, [hasMore, limit]);
 
-  if (products.length === 0) {
-    return (
-      <div className={styles.noProducts}>
-        <p>{onClearSearch ? 'ไม่พบสินค้าที่ค้นหา' : 'ยังไม่มีสินค้าในหมวดนี้'}</p>
-        {onClearSearch && <Button onClick={onClearSearch}>ล้างคำค้น</Button>}
-      </div>
-    );
-  }
+  return { limit, scroller, end, hasMore };
+}
+
+/** `onClearSearch` มีเมื่อกำลังค้นหาอยู่ */
+export const NoProducts = ({ onClearSearch }: { onClearSearch: (() => void) | null }) => (
+  <div className={styles.noProducts}>
+    <p>{onClearSearch ? 'ไม่พบสินค้าที่ค้นหา' : 'ยังไม่มีสินค้าในหมวดนี้'}</p>
+    {onClearSearch && <Button onClick={onClearSearch}>ล้างคำค้น</Button>}
+  </div>
+);
+
+type GridProps = {
+  products: readonly Product[];
+  quantities: ReadonlyMap<string, number>;
+  /** คงเหลือของสินค้าที่ใกล้หมด */
+  lowStock: OnHandByProduct;
+  onPick: (product: Product) => void;
+  /** มีเมื่อกำลังค้นหาอยู่ */
+  onClearSearch: (() => void) | null;
+};
+
+/** ใส่ `key` ใหม่เมื่อเปลี่ยนหมวดหรือคำค้น เพื่อเริ่มจากบนสุด */
+export const ProductGrid = memo(function ProductGrid(props: GridProps) {
+  const { products, quantities, lowStock, onPick, onClearSearch } = props;
+  const { limit, scroller, end, hasMore } = usePaging(products.length);
+
+  if (products.length === 0) return <NoProducts onClearSearch={onClearSearch} />;
   return (
     <div ref={scroller} className={styles.gridScroll}>
       <div className={styles.grid}>

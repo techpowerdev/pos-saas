@@ -53,6 +53,8 @@ type BillPanelProps = {
   oversold: OnHandByProduct;
   snack: Snack | null;
   warning: ReactNode;
+  /** หน้าสั่งด้วยมือเดียว ปุ่มกลับไปเลือกเมนูอยู่ข้างปุ่มสั่ง */
+  isOneHand: boolean;
   onBack: () => void;
   onChannel: (channel: CartChannel) => void;
   onQuantity: (id: number, qtyMilli: number) => void;
@@ -77,6 +79,7 @@ type BillPanelProps = {
 export function BillPanel(props: BillPanelProps) {
   const { lines, channel, totals, oversold, snack, warning } = props;
   const { onBack, onChannel, onQuantity, onRemove, onHold, isBusy, onPay } = props;
+  const { isOneHand } = props;
   const { discount, isApprovalMissing, onDiscount, onClearDiscount } = props;
   const bill = totals.status === 'ok' ? totals.bill : null;
   const vatRateBp = bill?.vatRateBp ?? null;
@@ -93,8 +96,8 @@ export function BillPanel(props: BillPanelProps) {
   }, [lastId]);
 
   return (
-    <section className={styles.bill} aria-label="บิล">
-      {!isPaying && (
+    <section className={styles.bill} aria-label="บิล" data-one-hand={isOneHand ? '' : undefined}>
+      {!isPaying && !isOneHand && (
         <div className={styles.phoneOnly}>
           <Button onClick={onBack}>
             <Icon name="back" />
@@ -254,7 +257,19 @@ export function BillPanel(props: BillPanelProps) {
           </div>
         )}
         {isApprovalMissing && <Notice icon="lock">ต้องให้เจ้าของอนุมัติส่วนลดก่อนรับเงิน</Notice>}
-        <div className={styles.wideButton}>
+        <div className={isOneHand ? `${styles.wideButton} ${styles.nextRow}` : styles.wideButton}>
+          {isOneHand && (
+            <Button
+              disabled={isBusy}
+              onClick={({ nativeEvent }) => {
+                // ปุ่มกลับหน้าโต๊ะขึ้นมาแทนที่ปุ่มนี้
+                ignoreRepeatTap(nativeEvent);
+                onBack();
+              }}
+            >
+              เพิ่มเมนู
+            </Button>
+          )}
           <Button
             variant="next"
             disabled={!bill || isBusy}
