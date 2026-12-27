@@ -1,4 +1,12 @@
-import { MAX_BILL_LINES, MAX_PAYMENTS, shareEqually, tableLabel } from '@pos/core';
+import {
+  MAX_BILL_LINES,
+  MAX_PAYMENTS,
+  type ServiceChargeRule,
+  serviceChargeLabel,
+  shareEqually,
+  tableLabel,
+  tableServiceCharge,
+} from '@pos/core';
 import { useEffect, useRef } from 'react';
 import {
   Button,
@@ -12,6 +20,7 @@ import {
   QuantityStepper,
 } from '../platform/index.ts';
 import {
+  billTotal,
   type ChosenItem,
   chooseItems,
   mergeOrdered,
@@ -46,6 +55,7 @@ const WAYS = [
 type SplitBillProps = {
   ticket: OpenTicket;
   draft: SplitDraft;
+  serviceCharge: ServiceChargeRule;
   isBusy: boolean;
   /** กำลังจองคิดเงินกับเซิร์ฟเวอร์ */
   isClaiming: boolean;
@@ -56,7 +66,7 @@ type SplitBillProps = {
 
 /** เลือกว่าบิลนี้เก็บเงินรายการไหน หรือหารทั้งโต๊ะเท่ากัน (ADR R4-02) */
 export function SplitBill(props: SplitBillProps) {
-  const { ticket, draft, isBusy, isClaiming, onChange, onBack, onPay } = props;
+  const { ticket, draft, serviceCharge, isBusy, isClaiming, onChange, onBack, onPay } = props;
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus(), []);
   const label = tableLabel(ticket.tableName);
@@ -64,11 +74,14 @@ export function SplitBill(props: SplitBillProps) {
   const groups = splitGroups(ticket.items);
   const chosen = chooseItems(groups, draft.wanted);
   const chosenLines = mergeOrdered(onlyChosen(ticket.items, chosen) ?? []);
-  const tableTotal = orderedTotal(mergeOrdered(ticket.items));
+  const tableLines = mergeOrdered(ticket.items);
+  const tableTotal = orderedTotal(tableLines);
   const chosenTotal = orderedTotal(chosenLines);
-  const wholeTotal = payableTotal(ticket.items, ticket.bill);
+  const wholeTotal = payableTotal(ticket.items, ticket.bill, serviceCharge);
   const shares = wholeTotal === null ? null : shareEqually(wholeTotal, draft.people);
-  const isTooLong = (isByItems ? chosenLines : mergeOrdered(ticket.items)).length > MAX_BILL_LINES;
+  const billLines = isByItems ? chosenLines : tableLines;
+  const { serviceChargeBp } = tableServiceCharge(serviceCharge, billLines);
+  const isTooLong = billLines.length > MAX_BILL_LINES;
   const rows = groups.flatMap((group) => group.rows);
   const isShort = Object.entries(draft.wanted).some(
     ([key, qtyMilli]) => qtyMilli > (rows.find((row) => row.key === key)?.line.qtyMilli ?? 0),
@@ -106,7 +119,10 @@ export function SplitBill(props: SplitBillProps) {
         <h1 ref={title} tabIndex={-1}>
           แยกบิล {label}
         </h1>
-        <p className={styles.detail}>ยังไม่จ่าย {totalText(tableTotal)}</p>
+        <p className={styles.detail}>
+          ยังไม่จ่าย {totalText(tableTotal)}
+          {serviceCharge.rateBp > 0 && ` ยังไม่รวม${serviceChargeLabel(serviceCharge.rateBp)}`}
+        </p>
       </header>
       <ChoiceGroup
         label="วิธีแยกบิล"
@@ -208,9 +224,16 @@ export function SplitBill(props: SplitBillProps) {
             </strong>
           </p>
         )}
+        {serviceChargeBp > 0 && (
+          <p className={styles.detail}>
+            {isByItems ? 'ยอดบนปุ่ม' : 'ยอดของแต่ละคน'}รวม{serviceChargeLabel(serviceChargeBp)} แล้ว
+          </p>
+        )}
         <Button
           variant="next"
-          disabled={isBusy || isTooLong || (isByItems ? !chosen.length || !chosenTotal : !shares)}
+          disabled={
+            isBusy || isTooLong || (isByItems ? !chosen.length || chosenTotal === null : !shares)
+          }
           onClick={({ nativeEvent }) => {
             // ปุ่มรับเงินขึ้นมาแทนที่ปุ่มนี้
             ignoreRepeatTap(nativeEvent);
@@ -222,7 +245,7 @@ export function SplitBill(props: SplitBillProps) {
           {isClaiming
             ? 'กำลังเช็กกับเครื่องอื่น'
             : isByItems
-              ? `คิดเงินบิลนี้ ${totalText(chosenTotal)}`
+              ? `คิดเงินบิลนี้ ${totalText(billTotal(chosenLines, serviceCharge))}`
               : `รับเงินทีละคน ${totalText(wholeTotal)}`}
         </Button>
       </footer>

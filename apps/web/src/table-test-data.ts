@@ -43,9 +43,16 @@ export const testTable = (n: number, zone: string | null = null) => ({
 });
 
 /** ร้านเดิมที่เปิดใช้โต๊ะ และมีโต๊ะ 1 ถึง `count` */
-export const withTables = (data: PullResponse, count: number): PullResponse => ({
+export const withTables = (
+  data: PullResponse,
+  count: number,
+  serviceChargeBp = 0,
+): PullResponse => ({
   ...data,
-  shops: data.shops.map((shop) => ({ ...shop, modules: { ...shop.modules, tables: true } })),
+  shops: data.shops.map((shop) => ({
+    ...shop,
+    modules: { ...shop.modules, tables: true, service_charge_bp: serviceChargeBp },
+  })),
   diningTables: Array.from({ length: count }, (_, index) =>
     testTable(index + 1, index % 2 ? 'ในร้าน' : 'สวน'),
   ),

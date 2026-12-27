@@ -1,4 +1,10 @@
-import { MAX_BILL_LINES, tableLabel } from '@pos/core';
+import {
+  MAX_BILL_LINES,
+  type ServiceChargeRule,
+  serviceChargeLabel,
+  tableLabel,
+  tableServiceCharge,
+} from '@pos/core';
 import { useState } from 'react';
 import { Button, formatBaht, Icon, ignoreRepeatTap, Notice, Snackbar } from '../platform/index.ts';
 import {
@@ -19,6 +25,7 @@ type TicketDetailProps = {
   hasOtherRegisters: boolean;
   /** จุดที่คิดเงินได้ เมื่อเครื่องนี้รับออเดอร์อย่างเดียว `null` คือคิดเงินที่เครื่องนี้ได้ */
   payAt: readonly string[] | null;
+  serviceCharge: ServiceChargeRule;
   sellerId: string;
   isBusy: boolean;
   /** กำลังจองคิดเงินกับเซิร์ฟเวอร์ */
@@ -55,6 +62,7 @@ export function TicketDetail(props: TicketDetailProps) {
   const now = new Date().toISOString();
   const lines = mergeOrdered(ticket.items);
   const total = orderedTotal(lines);
+  const { serviceChargeBp } = tableServiceCharge(props.serviceCharge, lines);
   const isTooLong = lines.length > MAX_BILL_LINES;
   const opener = staffNames[ticket.openedBy];
   const title = tableLabel(ticket.tableName);
@@ -188,6 +196,9 @@ export function TicketDetail(props: TicketDetailProps) {
               เครื่องนี้รับออเดอร์อย่างเดียว {payAt.length > 0 && `คิดเงินที่ ${payAt.join(' หรือ ')}`}
             </Notice>
           </>
+        )}
+        {serviceChargeBp > 0 && (
+          <p className={styles.detail}>ยอดยังไม่รวม{serviceChargeLabel(serviceChargeBp)}</p>
         )}
         <div className={styles.actions}>
           {!payAt && orderButton}

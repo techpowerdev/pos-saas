@@ -23,9 +23,9 @@ import type { AskOwner, Seller } from './discount.ts';
 import { OpenShiftPage } from './open-shift.tsx';
 import styles from './sale.module.css';
 import { SaleFloor } from './sale-floor.tsx';
-import type { TaxInfo } from './sale-page.tsx';
 import { OpenFailed, Opening, SaleTabGate } from './sale-tab-gate.tsx';
 import { forgetUnsavedCart, loadCart } from './use-saved-cart.ts';
+import type { TaxInfo } from './vat-rate.ts';
 
 type State =
   | { name: 'loading' | 'not-ready' | 'no-doc-series' | 'failed' }

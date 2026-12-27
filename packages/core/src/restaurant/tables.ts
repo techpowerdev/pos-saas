@@ -62,6 +62,43 @@ export const SERVICE_CHARGE_CHOICES_BP = [0, 300, 500, 700, 1000] as const;
 export const serviceChargeRate = ({ modules }: { modules: Record<string, unknown> }): number =>
   SERVICE_CHARGE_CHOICES_BP.find((bp) => bp === modules.service_charge_bp) ?? 0;
 
+/** ชื่อบรรทัดค่าบริการที่ลูกค้าและร้านเห็น เช่น "ค่าบริการ 10%" */
+export const serviceChargeLabel = (serviceChargeBp: number): string =>
+  `ค่าบริการ ${serviceChargeBp / 100}%`;
+
+/** สิ่งที่ใช้ตัดสินว่าบิลของโต๊ะคิดค่าบริการหรือไม่ */
+export type ServiceChargeRule = {
+  /** อัตราของร้านตอนเปิดหน้าคิดเงิน */
+  rateBp: number;
+  /** `null` คือร้านไม่จด VAT ถ้าไม่รู้ให้ถือว่าจด */
+  vatRateBp: number | null | undefined;
+  /** คนขายกด "ไม่คิด" */
+  isWaived?: boolean;
+};
+
+/**
+ * `exempt` คือร้านจด VAT มีสินค้ายกเว้นในบิล ยังไม่มีคำตอบว่าต้องแบ่งค่าบริการอย่างไร
+ * จึงไม่คิดทั้งบิล (ADR R5-01) `rateBp` คืออัตราที่จะคิดถ้าไม่มีเหตุยกเว้น
+ */
+export type TableServiceCharge = {
+  status: 'none' | 'charged' | 'waived' | 'exempt';
+  rateBp: number;
+  /** อัตราที่ใช้คิดบิล */
+  serviceChargeBp: number;
+};
+
+export function tableServiceCharge(
+  { rateBp, vatRateBp, isWaived = false }: ServiceChargeRule,
+  lines: readonly { taxCategory: 'vat' | 'exempt' }[],
+): TableServiceCharge {
+  if (rateBp === 0) return { status: 'none', rateBp, serviceChargeBp: 0 };
+  if (vatRateBp !== null && lines.some(({ taxCategory }) => taxCategory === 'exempt')) {
+    return { status: 'exempt', rateBp, serviceChargeBp: 0 };
+  }
+  if (isWaived) return { status: 'waived', rateBp, serviceChargeBp: 0 };
+  return { status: 'charged', rateBp, serviceChargeBp: rateBp };
+}
+
 /** เหตุผลที่เลือกได้เมื่อยกเลิกสิ่งที่สั่งเข้าโต๊ะแล้ว */
 export const TICKET_CANCEL_REASONS = [
   'changed_mind',

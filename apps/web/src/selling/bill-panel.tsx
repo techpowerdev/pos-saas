@@ -1,4 +1,10 @@
-import { type Bill, type Discount, tableLabel } from '@pos/core';
+import {
+  type Bill,
+  type Discount,
+  serviceChargeLabel,
+  type TableServiceCharge,
+  tableLabel,
+} from '@pos/core';
 import { type ReactNode, useEffect, useRef } from 'react';
 import {
   Button,
@@ -58,6 +64,10 @@ type BillPanelProps = {
   /** `null` คือลดทั้งบิล */
   onDiscount: (line: CartLine | null) => void;
   onClearDiscount: () => void;
+  /** ค่าบริการของบิลโต๊ะ */
+  serviceCharge: TableServiceCharge;
+  /** `true` คือไม่คิดค่าบริการในบิลนี้ */
+  onWaive: (isWaived: boolean) => void;
   onHold: () => void;
   /** กำลังพักหรือเรียกบิล */
   isBusy: boolean;
@@ -70,7 +80,7 @@ export function BillPanel(props: BillPanelProps) {
   const { discount, isApprovalMissing, onDiscount, onClearDiscount } = props;
   const bill = totals.status === 'ok' ? totals.bill : null;
   const vatRateBp = bill?.vatRateBp ?? null;
-  const { table } = props;
+  const { table, serviceCharge, onWaive } = props;
   const isOrdering = table?.mode === 'order';
   const isPaying = table?.mode === 'pay';
 
@@ -194,12 +204,19 @@ export function BillPanel(props: BillPanelProps) {
             เอาส่วนลดออก
           </Button>
         )}
+        {bill && bill.serviceChargeSatang > 0 && (
+          <div className={styles.amountRow}>
+            <span>รวมรายการ</span>
+            <span>{formatBaht(bill.itemsSatang)}</span>
+          </div>
+        )}
         {bill && discount && (
           <div className={styles.discountRow}>
             <span>ลดทั้งบิล</span>
             <span>−{formatBaht(bill.billDiscountSatang)}</span>
           </div>
         )}
+        {bill && <ServiceCharge {...{ bill, serviceCharge, isBusy, onWaive }} />}
         {lines.length > 0 && !isOrdering && (
           <div className={styles.billTools}>
             {bill && (
@@ -255,5 +272,41 @@ export function BillPanel(props: BillPanelProps) {
         </div>
       </footer>
     </section>
+  );
+}
+
+type ServiceChargeProps = Pick<BillPanelProps, 'serviceCharge' | 'isBusy' | 'onWaive'> & {
+  bill: Bill;
+};
+
+/** ลูกค้าไม่ยอมจ่ายค่าบริการได้ คนขายจึงกดไม่คิดได้เอง และเจ้าของเห็นในประวัติ (ADR R5-01) */
+function ServiceCharge({ bill, serviceCharge, isBusy, onWaive }: ServiceChargeProps) {
+  const { status, rateBp } = serviceCharge;
+  const label = serviceChargeLabel(rateBp);
+  // บิล 0 บาทไม่มีค่าบริการให้เลือก
+  if (status === 'none' || bill.itemsSatang === bill.billDiscountSatang) return null;
+  if (status === 'exempt') {
+    return <p className={styles.serviceNote}>ไม่คิด{label} เพราะบิลนี้มีสินค้ายกเว้น VAT</p>;
+  }
+  const isWaived = status === 'waived';
+  return (
+    <div className={styles.amountRow}>
+      <span>{isWaived ? `ไม่คิด${label}` : label}</span>
+      <span className={styles.serviceAmount}>
+        <Button
+          size="small"
+          disabled={isBusy}
+          aria-label={isWaived ? `กลับมาคิด${label}` : `ไม่คิด${label}`}
+          onClick={({ nativeEvent }) => {
+            // แตะซ้ำที่เดิมจะกลับเป็นค่าเดิม
+            ignoreRepeatTap(nativeEvent);
+            onWaive(!isWaived);
+          }}
+        >
+          {isWaived ? 'กลับมาคิด' : 'ไม่คิด'}
+        </Button>
+        {formatBaht(bill.serviceChargeSatang)}
+      </span>
+    </div>
   );
 }

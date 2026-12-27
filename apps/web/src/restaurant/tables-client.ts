@@ -22,6 +22,8 @@ export function createTablesClient({ request }: Pick<OwnerConnection, 'request'>
     settings: () => request(shopSettingsSchema, 'GET', '/v1/shop/settings'),
     setUsesTables: (usesTables: boolean) =>
       request(shopSettingsSchema, 'PATCH', '/v1/shop/settings', { usesTables }),
+    setServiceCharge: (serviceChargeBp: number) =>
+      request(shopSettingsSchema, 'PATCH', '/v1/shop/settings', { serviceChargeBp }),
     list: async () => (await request(diningTableListSchema, 'GET', path)).tables,
     add: async (tables: NewDiningTable[]) =>
       (await request(diningTableListSchema, 'POST', path, { tables })).tables,

@@ -1,5 +1,6 @@
 import {
   MAX_BILL_LINES,
+  serviceChargeRate,
   type TicketClaim,
   ticketMoveSchema,
   ticketOrderSchema,
@@ -71,6 +72,8 @@ export type OpenTables = {
   payAt: string[];
   /** ตามรหัส ไม่มีเมื่อพนักงานถูกลบออกจากเครื่องแล้ว */
   staffNames: Record<string, string>;
+  /** อัตราค่าบริการของร้านตอนนี้ 0 คือไม่คิด */
+  serviceChargeBp: number;
   /** การย้ายจากเครื่องนี้ที่ไม่มีผล และโต๊ะที่บิลอยู่ตอนนี้ */
   lostMoves: { id: string; from: string; to: string; now: string }[];
 };
@@ -86,9 +89,13 @@ function readWith<T>(database: DeviceDatabase, read: () => Promise<T>): Promise<
   );
 }
 
-function writeWith<T>(database: DeviceDatabase, write: () => Promise<T>): Promise<T> {
+function writeWith<T>(
+  database: DeviceDatabase,
+  write: () => Promise<T>,
+  tables = ticketTables(database),
+): Promise<T> {
   return withLocalErrors(() =>
-    database.transaction('rw', ticketTables(database), async () => {
+    database.transaction('rw', tables, async () => {
       await database.requireSaleTab();
       return write();
     }),
@@ -241,6 +248,7 @@ export function readTables(database: DeviceDatabase): Promise<OpenTables> {
           hasOtherRegisters: stations.hasOthers,
           payAt: stations.payAt,
           staffNames: Object.fromEntries(people.map(({ id, name }) => [id, name])),
+          serviceChargeBp: shop ? serviceChargeRate(shop) : 0,
           lostMoves: sentMoves.flatMap(({ id, ticketId, from, to, isLost }) => {
             const bill = isLost && bills.find(({ ids }) => ids.includes(ticketId));
             return bill ? { id, from: from.name, to: to.name, now: bill.ticket.tableName } : [];
@@ -305,7 +313,7 @@ export function openTable(
   database: DeviceDatabase,
   { table, current, hold }: OpenTableRequest,
 ): Promise<PlacedCart> {
-  return writeWith(database, async () => {
+  const open = async () => {
     const now = await database.readState('cartTable');
     if (now?.ticketId === table.ticketId && now.mode === table.mode) {
       return { cart: await readCartRows(database), table: now };
@@ -344,11 +352,32 @@ export function openTable(
       cart = isKept && ticket.bill ? ticket.bill : { ...EMPTY_ROUND, lines };
       const { deviceId } = await database.requireDevice();
       const seenClaim = othersClaim(ticket, deviceId);
-      placed = { ...placed, items: payableItems(chosen), seenClaim };
+      const shop = await database.shops.toCollection().first();
+      const serviceChargeBp = shop ? serviceChargeRate(shop) : 0;
+      placed = { ...placed, items: payableItems(chosen), seenClaim, serviceChargeBp };
     }
     await putUnpaidCart(database, cart);
     await database.writeState('cartTable', placed);
     return { cart, table: placed };
+  };
+  return writeWith(database, open, [...ticketTables(database), database.shops]);
+}
+
+/** ไม่คิดค่าบริการในบิลที่กำลังคิดเงิน หรือกลับมาคิดตามเดิม รับเงินไปแล้วเปลี่ยนไม่ได้ สั่งซ้ำได้ผลเดิม */
+export function waiveServiceCharge(
+  database: DeviceDatabase,
+  { ticketId }: Pick<CartTable, 'ticketId'>,
+  isWaived: boolean,
+): Promise<void> {
+  return writeWith(database, async () => {
+    const now = await database.readState('cartTable');
+    if (now?.ticketId !== ticketId || now.mode !== 'pay') throw new LocalError('ticket_changed');
+    if ((await readPaymentRows(database)).length > 0) throw new LocalError('cart_has_payments');
+    const { isServiceChargeWaived: _before, ...table } = now;
+    await database.writeState('cartTable', {
+      ...table,
+      ...(isWaived && { isServiceChargeWaived: true as const }),
+    });
   });
 }
 
@@ -624,9 +653,9 @@ export async function requirePayableTable(
   return { ...now, items: payableItems(chosen) };
 }
 
-/** ยอดที่ยังไม่จ่ายของโต๊ะ `null` คือแอปรุ่นนี้คิดไม่ได้ เรียกใน transaction ที่อ่านตารางของโต๊ะได้ */
-export const readUnpaidTotal = async (database: DeviceDatabase, ticketId: string) =>
-  orderedTotal(mergeOrdered((await readBill(database, ticketId)).items));
+/** สิ่งที่ยังไม่จ่ายของโต๊ะ เรียกใน transaction ที่อ่านตารางของโต๊ะได้ */
+export const readUnpaidLines = async (database: DeviceDatabase, ticketId: string) =>
+  mergeOrdered((await readBill(database, ticketId)).items);
 
 /** เรียกใน transaction ที่บันทึกบิลของโต๊ะแล้ว รายการที่บิลนี้ไม่ได้คิดเงินยังค้างที่โต๊ะ */
 export async function closeTicket(

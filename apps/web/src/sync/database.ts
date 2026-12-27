@@ -234,6 +234,10 @@ export type CartTable = Pick<Ticket, 'tableId' | 'tableName' | 'openedBy' | 'ope
   isSplit?: true;
   /** การจองของเครื่องอื่นที่คนขายเห็นแล้วยังคิดเงินต่อ ถ้าเปลี่ยนไปจากนี้ต้องหยุดบอก */
   seenClaim?: TicketClaim | null;
+  /** อัตราค่าบริการตอนเปิดหน้าคิดเงิน เจ้าของเปลี่ยนทีหลังแล้วบิลนี้ไม่เปลี่ยน ไม่มีคือไม่คิด (ADR R5-01) */
+  serviceChargeBp?: number;
+  /** คนขายกดไม่คิดค่าบริการในบิลนี้ */
+  isServiceChargeWaived?: true;
 };
 
 /** ยอดที่รับแล้วของบิลที่ทำอยู่ คนขายเป็นผู้ยืนยัน */

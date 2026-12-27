@@ -184,3 +184,22 @@ it('โหลดไม่สำเร็จบอกสาเหตุและ�
   await button('ลองใหม่').click();
   await useSwitch().waitFor();
 });
+
+it('เปิดคิดค่าบริการได้ 10% ก่อน เปลี่ยนอัตราหรือปิดได้ และไม่มีการ์ดเมื่อไม่ใช้โต๊ะ', async () => {
+  await openCard();
+  const chargeSwitch = page.getByRole('switch', { name: 'คิดค่าบริการ' });
+  expect(await chargeSwitch.count()).toBe(0);
+  await useSwitch().click();
+  await chargeSwitch.click();
+  await page.getByText('ลูกค้าจ่าย 550.00').waitFor();
+  await page.getByText('ติดป้ายบอกค่าบริการให้ลูกค้าเห็นก่อนสั่ง').waitFor();
+  expect(api.serviceChargeBp).toBe(1000);
+  await everySize('service-charge');
+  await page.getByText('5%', { exact: true }).click();
+  await page.getByText('ลูกค้าจ่าย 525.00').waitFor();
+  expect(api.serviceChargeBp).toBe(500);
+  await chargeSwitch.click();
+  await page.getByText('ลูกค้าจ่าย').waitFor({ state: 'detached' });
+  expect(api.serviceChargeBp).toBe(0);
+  expect(api.usesTables).toBe(true);
+});

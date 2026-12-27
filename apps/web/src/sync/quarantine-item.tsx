@@ -9,6 +9,7 @@ import {
   type QuarantinedItem,
   type ResolveQuarantine,
   refundCreateSchema,
+  serviceChargeLabel,
   shiftCloseSchema,
   shiftOpenSchema,
   waivedCodes,
@@ -268,7 +269,10 @@ function Bill({ order, item }: { order: OrderCreate; item: QuarantinedItem }) {
         ))}
         {discountSatang > 0 && <Line label="ส่วนลด" value={`-${formatBaht(discountSatang)}`} />}
         {order.serviceChargeSatang > 0 && (
-          <Line label="ค่าบริการ" value={formatBaht(order.serviceChargeSatang)} />
+          <Line
+            label={serviceChargeLabel(order.serviceChargeBp)}
+            value={formatBaht(order.serviceChargeSatang)}
+          />
         )}
         <Line label="รวม" value={formatBaht(order.totalSatang)} isStrong />
         {order.payments.map((payment, index) => (

@@ -20,8 +20,7 @@ type ClosedPageProps = {
 /** แสดงหลังบันทึกบิลลงเครื่องสำเร็จแล้วเท่านั้น */
 export function ClosedPage(props: ClosedPageProps) {
   const { database, closed, receipt, onReceipt, onSplitNext, onNext } = props;
-  const { opId, documentNo, totalSatang, changeSatang, queueNo, channel, tableName, leftSatang } =
-    closed;
+  const { opId, documentNo, totalSatang, changeSatang, queueNo, channel, tableName, left } = closed;
   const nextText = tableName === null ? 'ขายบิลต่อไป' : 'กลับไปหน้าโต๊ะ';
   const channelName = CHANNEL_NAMES[channel];
   const { isPractice } = database;
@@ -45,11 +44,16 @@ export function ClosedPage(props: ClosedPageProps) {
                   <strong>{tableLabel(tableName)}</strong>
                 </div>
               )}
-              {leftSatang !== null && leftSatang > 0 && (
-                <p className={styles.left}>
-                  ยังไม่จ่าย <strong>{formatBaht(leftSatang)}</strong>
-                </p>
-              )}
+              {left &&
+                (left.satang === 0 ? (
+                  <p className={styles.left}>
+                    โต๊ะยังไม่ว่าง <strong>เหลือของราคา 0 บาท {left.count} รายการ</strong>
+                  </p>
+                ) : (
+                  <p className={styles.left}>
+                    ยังไม่จ่าย <strong>{left.satang === null ? '–' : formatBaht(left.satang)}</strong>
+                  </p>
+                ))}
               {queueNo && (
                 <div className={styles.queue}>
                   <span>คิว</span>

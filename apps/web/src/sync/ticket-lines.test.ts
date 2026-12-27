@@ -1,14 +1,16 @@
-import { calculateBill } from '@pos/core';
+import { calculateBill, shareEqually } from '@pos/core';
 import { expect, it } from 'vitest';
 import { testCartLine, testId } from '../storage-test-data.ts';
 import type { CartLine, TicketCancel, TicketItem } from './database.ts';
 import {
+  billTotal,
   chooseItems,
   isSameOrder,
   mergeOrdered,
   onlyChosen,
   orderedTotal,
   payableItems,
+  payableTotal,
   splitGroups,
   withRemaining,
 } from './ticket-lines.ts';
@@ -194,3 +196,18 @@ it('รายการที่เลือกถูกจ่ายหรือ�
   expect(onlyChosen(items, [{ itemId: testId(20, 1), qtyMilli: 2000 }])).toBe(null);
   expect(onlyChosen(items, [{ itemId: testId(20, 9), qtyMilli: 1000 }])).toBe(null);
 });
+
+it('ยอดบนปุ่มแยกบิลที่รวมค่าบริการ รวมทุกบิลเท่ากับทั้งโต๊ะ และหารเท่ากันครบยอด', () => {
+  const int = createRandom(13);
+  for (let round = 0; round < 2000; round += 1) {
+    const rows = Array.from({ length: int(1, 5) }, (_, index) =>
+      item(index + 1, { unitPriceSatang: int(1, 300) * 100, qtyMilli: int(1, 4) * 1000 }),
+    );
+    const rule = { rateBp: [300, 500, 700, 1000][int(0, 3)] ?? 0, vatRateBp: 700 };
+    const whole = payableTotal(withRemaining(rows, []), null, rule);
+    const { bills } = splitAtRandom(rows, int);
+    expect(sumOf(bills.map((lines) => billTotal(lines, rule) ?? Number.NaN))).toBe(whole);
+    const shares = shareEqually(whole ?? 0, int(2, 10));
+    if (shares) expect(sumOf(shares)).toBe(whole);
+  }
+}, 60_000);
