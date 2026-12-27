@@ -37,6 +37,7 @@ beforeEach(async () => {
     readAt: '2026-12-25T14:42:00.000Z',
     shifts: salesExport().shifts,
     openBefore: { count: 0, oldestOpenedAt: null },
+    futureShifts: { count: 0, firstOpenedAt: null },
   });
   await open();
 });

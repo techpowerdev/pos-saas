@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nameKey } from '../catalog/index.ts';
 import { textLine } from '../platform/index.ts';
 
 /** เครื่องขายรับเฉพาะ UUID ที่ถูกรูปแบบ รหัสที่แอปสร้างจึงต้องตรวจแบบเดียวกัน */
@@ -12,6 +13,16 @@ const tableName = textLine(40, 'กรุณาใส่ชื่อโต๊ะ
 /** `null` คือไม่แบ่งโซน */
 const zone = textLine(40, 'กรุณาใส่ชื่อโซน', 'ชื่อโซนยาวเกินไป').nullable();
 
+/**
+ * ชื่อที่คนอ่านแล้วเป็นโต๊ะเดียวกัน ไม่สนใจตัวพิมพ์ เว้นวรรค และอักขระที่มองไม่เห็น
+ * เว้นวรรคระหว่างตัวเลขยังมีความหมาย "1 12" กับ "11 2" จึงเป็นคนละโต๊ะ
+ */
+export const tableNameKey = (name: string): string =>
+  nameKey(name.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '')).replace(
+    /(\P{Nd}) | (?=\P{Nd})/gu,
+    '$1',
+  );
+
 const isUnique = (values: readonly string[]) => new Set(values).size === values.length;
 
 /** แอปสร้างรหัสเอง การส่งซ้ำจึงได้โต๊ะชุดเดิม */
@@ -21,7 +32,7 @@ export const createTablesSchema = z.strictObject({
     .min(1, 'ใส่อย่างน้อย 1 โต๊ะ')
     .max(MAX_TABLES, `มีโต๊ะได้ไม่เกิน ${MAX_TABLES} โต๊ะ`)
     .refine((tables) => isUnique(tables.map((table) => table.id.toLowerCase())), 'มีรหัสโต๊ะซ้ำ')
-    .refine((tables) => isUnique(tables.map(({ name }) => name)), 'มีชื่อโต๊ะซ้ำ'),
+    .refine((tables) => isUnique(tables.map(({ name }) => tableNameKey(name))), 'มีชื่อโต๊ะซ้ำ'),
 });
 
 /** `rev` คือค่าที่เห็นตอนเริ่มแก้ ถ้าไม่ตรงกับล่าสุดจะไม่บันทึก */

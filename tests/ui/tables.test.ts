@@ -120,6 +120,22 @@ it('เน็ตหลุดหลังส่ง กดซ้ำแล้วไ
   expect(names()).toHaveLength(3);
 });
 
+it('เน็ตหลุดหลังส่งแล้วแก้โซนก่อนกดซ้ำ บอกว่าเพิ่มไปแล้วและแสดงรายการจริง', async () => {
+  await openPage();
+  await button('เพิ่มโต๊ะ').click();
+  await field('เลขสุดท้าย').fill('2');
+  api.loseReplyTo = 'POST /v1/tables';
+  await button('เพิ่ม 2 โต๊ะ').click();
+  await alert().waitFor();
+  await field('โซน').fill('สวน');
+  await button('เพิ่ม 2 โต๊ะ').click();
+  await alert().getByText('เพิ่มโต๊ะชุดนี้ไปก่อนแล้ว').waitFor();
+  await button('แก้ โต๊ะ 2').waitFor();
+  expect(await heading('เพิ่มโต๊ะ').count()).toBe(0);
+  expect(api.tables.map(({ zone }) => zone)).toEqual([null, null]);
+  await everySize('already-added');
+});
+
 it('แก้ชื่อ โซน และลำดับได้ และเลิกใช้ต้องยืนยัน', async () => {
   for (const name of ['โต๊ะ 1', 'โต๊ะ 2', 'โต๊ะ 3']) api.addTable(name);
   await openPage();

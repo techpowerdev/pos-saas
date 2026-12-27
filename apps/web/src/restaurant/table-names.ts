@@ -1,4 +1,4 @@
-import { MAX_TABLES } from '@pos/core';
+import { MAX_TABLES, tableNameKey } from '@pos/core';
 
 export type TableRange = {
   /** คำนำหน้า เช่น "โต๊ะ" */
@@ -26,8 +26,8 @@ export function tableNames({ prefix, first, last }: TableRange): string[] | stri
 
 /** เลขถัดจากโต๊ะที่เลขมากที่สุดของคำนำหน้านี้ */
 export function nextTableNumber(prefix: string, names: readonly string[]): number {
-  const start = `${prefix} `;
-  const numbers = names.flatMap((name) => {
+  const start = tableNameKey(prefix);
+  const numbers = names.map(tableNameKey).flatMap((name) => {
     const rest = name.startsWith(start) ? name.slice(start.length) : '';
     return /^\d{1,4}$/.test(rest) ? [Number(rest)] : [];
   });

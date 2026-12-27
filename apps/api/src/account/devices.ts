@@ -12,7 +12,7 @@ import {
 } from '@pos/core';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { AppError, type ShopTransaction } from '../platform/index.ts';
+import { AppError, isShopBusy, type ShopTransaction } from '../platform/index.ts';
 import type { AccountDeps } from './account.ts';
 import { audit } from './audit.ts';
 import { clientNetwork } from './client-network.ts';
@@ -173,8 +173,7 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
     await auth.withAuth(deleteExpired);
     const code = randomDigits(8);
     const expiresAt = await auth.withAuth(async (tx) => {
-      const lock = `enroll:${registerId}`;
-      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lock]);
+      await lockCodes(tx, registerId);
       // รหัสเก่าของจุดนี้ใช้ไม่ได้ทันที
       await tx.query(
         `DELETE FROM auth.device_enrollments
@@ -206,9 +205,15 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
     // คุกกี้พิสูจน์ว่าเบราว์เซอร์นี้เคยเป็นเครื่องนั้น เครื่องที่ยังใช้อยู่ถูกปฏิเสธไปแล้วข้างบน
     const { device: previous } = request.identity;
     const previousDeviceId = previous?.shopId === target.shopId ? previous.deviceId : null;
-    const { deviceId, branchId } = await database.withShop(target.shopId, (tx) =>
-      replaceDevice(tx, { ...target, label: input.label, previousDeviceId }),
-    );
+    const { deviceId, branchId } = await database
+      .withShop(target.shopId, (tx) =>
+        replaceDevice(tx, { ...target, label: input.label, previousDeviceId }),
+      )
+      .catch(async (error: unknown) => {
+        // ยังไม่ได้เริ่มจับคู่ ข้อความบอกให้ลองใหม่ รหัสเดิมจึงต้องใช้ได้อีก
+        if ('code' in input && isShopBusy(error)) await returnCode(target.registerId, input.code);
+        throw error;
+      });
     const { token, hash } = createToken();
     await auth.withAuth(async (tx) => {
       await tx.query(
@@ -274,6 +279,21 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
     throw new AppError(429, 'code_limit', 'ใส่รหัสผิดหลายครั้งเกินไป กรุณารอ 10 นาที');
   }
 
+  /** ไม่คืนถ้าเจ้าของขอรหัสใหม่ไปแล้ว เพราะรหัสใหม่ทำให้รหัสเก่าใช้ไม่ได้ */
+  async function returnCode(registerId: string, code: string): Promise<void> {
+    await auth.withAuth(async (tx) => {
+      await lockCodes(tx, registerId);
+      await tx.query(
+        `UPDATE auth.device_enrollments AS e SET used_at = NULL
+         WHERE code_hash = $1 AND NOT EXISTS (
+           SELECT 1 FROM auth.device_enrollments newer
+           WHERE newer.shop_id = e.shop_id AND newer.register_id = e.register_id
+             AND newer.expires_at > e.expires_at)`,
+        [keyed('enroll', code)],
+      );
+    });
+  }
+
   app.post('/v1/devices/:id/revoke', { config: { access: 'owner-otp' } }, async (request) => {
     const { id } = parse(idParams, request.params);
     const { shopId, staffId } = ownerOf(request);
@@ -328,6 +348,12 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
     });
   });
 }
+
+/** ออกและคืนรหัสของจุดคิดเงินทีละคำสั่ง */
+const lockCodes = (tx: ShopTransaction, registerId: string) =>
+  tx.query("SELECT pg_advisory_xact_lock(hashtextextended('enroll:' || $1, 0))", [
+    registerId.toLowerCase(),
+  ]);
 
 async function requireRegister(tx: ShopTransaction, registerId: string, lock = false) {
   const { rows } = await tx.query<{ branch_id: string }>(

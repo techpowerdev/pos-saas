@@ -4,6 +4,7 @@ import {
   MAX_TABLES,
   serviceChargeRate,
   tableLabel,
+  tableNameKey,
   tableOrderSchema,
   tableServiceCharge,
   updateTableSchema,
@@ -19,6 +20,17 @@ const table = (n: number, change: object = {}) => ({
 });
 const many = (count: number) => Array.from({ length: count }, (_, index) => table(index + 1));
 const accepts = (tables: object[]) => createTablesSchema.safeParse({ tables }).success;
+
+it('ชื่อที่ต่างกันแค่เว้นวรรคเป็นชื่อเดียวกัน แต่เลขสองตัวที่เว้นกันไม่ใช่เลขเดียว', () => {
+  for (const name of ['โต๊ะ1', ' โต๊ะ  1 ', 'โต๊ะ\u00a01', 'โต๊ะ\u200b1', 'โต๊ะ \u200b 1']) {
+    expect(tableNameKey(name), JSON.stringify(name)).toBe(tableNameKey('โต๊ะ 1'));
+  }
+  expect(tableNameKey('ริม น้ำ ใน')).toBe(tableNameKey('ริมน้ำใน'));
+  expect(tableNameKey('a1')).toBe(tableNameKey('A 1'));
+  expect(tableNameKey('1 12')).not.toBe(tableNameKey('11 2'));
+  expect(tableNameKey('๑ ๑')).not.toBe(tableNameKey('๑๑'));
+  expect(accepts([table(1), table(2, { name: 'โต๊ะ1' })])).toBe(false);
+});
 
 it('ใช้โต๊ะเฉพาะร้านที่เปิดเอง', () => {
   expect(usesTables({ modules: { tables: true } })).toBe(true);

@@ -17,7 +17,7 @@ type ShiftListBodyProps = {
 };
 
 export function ShiftListBody({ list, onOpen }: ShiftListBodyProps) {
-  const { shifts, openBefore, readAt } = list;
+  const { shifts, openBefore, futureShifts, readAt } = list;
   const totals = sumShiftDifferences(shifts);
   return (
     <div className={styles.side}>
@@ -26,6 +26,14 @@ export function ShiftListBody({ list, onOpen }: ShiftListBodyProps) {
           มีกะที่ยังไม่ปิดจากก่อนช่วงนี้ {openBefore.count.toLocaleString('en')} กะ
           {openBefore.count > 1 ? ' เก่าสุดเปิดเมื่อ ' : ' เปิดเมื่อ '}
           {timeText(openBefore.oldestOpenedAt, readAt)}
+        </Notice>
+      )}
+      {futureShifts.firstOpenedAt && (
+        <Notice>
+          มีกะที่ลงวันที่เปิดไว้ในอนาคต {futureShifts.count.toLocaleString('en')} กะ
+          {futureShifts.count > 1 ? ' เริ่มที่ ' : ' คือ '}
+          {timeText(futureShifts.firstOpenedAt, readAt)} นาฬิกาของเครื่องขายอาจเคยตั้งผิด กด “เลือกวัน”
+          เพื่อดูกะนี้
         </Notice>
       )}
       {shifts.length === 0 ? (

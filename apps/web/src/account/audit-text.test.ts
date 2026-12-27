@@ -185,6 +185,22 @@ it.each<[Partial<AuditLog>, string]>([
     'แก้สินค้า ลาเต้: เปลี่ยนชื่อเป็น ลาเต้เย็น, หมดชั่วคราว',
   ],
   [
+    {
+      action: 'product.update',
+      before: { name: 'ไข่สด', taxCategory: 'vat', sku: null },
+      after: { taxCategory: 'exempt', sku: 'E1' },
+    },
+    'แก้สินค้า ไข่สด: เปลี่ยนจากมี VAT เป็นยกเว้น VAT, แก้รหัสสินค้า',
+  ],
+  [
+    {
+      action: 'product.update',
+      before: { name: 'ไข่ต้ม', taxCategory: 'exempt' },
+      after: { taxCategory: 'vat' },
+    },
+    'แก้สินค้า ไข่ต้ม: เปลี่ยนจากยกเว้น VAT เป็นมี VAT',
+  ],
+  [
     { action: 'stock.receive', after: { name: 'นมสด', unitName: 'ขวด', qtyMilli: 24_000 } },
     'รับเข้า นมสด 24 ขวด',
   ],

@@ -3,6 +3,7 @@ import {
   type DiningTable,
   MAX_TABLES,
   type NewDiningTable,
+  tableNameKey,
   tableOrderSchema,
   updateTableSchema,
 } from '@pos/core';
@@ -24,6 +25,13 @@ const idParams = z.object({ id: z.guid() });
 const tableNotFound = () => new AppError(404, 'table_not_found', 'โต๊ะนี้เลิกใช้แล้ว กรุณาเลือกโต๊ะใหม่');
 const tableChanged = () =>
   new AppError(409, 'table_changed', 'มีคนแก้โต๊ะก่อนคุณ กรุณาตรวจค่าล่าสุดแล้วลองใหม่');
+
+const alreadyAdded = () =>
+  new AppError(
+    409,
+    'tables_already_added',
+    'เพิ่มโต๊ะชุดนี้ไปก่อนแล้ว แต่ตอนนี้ไม่ตรงกับที่กรอก กรุณาตรวจรายการโต๊ะ แล้วแก้หรือเพิ่มใหม่',
+  );
 
 /** ทำทีละคำสั่งต่อร้าน เพดาน ชื่อซ้ำ และลำดับจึงตรวจก่อนเขียนได้ */
 function editTables<T>(
@@ -65,20 +73,28 @@ const readTables = async (tx: ShopTransaction) => ({ tables: (await readRows(tx)
 
 /** ชื่อโต๊ะอยู่บนบิล สองโต๊ะที่ชื่อเหมือนกันจึงแยกไม่ออก แม้อยู่คนละโซน */
 function requireFreeNames(current: readonly TableRow[], names: readonly string[]): void {
-  const taken = new Set(current.map(({ name }) => name));
-  const repeated = names.find((name) => taken.has(name));
+  const taken = new Map(current.map(({ name }) => [tableNameKey(name), name]));
+  const repeated = names.map((name) => taken.get(tableNameKey(name))).find(Boolean);
   if (repeated !== undefined) {
     throw new AppError(409, 'table_name_taken', `มี “${repeated}” อยู่แล้ว กรุณาใช้ชื่ออื่น`);
   }
 }
 
 async function addTables({ tx, shopId, record }: TableEdit, sent: readonly NewDiningTable[]) {
-  const { rows: known } = await tx.query<{ id: string }>(
-    'SELECT id FROM pos.dining_tables WHERE id = ANY($1)',
+  const { rows } = await tx.query<NewDiningTable & { archived: boolean }>(
+    `SELECT id, name, zone, archived_at IS NOT NULL AS archived
+     FROM pos.dining_tables WHERE id = ANY($1)`,
     [sent.map(({ id }) => id)],
   );
-  const knownIds = new Set(known.map(({ id }) => id));
-  const added = sent.filter(({ id }) => !knownIds.has(id.toLowerCase()));
+  const known = new Map(rows.map((row) => [row.id, row]));
+  const savedOf = ({ id }: NewDiningTable) => known.get(id.toLowerCase());
+  // คำตอบครั้งก่อนหาย แล้วค่าที่กรอกหรือโต๊ะเปลี่ยนไปก่อนส่งซ้ำ ถ้าตอบว่าสำเร็จ เจ้าของจะเข้าใจผิด
+  const isChanged = sent.some((table) => {
+    const saved = savedOf(table);
+    return saved && (saved.archived || saved.name !== table.name || saved.zone !== table.zone);
+  });
+  if (isChanged) throw alreadyAdded();
+  const added = sent.filter((table) => !savedOf(table));
   const [first] = added;
   if (!first) return;
 
@@ -144,7 +160,12 @@ export function registerTables(app: FastifyInstance, database: Database): void {
       }
       const { name, zone } = change;
       if (name === before.name && zone === before.zone) return visible(before);
-      if (name !== before.name) requireFreeNames(current, [name]);
+      if (name !== before.name) {
+        requireFreeNames(
+          current.filter((table) => table !== before),
+          [name],
+        );
+      }
       const { rows } = await tx.query<{ rev: number }>(
         `UPDATE pos.dining_tables SET name = $2, zone = $3 WHERE id = $1
          RETURNING rev::float8 AS rev`,
