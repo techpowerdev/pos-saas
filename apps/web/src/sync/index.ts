@@ -98,6 +98,7 @@ export {
   confirmSaleTime,
   isSaleTimeUnsure,
   readTimeQuestion,
+  recordTime,
   saleTime,
   saleTimeIso,
   watchSaleClock,

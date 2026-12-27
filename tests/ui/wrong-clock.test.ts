@@ -200,6 +200,32 @@ describe('นาฬิกาเปลี่ยนตอนไม่มีเน�
     await expectRightTimes(2);
   });
 
+  it('แท็บที่ซ่อนอยู่ใช้เวลาที่อีกแท็บเพิ่งยืนยัน', async () => {
+    await openShop();
+    await openShift();
+    const hidden = await context.newPage();
+    await hidden.goto(web.origin);
+    await hidden.getByRole('button', { name: /^ฝน/ }).waitFor();
+    const show = (state: string) =>
+      hidden.evaluate((value) => {
+        Object.defineProperty(document, 'visibilityState', { value, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, state);
+    await show('hidden');
+    api.online = false;
+    await setClock(5 * HOUR_MS);
+    await confirmTitle().waitFor({ timeout: 25_000 });
+    await button('ไม่ใช่ ใส่เวลาเอง').click();
+    await typeTime(Date.now());
+    await button('ใช้เวลานี้').click();
+    await enterTitle().waitFor({ state: 'hidden' });
+    await show('visible');
+    const time = await hidden.evaluate(
+      `import('/src/sync/index.ts').then((sync) => sync.recordTime())`,
+    );
+    expect(Math.abs(Date.parse(String(time)) - Date.now())).toBeLessThan(60_000);
+  });
+
   it('ถอยหลังระหว่างปิดแอป ให้ใส่เวลา ต่อเน็ตแล้วไม่ต้องใส่', async () => {
     await openShop();
     await openShift();
@@ -260,3 +286,36 @@ it('มีเน็ต นาฬิกาเปลี่ยนระหว่า
   await expectRightTimes(3);
   expect(await confirmTitle().or(enterTitle()).count()).toBe(0);
 });
+
+it.each([
+  { online: false, hours: 5 },
+  { online: false, hours: 365 * 24 },
+  { online: true, hours: 365 * 24 },
+])(
+  'ปิดบิลทันทีหลังนาฬิกาเดินหน้า $hours ชั่วโมง (มีเน็ต: $online) บิลยังไม่ปิดจนรู้เวลาจริง',
+  async ({ online, hours }) => {
+    await openShop();
+    await openShift();
+    api.online = online;
+    await addSoda();
+    await button(/^รับเงิน/).click();
+    await pause();
+    await button('พอดี').click();
+    await setClock(hours * HOUR_MS);
+    await button('ปิดบิล').click();
+    await page.getByText('ยังไม่ได้ปิดบิล').waitFor();
+    expect(await errors()).toHaveLength(1);
+    if (!online) {
+      await confirmTitle().or(enterTitle()).waitFor();
+      if (await confirmTitle().count()) await button('ไม่ใช่ ใส่เวลาเอง').click();
+      await typeTime(Date.now());
+      await button('ใช้เวลานี้').click();
+      await enterTitle().waitFor({ state: 'hidden' });
+    }
+    await heading('กำลังเช็กเวลา').waitFor({ state: 'hidden' });
+    await pause();
+    await button('ปิดบิล').click();
+    await page.getByRole('region', { name: 'ปิดบิลแล้ว' }).waitFor();
+    await expectRightTimes(2);
+  },
+);

@@ -26,6 +26,7 @@ let wasHidden = false;
 let home: DeviceDatabase | null = null;
 let savedAt = Number.NEGATIVE_INFINITY;
 let isWatching = false;
+let channel: BroadcastChannel | null = null;
 const listeners = new Set<() => void>();
 
 const isHidden = () => globalThis.document?.visibilityState === 'hidden';
@@ -36,7 +37,11 @@ function set(next: SaleClock, steady: number): void {
   steadyAt = steady;
   wasHidden = isHidden();
   // การวาดหน้าก็ดูเวลา จึงบอกหลังวาดเสร็จ
-  if (isChanged) queueMicrotask(notify);
+  if (isChanged) {
+    queueMicrotask(notify);
+    // แท็บที่ซ่อนอยู่ไม่เห็นนาฬิกา จึงต้องบอกส่วนต่างที่แน่ใจแล้ว
+    if (!next.isUnsure) channel?.postMessage({ device: home?.name, clock: next });
+  }
   if (isChanged || steady - savedAt >= SAVE_INTERVAL_MS) save();
 }
 
@@ -59,13 +64,23 @@ function look(): number {
     advance(clock, { wallMs, steadyMs: steady - steadyAt, isWatched: !wasHidden && !isHidden() }),
     steady,
   );
-  return timeOf(clock, wallMs);
+  // ตอนไม่แน่ใจ นาฬิกาอาจกระโดดไปแล้ว เวลาล่าสุดที่รู้ผิดน้อยกว่า
+  return clock.isUnsure ? clock.knownMs : timeOf(clock, wallMs);
 }
 
-/** เวลาขายจริง (มิลลิวินาที) */
+/** เวลาขายจริง (มิลลิวินาที) ใช้แสดงผลและงานที่ไม่ได้กำหนดวันของยอดเงิน */
 export const saleTime = (): number => look();
 /** เวลาขายจริงแบบ ISO 8601 กำหนดครั้งเดียวต่อคำขอ สั่งซ้ำจึงได้เวลาเดิม */
 export const saleTimeIso = (): string => new Date(look()).toISOString();
+
+/**
+ * เวลาที่จะลงในบิล กะ คืนเงิน เงินเข้า-ออก และสต๊อก
+ * `null` คือต้องหยุดไว้ก่อน หน้าถามเวลากำลังขึ้น แล้วให้คนขายกดใหม่
+ */
+export function recordTime(): string | null {
+  const time = look();
+  return clock?.isUnsure ? null : new Date(time).toISOString();
+}
 
 /** เรียกก่อนส่งคำขอ แล้วส่งเวลาที่เซิร์ฟเวอร์ตอบให้ฟังก์ชันที่ได้ */
 export function timeRequest(): (serverTime: unknown) => void {
@@ -117,6 +132,16 @@ function watch(): void {
   setInterval(() => {
     if (!isHidden()) look();
   }, TICK_MS);
+  channel = new BroadcastChannel('pos-sale-clock');
+  channel.onmessage = ({ data }: MessageEvent<{ device: string; clock: SaleClock }>) => {
+    if (data.device !== home?.name) return;
+    clock = data.clock;
+    steadyAt = performance.now();
+    // ข้อความอาจมาถึงช้าถ้าแท็บนี้ถูกพักไว้
+    wasHidden = true;
+    look();
+    notify();
+  };
   document.addEventListener('visibilitychange', () => {
     // ก่อนพักหน้าจอยังถือว่าเห็นอยู่ ส่วนตอนกลับมาเครื่องอาจเพิ่งตื่น
     look();

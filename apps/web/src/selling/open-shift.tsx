@@ -13,7 +13,7 @@ import {
   LocalError,
   type OpenShift,
   openShift,
-  saleTimeIso,
+  recordTime,
   useMembership,
   useSaleTime,
   useSyncStatus,
@@ -22,7 +22,7 @@ import type { Seller } from './discount.ts';
 import { MembershipLock } from './membership-limit.tsx';
 import { OfflineLock } from './offline-limit.tsx';
 import styles from './sale.module.css';
-import { saleTimeText } from './time-text.ts';
+import { saleTimeText, TIME_CHANGED_TEXT } from './time-text.ts';
 import { ignoreScan, useScanner } from './use-scanner.ts';
 
 /** ไม่เกิน 999,999 บาท */
@@ -65,7 +65,8 @@ export function OpenShiftPage(props: OpenShiftPageProps) {
     setIsSaving(true);
     setError(null);
     try {
-      const openedAt = saleTimeIso();
+      const openedAt = recordTime();
+      if (!openedAt) return setError(`ยังไม่ได้เปิดกะ ${TIME_CHANGED_TEXT}`);
       const shift = await openShift(database, {
         openedBy: seller.id,
         openedAt,

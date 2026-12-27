@@ -17,6 +17,9 @@ export function saleTimeText(time: number): string {
   return `${weekday} ${day} ${month} ${year} เวลา ${hour}:${minute} น.`;
 }
 
+/** ต่อท้ายว่ายังไม่ได้บันทึกอะไร เมื่อหน้าถามเวลาขึ้นคั่น */
+export const TIME_CHANGED_TEXT = 'นาฬิกาของเครื่องเพิ่งเปลี่ยน แอปต้องรู้เวลาก่อน แล้วกดอีกครั้ง';
+
 const THAI_OFFSET_MS = 7 * 3_600_000;
 
 /** ค่าของช่องวันที่และช่องเวลา ใช้เวลาไทยแม้เครื่องตั้งเขตเวลาอื่น */

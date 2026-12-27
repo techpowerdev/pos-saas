@@ -1,6 +1,6 @@
 import { REFUND_METHOD_NAMES, type RefundQuantity, type ServerBill } from '@pos/core';
 import { useEffect, useRef, useState } from 'react';
-import type { AskOwner } from '../selling/index.ts';
+import { type AskOwner, TIME_CHANGED_TEXT } from '../selling/index.ts';
 import {
   type BillDetail,
   type DeviceDatabase,
@@ -12,7 +12,7 @@ import {
   readBill,
   readRefund,
   recordRefund,
-  saleTimeIso,
+  recordTime,
 } from '../sync/index.ts';
 import { refundTotal } from './refund-draft.ts';
 
@@ -169,6 +169,9 @@ export function useRefund(options: RefundOptions): RefundState {
     once(async () => {
       if (uncertain) return;
       const { bill, ...choice } = options;
+      const stopForTime = () => setError(`${NOT_REFUNDED} ${TIME_CHANGED_TEXT}`);
+      // ถามก่อน เจ้าของจะได้ไม่ต้องใส่ PIN ซ้ำ
+      if (!recordTime()) return stopForTime();
       const controller = new AbortController();
       asking.current = controller;
       const server = await checkLatest(options, controller.signal);
@@ -180,6 +183,8 @@ export function useRefund(options: RefundOptions): RefundState {
         signal: controller.signal,
       });
       if (!approval || controller.signal.aborted) return;
+      const refundedAt = recordTime();
+      if (!refundedAt) return stopForTime();
       await save({
         ...choice,
         server,
@@ -188,7 +193,7 @@ export function useRefund(options: RefundOptions): RefundState {
         documentId: crypto.randomUUID(),
         staffId: sellerId,
         approvedBy: approval.approvedBy,
-        refundedAt: saleTimeIso(),
+        refundedAt,
       });
     });
 

@@ -1,7 +1,13 @@
 import type { ShiftDifferenceReason } from '@pos/core';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, formatBaht, ignoreRepeatTap, Notice } from '../platform/index.ts';
-import { ignoreScan, SaleTabGate, settleCart, useScanner } from '../selling/index.ts';
+import {
+  ignoreScan,
+  SaleTabGate,
+  settleCart,
+  TIME_CHANGED_TEXT,
+  useScanner,
+} from '../selling/index.ts';
 import {
   CASH_KIND_NAMES,
   type CashMovement,
@@ -22,8 +28,8 @@ import {
   readShift,
   readTables,
   recordCashMovement,
+  recordTime,
   type ShiftReport,
-  saleTimeIso,
   useIsOrderOnly,
 } from '../sync/index.ts';
 import { CashMovePage, type CashMoveValues } from './cash-move-page.tsx';
@@ -192,11 +198,13 @@ function LoadedShift(props: LoadedShiftProps) {
   const close = (result: View & { name: 'result' }, reason: ShiftDifferenceReason | null) =>
     once(async () => {
       const { shiftId, closeId: opId, countedSatang, report } = result;
+      const closedAt = recordTime();
+      if (!closedAt) return setError(`ยังไม่ได้ปิดกะ ${TIME_CHANGED_TEXT}`);
       const request = {
         opId,
         shiftId,
         closedBy: sellerId,
-        closedAt: saleTimeIso(),
+        closedAt,
         countedSatang,
         expectedSatang: report.expectedSatang,
         reason,
@@ -228,13 +236,15 @@ function LoadedShift(props: LoadedShiftProps) {
   };
   const saveCashMove = (shiftId: string, values: CashMoveValues) =>
     once(async () => {
+      const occurredAt = unconfirmed?.occurredAt ?? recordTime();
+      if (!occurredAt) return setError(`ยังไม่ได้บันทึกเงินเข้า-ออก ${TIME_CHANGED_TEXT}`);
       const request = unconfirmed ?? {
         ...values,
         shiftId,
         staffId: sellerId,
         opId: crypto.randomUUID(),
         movementId: crypto.randomUUID(),
-        occurredAt: saleTimeIso(),
+        occurredAt,
       };
       const failure = await recordCashMovement(database, request).then(() => null, codeOf);
       if (failure === 'tab_replaced') return onTabReplaced();

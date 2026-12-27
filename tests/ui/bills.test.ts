@@ -830,6 +830,29 @@ describe('บิลของเครื่องอื่น', () => {
     await expectLastRefundAhead(70);
   });
 
+  it('นาฬิกาเดินหน้าระหว่างรอ PIN เจ้าของ ยังไม่คืนจนกว่าจะยืนยันเวลา', async () => {
+    await page.clock.install();
+    await openShop(['0']);
+    await sell(shopping);
+    await button('บิล').click();
+    await setOnline(false);
+    await openRefund('R01A-000001');
+    await choose('ทั้งบิล', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 270.00');
+    await pinDialog().getByText('PIN 6 หลัก').waitFor();
+    await page.clock.setSystemTime(Date.now() + 5 * 3_600_000);
+    await typeOwnerPin();
+    await page.getByText('ยังไม่ได้คืนเงิน อย่าเพิ่งจ่ายเงินให้ลูกค้า นาฬิกาของเครื่องเพิ่งเปลี่ยน').waitFor();
+    expect(await refunds()).toEqual([]);
+    // เน็ตกลับมาแล้วแอปถามเซิร์ฟเวอร์และปิดหน้าถามเวลาเอง
+    await setOnline(true);
+    await heading('ตอนนี้วันและเวลานี้ใช่ไหม').waitFor({ state: 'hidden' });
+    await heading('กำลังเช็กเวลา').waitFor({ state: 'hidden' });
+    await button('คืนเงินสด 270.00').click();
+    await typeOwnerPin();
+    await payout().waitFor();
+    await expectLastRefundAhead(0);
+  });
+
   it('ขายตอนนาฬิกาเร็วแล้วนาฬิกากลับมาถูก คืนได้ทั้งตอนมีเน็ตและไม่มีเน็ต', async () => {
     await openShop(['0']);
     const bill = serverBill(shopping);
