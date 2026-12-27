@@ -446,12 +446,12 @@ it('ยังไม่เปิดกะ ดูบิลได้แต่คื
   await heading('เปิดกะ').waitFor();
 });
 
-it('ไม่ได้ต่อเน็ตเกิน 14 วันและค่าสมาชิกหมดแล้ว ยังคืนเงินได้', async () => {
+it('ไม่ได้ต่อเน็ตครบ 2 วันและค่าสมาชิกหมดแล้ว ยังคืนเงินได้', async () => {
   await openShop(['0']);
   const bill = await sell(shopping, { method: 'card' });
   await setOnline(false);
   await run(`const record = await database.readState('sync');
-    await database.writeState('sync', { ...record, offlineMs: ${15 * 86_400_000} });
+    await database.writeState('sync', { ...record, offlineMs: ${2 * 86_400_000} });
     const context = await database.readState('context');
     await database.writeState('context', { ...context,
       entitlement: { plan: 'month', paidUntil: '2026-01-01', graceDays: 7 } });`);

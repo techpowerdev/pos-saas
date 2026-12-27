@@ -270,10 +270,10 @@ describe('หยุดเปิดบิลใหม่', () => {
     expect(await bar().count()).toBe(0);
   });
 
-  it('ไม่ได้ต่อเน็ตครบ 14 วันด้วย ให้ต่อเน็ตก่อน', async () => {
+  it('ไม่ได้ต่อเน็ตครบ 2 วันด้วย ให้ต่อเน็ตก่อน', async () => {
     await openShop(-8);
     await setOnline(false);
-    await changeRecord(`offlineMs: ${15 * DAY_MS}`);
+    await changeRecord(`offlineMs: ${2 * DAY_MS}`);
     await enter();
     await heading('ต่อเน็ตก่อนเปิดบิลใหม่').waitFor();
     expect(await heading(LOCKED).count()).toBe(0);

@@ -241,12 +241,12 @@ it('สรุปแสดง PIN เจ้าของที่ใช้ตอ�
   expect(text).toMatch(/นับสต๊อกใหม่ โซดา อนุมัติโดย เจ้าของสมมติ\s+1,200 ชิ้น/);
 });
 
-it('เครื่องที่ไม่ได้ต่อเน็ตเกิน 14 วันยังปิดกะได้', async () => {
+it('เครื่องที่ไม่ได้ต่อเน็ตครบ 2 วันยังปิดกะได้', async () => {
   await openShop();
   await sell({ cash: 5000 });
   await setOnline(false);
   await run(`const record = await database.readState('sync');
-    await database.writeState('sync', { ...record, offlineMs: ${20 * DAY_MS} });`);
+    await database.writeState('sync', { ...record, offlineMs: ${2 * DAY_MS} });`);
   await page.getByText('ต่อเน็ตก่อนเปิดบิลใหม่').waitFor();
   await goToShift();
   await count({ 'ธนบัตร 1,000': 1, 'ธนบัตร 50': 1 });

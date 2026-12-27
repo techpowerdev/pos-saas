@@ -371,8 +371,8 @@ describe('สั่งด้วยมือเดียวบนมือถื�
     await expectOnScreen('ค่าสมาชิกหมดอายุแล้ว');
     await phone.setOnline(false);
     await phone.run(`const record = await database.readState('sync');
-      await database.writeState('sync', { ...record, offlineMs: ${11 * 86_400_000} });`);
-    await expectOnScreen('ไม่ได้ต่อเน็ตมา 11 วัน');
+      await database.writeState('sync', { ...record, offlineMs: ${86_400_000} });`);
+    await expectOnScreen('ไม่ได้ต่อเน็ตมา 1 วัน');
     await page.evaluate(() => {
       IDBObjectStore.prototype.put = () => {
         throw new DOMException('เต็ม', 'QuotaExceededError');

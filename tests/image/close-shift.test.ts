@@ -92,7 +92,7 @@ describe('รับการปิดกะ', () => {
     expect((await history(await openTill())).map(({ action }) => action)).toEqual(['shift.open']);
   });
 
-  it('ปิดตอนไม่มีเน็ตเกิน 14 วันแล้วส่งทีหลัง เซิร์ฟเวอร์รับ', async () => {
+  it('ปิดตอนไม่มีเน็ตนานเกินเพดานแล้วส่งทีหลัง เซิร์ฟเวอร์รับ', async () => {
     await admin(`UPDATE pos.shops SET created_at = now() - interval '60 days' WHERE id = $1`, [
       till.shopId,
     ]);

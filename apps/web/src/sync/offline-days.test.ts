@@ -8,19 +8,20 @@ const after = (days: number) =>
 
 describe('นับวันที่ไม่ได้ต่อเน็ต', () => {
   it.each([
-    [0, 'ok', 14],
-    [10.99, 'ok', 4],
-    [11, 'warning', 3],
-    [13.99, 'warning', 1],
-    [14, 'blocked', 0],
+    [0, 'ok', 48],
+    [0.99, 'ok', 25],
+    [1, 'warning', 24],
+    [1.5, 'warning', 12],
+    [1.99, 'warning', 1],
+    [2, 'blocked', 0],
     [40, 'blocked', 0],
-  ])('%s วันได้ %s', (days, level, daysLeft) => {
-    expect(after(days)).toEqual({ level, days: Math.floor(days), daysLeft });
+  ])('%s วันได้ %s', (days, level, hoursLeft) => {
+    expect(after(days)).toEqual({ level, days: Math.floor(days), hoursLeft });
   });
 
   it('หมุนนาฬิกาย้อนทุกวันแล้วเวลายังสะสม', () => {
     let record = { offlineMs: 0, seenAt: start };
-    for (let day = 0; day < 14; day += 1) {
+    for (let day = 0; day < 2; day += 1) {
       const evening = start + DAY_MS;
       record = { offlineMs: offlineMs(record, evening), seenAt: evening };
       record = { offlineMs: offlineMs(record, start), seenAt: start };
@@ -28,11 +29,11 @@ describe('นับวันที่ไม่ได้ต่อเน็ต', (
     expect(offlineState(record, start).level).toBe('blocked');
   });
 
-  it('นาฬิกาที่เร็วไป 20 วันถูกแก้ให้ตรงแล้ว ยังล็อกเมื่อครบ 14 วันจริง', () => {
+  it('นาฬิกาที่เร็วไป 20 วันถูกแก้ให้ตรงแล้ว ยังล็อกเมื่อครบ 2 วันจริง', () => {
     const seen = { offlineMs: 0, seenAt: start + 20 * DAY_MS };
     const fixed = { offlineMs: offlineMs(seen, start), seenAt: start };
-    expect(offlineState(fixed, start + 13 * DAY_MS).level).toBe('warning');
-    expect(offlineState(fixed, start + 14 * DAY_MS).level).toBe('blocked');
+    expect(offlineState(fixed, start + DAY_MS).level).toBe('warning');
+    expect(offlineState(fixed, start + 2 * DAY_MS).level).toBe('blocked');
   });
 });
 
