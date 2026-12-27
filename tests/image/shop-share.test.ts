@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { ShopTransaction } from '../../apps/api/src/platform/index.ts';
-import { createHelpers, startApp } from './account-client.ts';
+import { Client, createHelpers, startApp } from './account-client.ts';
 import { connect } from './database.ts';
 import {
+  admin,
   count,
   createTills,
   daysFromNow,
@@ -17,7 +18,7 @@ import {
 
 const running = startApp();
 const { database } = running;
-const { openShop, enroll } = createHelpers(running);
+const { openShop, newCode, enroll } = createHelpers(running);
 const { openTill, prepareTill } = createTills({ openShop, enroll });
 afterAll(() => running.close());
 
@@ -125,6 +126,48 @@ describe('ร้านที่มีงานค้างเต็มส่ว�
     await Promise.all(tills.map(sellOne));
     expect(held.map(({ startedCount }) => startedCount())).toEqual([2, 2, 0, 0, 0]);
     await Promise.all(held.map(({ release }) => release()));
+  });
+});
+
+describe('จับคู่เครื่องตอนร้านเต็มส่วนแบ่ง', () => {
+  const pair = (code: string) =>
+    new Client(running.app).post('/v1/devices/enroll', { code, label: 'แท็บเล็ตสมมติ' });
+
+  it('รหัสเดิมยังใช้ได้เมื่อลองใหม่ และใช้ได้ครั้งเดียว', async () => {
+    const { owner, shopId, registerId } = await openShop();
+    const code = await newCode(owner, registerId);
+    const held = hold(shopId, 4, { running: 4 });
+    await held.ready;
+    expect(await pair(code)).toMatchObject(BUSY);
+    await held.release();
+    expect(await count('devices', shopId)).toBe(0);
+    expect((await pair(code)).status).toBe(201);
+    expect((await pair(code)).body.code).toBe('code_wrong');
+    expect(await count('devices', shopId)).toBe(1);
+  });
+
+  it('เจ้าของขอรหัสใหม่ระหว่างที่รหัสเดิมรออยู่ รหัสเดิมไม่กลับมาใช้ได้', async () => {
+    const { owner, shopId, registerId } = await openShop();
+    const old = await newCode(owner, registerId);
+    const held = hold(shopId, 4, { running: 4 });
+    await held.ready;
+    const waiting = pair(old);
+    await expect
+      .poll(() =>
+        admin('SELECT 1 FROM auth.device_enrollments WHERE shop_id = $1 AND used_at IS NOT NULL', [
+          shopId,
+        ]),
+      )
+      .toHaveLength(1);
+    // ร้านเต็มจนขอผ่าน API ไม่ได้ จึงใส่รหัสใหม่ที่ใช้แล้วลงฐานข้อมูลตรง ๆ
+    await admin(
+      `INSERT INTO auth.device_enrollments (code_hash, shop_id, register_id, expires_at, used_at)
+       VALUES (decode(md5($1::text), 'hex'), $1::uuid, $2, now() + interval '11 minutes', now())`,
+      [shopId, registerId],
+    );
+    expect(await waiting).toMatchObject(BUSY);
+    await held.release();
+    expect((await pair(old)).body.code).toBe('code_wrong');
   });
 });
 

@@ -57,6 +57,8 @@ export const shiftListSchema = z.object({
   shifts: z.array(shiftSummarySchema),
   /** กะที่เปิดก่อนช่วงนี้และยังไม่ปิด */
   openBefore: z.object({ count, oldestOpenedAt: time.nullable() }),
+  /** กะที่ลงวันที่เปิดหลังวันนี้และหลังช่วงนี้ ทั้งที่ปิดแล้วและยังไม่ปิด */
+  futureShifts: z.object({ count, firstOpenedAt: time.nullable() }),
 });
 export type ShiftList = z.infer<typeof shiftListSchema>;
 

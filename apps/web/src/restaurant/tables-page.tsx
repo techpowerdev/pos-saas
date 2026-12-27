@@ -152,7 +152,16 @@ export function TablesPage({ connection, onBack }: TablesPageProps) {
             notice={notice}
             onSubmit={(added) =>
               run(async () => {
-                setTables(await client.add(added));
+                try {
+                  setTables(await client.add(added));
+                } catch (caught) {
+                  // ครั้งก่อนสำเร็จแล้วแต่คำตอบหาย ปิดฟอร์มให้เห็นรายการจริงคู่กับข้อความ
+                  if (codeOf(caught) === 'tables_already_added') {
+                    await load();
+                    finish();
+                  }
+                  throw caught;
+                }
                 finish();
               })
             }

@@ -179,6 +179,36 @@ it('กะอยู่ในวันที่ขายของเวลาเ�
   expect((await list(till.owner)).openBefore.count).toBe(0);
 });
 
+it('บอกกะที่ลงวันที่เปิดไว้ในอนาคต ทั้งที่ปิดแล้วและยังไม่ปิด', async () => {
+  const none = { count: 0, firstOpenedAt: null };
+  const openAt = (at: string) =>
+    admin('UPDATE pos.shifts SET opened_at = $2 WHERE id = $1', [till.shiftId, at]);
+  const today = await list(till.owner);
+  expect(today.futureShifts).toEqual(none);
+  // กะของวันนี้ไม่ใช่อนาคต แม้ดูช่วงก่อนหน้า
+  expect((await list(till.owner, 'period=yesterday')).futureShifts).toEqual(none);
+
+  const day = bangkokDate(daysFromNow(40));
+  const at = new Date(`${day}T09:00:00+07:00`).toISOString();
+  await openAt(at);
+  for (const period of ['today', 'yesterday', 'last_7_days', 'this_month']) {
+    const shown = await list(till.owner, `period=${period}`);
+    expect(shown.shifts).toEqual([]);
+    expect(shown.futureShifts, period).toEqual({ count: 1, firstOpenedAt: at });
+  }
+  const chosen = await list(till.owner, `from=${day}&to=${day}`);
+  expect(chosen.shifts).toHaveLength(1);
+  expect(chosen.futureShifts).toEqual(none);
+
+  // ปิดก่อนเวลาเปิดไม่ได้ จึงเลื่อนเวลาเปิดหลังปิดแล้ว
+  await openAt(daysFromNow(-1));
+  await accept(till, [closing(till)]);
+  await openAt(at);
+  expect((await list(till.owner)).futureShifts.count).toBe(1);
+  const other = await openTill();
+  expect((await list(other.owner)).futureShifts).toEqual(none);
+});
+
 it('คนขายเรียกไม่ได้ ร้านอื่นมองไม่เห็น และช่วงที่ผิดถูกปฏิเสธ', async () => {
   const other = await openTill();
   expect((await list(other.owner)).shifts.map(({ id }) => id)).toEqual([other.shiftId]);

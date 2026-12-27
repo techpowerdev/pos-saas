@@ -125,14 +125,16 @@ const PRODUCT_FIELDS = {
   sku: 'รหัสสินค้า',
   sellBy: 'วิธีขาย',
   unitName: 'หน่วย',
-  taxCategory: 'VAT',
   trackStock: 'การตัดสต๊อก',
   lowStockMilli: 'จำนวนที่เตือนใกล้หมด',
   barcodes: 'บาร์โค้ด',
   modifierGroupIds: 'ตัวเลือก',
 };
 
-/** ราคาและต้นทุนบอกค่าก่อนและหลัง ช่องอื่นบอกว่าแก้ช่องไหน */
+const taxText = (details: Details) =>
+  text(details, 'taxCategory') === 'exempt' ? 'ยกเว้น VAT' : 'มี VAT';
+
+/** ราคา ต้นทุน และ VAT บอกค่าก่อนและหลัง ช่องอื่นบอกว่าแก้ช่องไหน */
 function productUpdate(before: Details, after: Details): string {
   const money = (field: string, label: string) =>
     field in after && `${label}จาก ${bahtText(before, field)} เป็น ${bahtText(after, field)}`;
@@ -143,6 +145,7 @@ function productUpdate(before: Details, after: Details): string {
     'name' in after && `เปลี่ยนชื่อเป็น ${text(after, 'name')}`,
     money('priceSatang', 'ราคา'),
     money('costSatang', 'ต้นทุน'),
+    'taxCategory' in after && `เปลี่ยนจาก${taxText(before)} เป็น${taxText(after)}`,
     'isAvailable' in after && (after.isAvailable ? 'กลับมาขาย' : 'หมดชั่วคราว'),
     others.length > 0 && `แก้${others.join(' ')}`,
   ].filter(Boolean);

@@ -86,6 +86,7 @@ const listOf = (shifts: ShiftSummary[], change: Partial<ShiftList> = {}): ShiftL
   readAt: READ_AT,
   shifts,
   openBefore: { count: 0, oldestOpenedAt: null },
+  futureShifts: { count: 0, firstOpenedAt: null },
   ...change,
 });
 
@@ -214,6 +215,17 @@ describe('รายการกะ', () => {
     await text('ไม่มีกะที่เปิดในช่วงนี้').waitFor();
     await text('มีกะที่ยังไม่ปิดจากก่อนช่วงนี้ 2 กะ เก่าสุดเปิดเมื่อ 18 ธ.ค. 08:00').waitFor();
     await expectAccessible(page);
+  });
+
+  it('บอกกะที่ลงวันที่เปิดไว้ในอนาคต และวิธีดู', async () => {
+    api.shiftList = () =>
+      listOf([OPEN], { futureShifts: { count: 2, firstOpenedAt: '2028-01-29T01:00:00.000Z' } });
+    await openShifts();
+    await text(
+      'มีกะที่ลงวันที่เปิดไว้ในอนาคต 2 กะ เริ่มที่ 29 ม.ค. 2571 08:00 นาฬิกาของเครื่องขายอาจเคยตั้งผิด กด “เลือกวัน” เพื่อดูกะนี้',
+    ).waitFor();
+    await expectAccessible(page);
+    await shot('future');
   });
 
   it('สลับระหว่างยอดขายกับกะแล้วช่วงเวลายังเป็นช่วงเดิม', async () => {

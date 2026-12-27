@@ -1,4 +1,5 @@
 import {
+  businessDate,
   cashDifference,
   expectedCash,
   formatDocumentNo,
@@ -146,7 +147,8 @@ export function readShiftList(
   query: SalesReportQuery,
 ): Promise<ShiftList> {
   return database.withShopSnapshot(shopId, async (tx) => {
-    const { range, readAt } = await readReportScope(tx, shopId, query);
+    const { range, readAt, ...shop } = await readReportScope(tx, shopId, query);
+    const today = businessDate({ at: readAt, ...shop });
     const shifts = await readShiftsInRange(tx, shopId, range);
     const { rows } = await tx.query<{ count: number; oldest: Date | null }>(
       `SELECT count(*)::int AS count, min(s.opened_at) AS oldest
@@ -156,6 +158,13 @@ export function readShiftList(
                          WHERE c.shop_id = $1 AND c.shift_id = s.id)`,
       [shopId, range.from],
     );
+    // นาฬิกาเครื่องขายเคยตั้งผิดแล้วเจ้าของกดรับกะ ช่วงสำเร็จรูปจบที่วันนี้จึงไม่มีวันเห็นกะนี้
+    const { rows: future } = await tx.query<{ count: number; first: Date | null }>(
+      `SELECT count(*)::int AS count, min(s.opened_at) AS first
+       FROM pos.shifts s JOIN pos.shops shop ON shop.id = s.shop_id
+       WHERE s.shop_id = $1 AND ${OPENED_ON} > greatest($2::date, $3::date)`,
+      [shopId, range.to, today],
+    );
     return {
       ...range,
       readAt: readAt.toISOString(),
@@ -163,6 +172,10 @@ export function readShiftList(
       openBefore: {
         count: rows[0]?.count ?? 0,
         oldestOpenedAt: rows[0]?.oldest?.toISOString() ?? null,
+      },
+      futureShifts: {
+        count: future[0]?.count ?? 0,
+        firstOpenedAt: future[0]?.first?.toISOString() ?? null,
       },
     };
   });

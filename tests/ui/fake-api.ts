@@ -731,9 +731,16 @@ export class FakeApi {
   private handleTables({ path, body }: Call): Reply | null {
     if (!path.includes(' /v1/tables')) return null;
     if (path.startsWith('POST')) {
-      const added = createTablesSchema
-        .parse(body)
-        .tables.filter((table) => this.tables.every((known) => known.id !== table.id));
+      const { tables: sent } = createTablesSchema.parse(body);
+      const savedOf = (id: string) => this.tables.find((known) => known.id === id);
+      const isChanged = sent.some(({ id, zone }) => {
+        const saved = savedOf(id);
+        return saved && saved.zone !== zone;
+      });
+      if (isChanged) {
+        return FakeApi.refuse(409, 'tables_already_added', 'เพิ่มโต๊ะชุดนี้ไปก่อนแล้ว');
+      }
+      const added = sent.filter(({ id }) => !savedOf(id));
       const taken = added.find(({ name }) => this.tables.some((table) => table.name === name));
       if (taken) return FakeApi.refuse(409, 'table_name_taken', `มี “${taken.name}” อยู่แล้ว`);
       this.tables.push(...added.map((table) => ({ ...table, rev: ++this.rev })));

@@ -75,6 +75,41 @@ describe('เพิ่มโต๊ะ', () => {
     expect(await names()).toEqual(['โต๊ะ 1']);
   });
 
+  it('ส่งซ้ำด้วยค่าที่ต่างจากที่บันทึกไว้ หรือหลังเลิกใช้แล้ว บอกให้ตรวจและไม่เปลี่ยนอะไร', async () => {
+    const tables = newTables(['โต๊ะ 1', 'โต๊ะ 2'], 'ในร้าน');
+    await post(tables);
+    const refused = { status: 409, body: { code: 'tables_already_added' } };
+    const inGarden = tables.map((table) => ({ ...table, zone: 'สวน' }));
+    expect(await post([...inGarden, ...newTables(['โต๊ะ 3'], 'สวน')])).toMatchObject(refused);
+    expect(await list()).toMatchObject(tables);
+    expect(await list()).toHaveLength(2);
+
+    // ช่วงที่ยาวขึ้นด้วยค่าเดิม เพิ่มเฉพาะโต๊ะที่ยังไม่มี
+    expect((await post([...tables, ...newTables(['โต๊ะ 3'], 'ในร้าน')])).status).toBe(201);
+    expect(await names()).toEqual(['โต๊ะ 1', 'โต๊ะ 2', 'โต๊ะ 3']);
+
+    const [first] = await list();
+    if (first) await edit(first, { archived: true });
+    expect(await post(tables)).toMatchObject(refused);
+    expect(await names()).toEqual(['โต๊ะ 2', 'โต๊ะ 3']);
+  });
+
+  it('ชื่อที่ต่างกันแค่เว้นวรรคถือว่าซ้ำ และแก้เว้นวรรคของโต๊ะเดิมได้', async () => {
+    const [table, other] = await add(['โต๊ะ  1', 'บาร์']);
+    if (!table || !other) throw new Error('ไม่มีโต๊ะ');
+    for (const name of ['โต๊ะ 1', 'โต๊ะ1', 'โต๊ะ\u200b 1']) {
+      const reply = await post(newTables([name]));
+      expect(reply).toMatchObject({ status: 409, body: { code: 'table_name_taken' } });
+      expect(reply.body.message).toContain('“โต๊ะ  1”');
+    }
+    expect(await edit(other, { name: 'โต๊ะ1', zone: null })).toMatchObject({
+      status: 409,
+      body: { code: 'table_name_taken' },
+    });
+    expect((await edit(table, { name: 'โต๊ะ 1', zone: null })).status).toBe(200);
+    expect(await names()).toEqual(['โต๊ะ 1', 'บาร์']);
+  });
+
   it('รวมแล้วเกินเพดานไม่ได้ แม้เพิ่มพร้อมกัน', async () => {
     const batch = (start: number) =>
       newTables(Array.from({ length: MAX_TABLES / 2 }, (_, index) => `${start + index}`));
