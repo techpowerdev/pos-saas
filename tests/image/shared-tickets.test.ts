@@ -812,6 +812,24 @@ describe('คิดเงินซ้ำ', () => {
     expect(await follower.poll(second)).toEqual({});
   });
 
+  it('บิลซ้ำไม่ใช้ของที่สั่งหลังบิลนั้นปิด แม้รอบที่มาช้ารวมบิลเก่าเข้ากับลูกค้าชุดใหม่', async () => {
+    const { first, second } = await openPair();
+    const table = await addTable(first);
+    const ticketId = randomUUID();
+    const same = { modifiers: [{ id: randomUUID(), name: 'ไข่มุก', priceSatang: 1000 }] };
+    const [old, late, fresh] = [item(), item(), item()];
+    await expectApplied(first, order(first, table, [old], { ticketId, ...same }));
+    // เครื่องที่สองทำตอนไม่มีเน็ต แล้วส่งมาหลังลูกค้าชุดใหม่สั่ง
+    const lateOrder = order(second, table, [late], { ticketId, name: 'กาแฟ' });
+    const duplicate = bill(second, table, [old, late]);
+    await expectApplied(first, bill(first, table, [old]));
+    await expectApplied(first, order(first, table, [fresh], same));
+
+    await expectApplied(second, lateOrder);
+    expect(await sendOne(second, duplicate)).toMatchObject(ALREADY_PAID);
+    expect(await leftAt(first, table)).toEqual({ [late.id]: 1000, [fresh.id]: 1000 });
+  });
+
   it('บิลที่มีชิ้นที่เหมือนกันอยู่แล้วไม่นับชิ้นนั้นซ้ำ และของที่ยกเลิกหรือของชั่งใช้แทนไม่ได้', async () => {
     const { first, second } = await openPair();
     const table = await addTable(first);

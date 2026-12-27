@@ -12,7 +12,7 @@ import { type ReceivedOperation, Rejected, type Sender } from './handler.ts';
 type PaidItems = { items: NonNullable<OrderCreate['ticketItems']>; rev: number };
 
 /** จำนวนที่คิดเงินไปแล้ว และเกินที่สั่ง */
-type Excess = { id: string; qtyMilli: number; receiptNo: string };
+type Excess = { id: string; qtyMilli: number; receiptNo: string; soldAt: string };
 
 /**
  * บิลนี้ต้องไม่คิดเงินรายการที่บิลอื่นคิดไปแล้ว ล็อกโต๊ะไว้จนบันทึกเสร็จ (ADR R3-01)
@@ -22,7 +22,7 @@ type Excess = { id: string; qtyMilli: number; receiptNo: string };
 export async function requireUnpaidItems(
   tx: ShopTransaction,
   { shopId }: Sender,
-  { payload: { ticketItems: items, lines }, waived }: ReceivedOperation<OrderCreate>,
+  { payload: { ticketItems: items, lines, soldAt }, waived }: ReceivedOperation<OrderCreate>,
 ): Promise<PaidItems | null> {
   if (!items) return null;
   const rev = await lockTickets(tx, shopId);
@@ -49,7 +49,7 @@ export async function requireUnpaidItems(
     const fitMilli = Math.min(qtyMilli, leftMilli);
     if (fitMilli > 0) settled.set(id, fitMilli);
     if (earlier && fitMilli < qtyMilli) {
-      excesses.push({ id, qtyMilli: qtyMilli - fitMilli, receiptNo: earlier.receiptNo });
+      excesses.push({ id, qtyMilli: qtyMilli - fitMilli, receiptNo: earlier.receiptNo, soldAt });
     }
   }
   // หลังรู้ว่าบิลนี้ใช้ทุกรายการของตัวเองไปเท่าไรแล้ว จะได้ไม่นับชิ้นเดียวสองครั้ง
@@ -61,11 +61,11 @@ export async function requireUnpaidItems(
 async function settleSameItems(
   tx: ShopTransaction,
   shopId: string,
-  { id, qtyMilli, receiptNo }: Excess,
+  { id, qtyMilli, receiptNo, soldAt }: Excess,
   settled: Map<string, number>,
 ): Promise<void> {
   let left = qtyMilli;
-  for (const same of await readSameItems(tx, shopId, id)) {
+  for (const same of await readSameItems(tx, shopId, id, soldAt)) {
     const used = settled.get(same.id) ?? 0;
     const added = Math.min(left, Math.max(0, same.unpaidMilli - used));
     if (added > 0) settled.set(same.id, used + added);
