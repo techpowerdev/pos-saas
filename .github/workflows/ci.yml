@@ -22,9 +22,12 @@ jobs:
       - run: npm run typecheck
       - run: npm run check:repo
       - run: npm test
-  ui:
+  ui-part:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: { part: [1, 2, 3, 4] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -32,10 +35,22 @@ jobs:
         with: { node-version-file: .nvmrc, cache: npm }
       - run: npm ci
       - run: npx playwright install --with-deps --only-shell chromium
-      - run: npm run test:ui
+      - run: npm run test:ui -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: ui-screenshots, path: test-results/ui, if-no-files-found: ignore }
+        with:
+          name: ui-screenshots-${{ matrix.part }}
+          path: test-results/ui
+          if-no-files-found: ignore
+  # ruleset บังคับ check ชื่อ ui และนับงานที่ถูกข้ามว่าผ่าน จึงต้องรันเสมอแล้วตรวจผลเอง
+  ui:
+    if: always()
+    needs: ui-part
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env: { RESULT: "${{ needs.ui-part.result }}" }
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
