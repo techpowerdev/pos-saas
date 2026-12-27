@@ -521,6 +521,108 @@ describe('เครื่องที่ถูกถอด', () => {
   });
 });
 
+describe('เพดานขนาดข้อมูลต่อเครื่อง', () => {
+  const Megabyte = 1_000_000;
+  /** งานที่เคยรับแล้วของเครื่องนี้ */
+  const fill = ({ shopId, deviceId }: Till, megabytes: number, at = now()) =>
+    admin(
+      `INSERT INTO pos.sync_ops (shop_id, op_id, device_id, device_seq, op_type, payload_hash,
+         status, received_bytes, received_at)
+       SELECT $1, uuidv7(), $2, 1000 + n, 'fixture', 'fixture', 'applied', $3, $4
+       FROM generate_series(1, $5) n`,
+      [shopId, deviceId, Megabyte, at, megabytes],
+    );
+  const push = (till: Till, operations: Send[]) =>
+    till.client.post('/v1/sync/push', {
+      deviceId: till.deviceId,
+      pendingCount: operations.length,
+      operations,
+    });
+  const received = async ({ deviceId }: Till) => {
+    const [row] = await admin<{ bytes: number }>(
+      `SELECT (SELECT coalesce(sum(received_bytes), 0) FROM pos.sync_ops WHERE device_id = $1)::int
+         + (SELECT coalesce(sum(received_bytes), 0) FROM pos.sync_conflicts WHERE device_id = $1)::int
+         AS bytes`,
+      [deviceId],
+    );
+    return row?.bytes ?? 0;
+  };
+
+  it('ครบ 100 MB ใน 24 ชั่วโมงแล้วให้รอ ไม่บันทึกและไม่กัก พอพ้นช่วงแล้วบิลเดิมผ่านครั้งเดียว', async () => {
+    const till = await openTill();
+    const other = await openTill();
+    const bill = sale(till);
+    await fill(till, 99);
+    expect((await push(till, [sale(till)])).status).toBe(200);
+    await admin(
+      `UPDATE pos.sync_ops SET received_bytes = 2 * received_bytes
+       WHERE device_id = $1 AND device_seq = 1001`,
+      [till.deviceId],
+    );
+    const before = await saleCounts(till.shopId);
+    log.length = 0;
+    const refused = await push(till, [bill]);
+    expect([refused.status, refused.body.code]).toEqual([429, 'send_limit']);
+    expect(await saleCounts(till.shopId)).toEqual(before);
+    expect(await count('sync_quarantine', till.shopId)).toBe(0);
+    expect(log.join('')).toContain('device send limit reached');
+    expect((await push(other, [sale(other)])).status, 'เครื่องอื่นส่งได้').toBe(200);
+
+    await admin(
+      `UPDATE pos.sync_ops SET received_at = now() - interval '25 hours'
+       WHERE device_id = $1 AND op_type = 'fixture'`,
+      [till.deviceId],
+    );
+    expect((await push(till, [bill])).body.results).toMatchObject([{ status: 'applied' }]);
+    expect((await push(till, [bill])).body.results).toMatchObject([{ status: 'duplicate' }]);
+  });
+
+  it('นับทั้งงานที่รับ งานที่กัก และงานที่รหัสชนกัน แต่ไม่นับการส่งซ้ำ', async () => {
+    const till = await openTill();
+    const bill = sale(till);
+    const start = await received(till);
+    await sendOne(till, bill);
+    const applied = await received(till);
+    expect(applied - start).toBeGreaterThan(JSON.stringify(bill.payload).length);
+    await sendOne(till, bill);
+    expect(await received(till)).toBe(applied);
+
+    const note = 'ก'.repeat(10_000);
+    const broken = { ...sale(till), payload: { note } };
+    expect(await sendOne(till, broken)).toMatchObject({ status: 'quarantined' });
+    const quarantined = await received(till);
+    expect(quarantined - applied).toBeGreaterThan(30_000);
+
+    const changed = { ...bill, payload: { note } };
+    expect(await sendOne(till, changed)).toMatchObject({ errorCode: 'operation_conflict' });
+    const conflicted = await received(till);
+    expect(conflicted - quarantined).toBeGreaterThan(30_000);
+    await sendOne(till, changed);
+    expect(await received(till)).toBe(conflicted);
+  });
+
+  it('เครื่องที่ถูกถอดส่งงานค้างรวมกันได้ 400 MB โดยไม่ติดเพดานรายวัน', async () => {
+    const till = await openTill();
+    // ที่ส่งก่อนถูกถอดไม่นับ
+    await fill(till, 200, daysFromNow(-1));
+    await till.owner.post(`/v1/devices/${till.deviceId}/revoke`);
+    await admin('UPDATE pos.sync_ops SET device_seq = device_seq + 10000 WHERE device_id = $1', [
+      till.deviceId,
+    ]);
+    await fill(till, 399);
+    expect((await push(till, [sale(till)])).body.results).toMatchObject([
+      { status: 'quarantined', errorCode: 'device_revoked' },
+    ]);
+    await admin(
+      `UPDATE pos.sync_ops SET received_bytes = 2 * received_bytes
+       WHERE device_id = $1 AND device_seq = 1001`,
+      [till.deviceId],
+    );
+    const refused = await push(till, [sale(till)]);
+    expect([refused.status, refused.body.code]).toEqual([401, 'device_revoked']);
+  });
+});
+
 describe('คำขอที่ผิดรูปแบบ', () => {
   it.each([
     ['ไม่มีงาน', {}],

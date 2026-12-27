@@ -42,6 +42,7 @@ export function registerSync(app: FastifyInstance, database: Database): void {
       push(database, anyDeviceOf(request), parse(pushRequestSchema, request.body), {
         onInternalError: reportInternalError(request),
         onInterrupted: (error) => request.log.error({ err: error }, 'push interrupted'),
+        onLimited: (deviceId) => request.log.warn({ deviceId }, 'device send limit reached'),
       }),
   );
 
