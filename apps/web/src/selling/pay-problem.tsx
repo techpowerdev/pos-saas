@@ -1,6 +1,6 @@
 import { tableLabel } from '@pos/core';
 import { Button, Dialog, Notice } from '../platform/index.ts';
-import { type PayProblem, timeText } from '../sync/index.ts';
+import { type PayProblem, saleTimeIso, timeText } from '../sync/index.ts';
 
 type PayProblemDialogProps = {
   problem: PayProblem;
@@ -16,7 +16,7 @@ function describe(problem: PayProblem, tableName: string): { title: string; text
       const { registerName, staffName, claimedAt } = problem.claim;
       return {
         title: `${registerName} คิดเงินแทนแล้ว`,
-        text: `${staffName}เริ่มคิดเงิน${label} เมื่อ ${timeText(claimedAt, new Date().toISOString())} อย่ารับเงินที่เครื่องนี้`,
+        text: `${staffName}เริ่มคิดเงิน${label} เมื่อ ${timeText(claimedAt, saleTimeIso())} อย่ารับเงินที่เครื่องนี้`,
       };
     }
     case 'gone':

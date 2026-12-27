@@ -184,7 +184,7 @@ export async function prepareTableAction(
   if (action === 'cancelItem' || action === 'cancelTicket') {
     const isWholeTicket = action === 'cancelTicket';
     const cancelled = isWholeTicket ? [1, 2] : [2];
-    const operation = newTicketCancel(ticketId, {
+    const operation = newTicketCancel(ticketId, new Date().toISOString(), {
       ...{ tableName, cancelledBy: STAFF_ID, reason: 'wrong_order', isWholeTicket },
       totalSatang: isWholeTicket ? 3000 : 1000,
       items: cancelled.map((n) => {
@@ -208,7 +208,7 @@ export async function prepareTableAction(
       if (total === null) throw new Error('อ่านยอดไม่ได้');
       return total;
     };
-    const operation = newTicketMove(ticketId, {
+    const operation = newTicketMove(ticketId, new Date().toISOString(), {
       from: { id: testId(18, 1), name: '1' },
       to: { id: testId(18, to), name: String(to) },
       into: action === 'merge' ? { ticketId: testId(19, 3), totalSatang: await totalOf(3) } : null,

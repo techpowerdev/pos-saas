@@ -12,9 +12,11 @@ import {
   type LocalErrorCode,
   readClosedBill,
   readPayments,
+  recordTime,
   savePayments,
 } from '../sync/index.ts';
 import { isOverCap, type Seller } from './discount.ts';
+import { TIME_CHANGED_TEXT } from './time-text.ts';
 import { replaceCart, UncertainError } from './use-saved-cart.ts';
 
 const NOT_CLOSED = 'ยังไม่ได้ปิดบิล อย่าเพิ่งให้ลูกค้าไปและอย่ารับเงินซ้ำ';
@@ -190,6 +192,13 @@ export function useCheckout(options: CheckoutOptions): CheckoutState {
     });
   };
 
+  /** `null` คือยังไม่ได้ทำอะไร ต้องยืนยันเวลาก่อน */
+  const timeNow = (): string | null => {
+    const time = recordTime();
+    if (!time) setError(`${NOT_CLOSED} ${TIME_CHANGED_TEXT}`);
+    return time;
+  };
+
   return {
     payments,
     isBusy,
@@ -203,13 +212,17 @@ export function useCheckout(options: CheckoutOptions): CheckoutState {
           ...{ totalSatang, payments, method, offeredSatang, shareSatang },
         });
         if (!payment) return false;
-        const paidAt = new Date().toISOString();
+        const paidAt = timeNow();
+        if (!paidAt) return false;
         const all = [...payments, { ...payment, paidAt }];
         if (paymentTotals(totalSatang, all).remainingSatang === 0) return closeWith(all, paidAt);
         return store(all, 'ยังไม่ได้บันทึกยอดที่รับ เพราะเก็บลงเครื่องไม่สำเร็จ ลองกดรับอีกครั้ง');
       }),
     close: () =>
-      once(async () => (uncertain ? false : closeWith(payments, new Date().toISOString()))),
+      once(async () => {
+        const soldAt = uncertain ? null : timeNow();
+        return soldAt ? closeWith(payments, soldAt) : false;
+      }),
     remove: (payment) =>
       once(async () =>
         uncertain

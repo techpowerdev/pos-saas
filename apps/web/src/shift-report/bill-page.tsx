@@ -2,7 +2,13 @@ import { discountTotals, METHOD_NAMES, quantityText, tableLabel } from '@pos/cor
 import { type ReactNode, useState } from 'react';
 import { Button, Card, formatBaht, IconButton, Notice } from '../platform/index.ts';
 import { ReceiptDialog } from '../receipt-tax/index.ts';
-import { type BillDetail, type DeviceDatabase, refundText, timeText } from '../sync/index.ts';
+import {
+  type BillDetail,
+  type DeviceDatabase,
+  refundText,
+  saleTimeIso,
+  timeText,
+} from '../sync/index.ts';
 import styles from './bills.module.css';
 import { Line } from './cash-lines.tsx';
 
@@ -38,7 +44,7 @@ export function BillPage(props: BillPageProps) {
   const { database, bill, hasShift, onBack, onRefund, onSell } = props;
   const [opened, setOpened] = useState<OpenDocument | null>(null);
   const { order, opId, documentNo, sellerName, refunds, refundState, otherRegister } = bill;
-  const now = new Date().toISOString();
+  const now = saleTimeIso();
   const methods = paidBy(bill);
   const { discountSatang } = discountTotals(order);
 

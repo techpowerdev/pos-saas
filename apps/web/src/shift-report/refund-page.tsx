@@ -18,7 +18,7 @@ import {
   Notice,
   QuantityStepper,
 } from '../platform/index.ts';
-import { type BillDetail, timeText } from '../sync/index.ts';
+import { type BillDetail, saleTimeIso, timeText } from '../sync/index.ts';
 import styles from './bills.module.css';
 import {
   type DraftLine,
@@ -190,7 +190,7 @@ export function RefundPage({ bill, shiftId, state, onBack }: RefundPageProps) {
         <Notice tone="error">
           {otherRegister.name} ที่ขายบิลนี้
           {otherRegister.lastSeenAt
-            ? `ไม่ได้ต่อเน็ตตั้งแต่ ${timeText(otherRegister.lastSeenAt, new Date().toISOString())}`
+            ? `ไม่ได้ต่อเน็ตตั้งแต่ ${timeText(otherRegister.lastSeenAt, saleTimeIso())}`
             : 'ยังไม่เคยต่อเน็ต'}{' '}
           อาจคืนเงินบิลนี้ไปแล้วแต่ยังไม่ส่ง ถามคนที่จุดนั้นก่อน
         </Notice>

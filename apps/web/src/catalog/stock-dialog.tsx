@@ -14,6 +14,8 @@ import {
   Notice,
   TextField,
 } from '../platform/index.ts';
+import { TimeCheck } from '../selling/index.ts';
+import { recordTime } from '../sync/index.ts';
 import styles from './catalog.module.css';
 import { type CatalogClient, type Connection, codeOf } from './connection.ts';
 import { quantityError } from './draft.ts';
@@ -73,7 +75,9 @@ export function StockDialog(props: StockDialogProps) {
       const key = `${kind}/${qtyMilli}`;
       if (attempt.current?.key !== key) {
         // เวลาที่นับคือเวลาที่กดบันทึก ไม่ใช่เวลาที่เจ้าของใส่ PIN เสร็จ
-        const occurredAt = new Date().toISOString();
+        const occurredAt = recordTime();
+        // หน้าถามเวลาขึ้นทับ แล้วกดบันทึกใหม่ได้
+        if (!occurredAt) return;
         const approvedBy = needsOwner
           ? await worker.askOwner(`นับใหม่ ${name} ${change || `ได้ ${text}`} ${unitName}`)
           : null;
@@ -150,6 +154,7 @@ export function StockDialog(props: StockDialogProps) {
           {busy ? 'กำลังบันทึก' : `บันทึก ${change}`.trim()}
         </Button>
       </form>
+      <TimeCheck />
     </Dialog>
   );
 }

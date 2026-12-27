@@ -1,5 +1,6 @@
 import { MoneyError } from '@pos/core';
 import type { Cart, HeldBill } from '../sync/index.ts';
+import { saleTime, saleTimeIso } from '../sync/index.ts';
 import { calculateCart } from './discount.ts';
 
 /**
@@ -32,7 +33,7 @@ const dateFormat = new Intl.DateTimeFormat('th-TH', {
 });
 
 /** มีวันที่เมื่อพักไว้ตั้งแต่วันก่อน */
-export function heldAtText(heldAt: string, now = Date.now()): string {
+export function heldAtText(heldAt: string, now = saleTime()): string {
   const time = new Date(heldAt);
   const date = dateFormat.format(time);
   const clock = `${clockFormat.format(time)} น.`;
@@ -42,5 +43,5 @@ export function heldAtText(heldAt: string, now = Date.now()): string {
 export const newHeldBill = (cart: Cart): HeldBill => ({
   ...cart,
   id: crypto.randomUUID(),
-  heldAt: new Date().toISOString(),
+  heldAt: saleTimeIso(),
 });

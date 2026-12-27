@@ -17,6 +17,7 @@ import type {
 import { Dexie, type EntityTable, type Table } from 'dexie';
 import { LocalError } from './local-error.ts';
 import { TAB_ID } from './sale-tab.ts';
+import type { SaleClock } from './sale-time.ts';
 import { shareOldTickets } from './ticket-upgrade.ts';
 
 type Row<Name extends keyof PullResponse> = PullResponse[Name] extends (infer Item)[]
@@ -65,7 +66,7 @@ export type Operation = NewOperation & {
 
 /** ผลการติดต่อเซิร์ฟเวอร์ เวลาทั้งหมดเป็นมิลลิวินาทีตามนาฬิกาของเครื่อง */
 export type SyncRecord = {
-  /** ครั้งล่าสุดที่เซิร์ฟเวอร์ตอบ */
+  /** เวลาขายจริงที่เซิร์ฟเวอร์ตอบครั้งล่าสุด ใช้แสดงเท่านั้น */
   contactAt: number;
   /** เวลาที่ผ่านไปหลังจากนั้น สะสมทีละช่วง หมุนนาฬิกาย้อนจึงไม่ลด */
   offlineMs: number;
@@ -281,6 +282,8 @@ type State = {
   context: PullResponse['context'] & Pick<PullResponse, 'serverTime'>;
   access: DeviceAccess;
   sync: SyncRecord;
+  /** ส่วนต่างที่ใช้คิดเวลาขายจริง ไม่มีคือยังไม่เคยรู้เวลาเซิร์ฟเวอร์ */
+  saleClock: SaleClock;
   stock: StockSnapshot;
   /** บิลที่ทำอยู่ งานปิดบิลต้องล้างใน transaction เดียวกับที่บันทึกบิล ไม่งั้นบิลที่จ่ายแล้วกลับมาให้ขายซ้ำ */
   cart: readonly CartLine[];
@@ -302,7 +305,7 @@ type State = {
   ticketRev: number;
   /** ต้องถามชุดเต็มครั้งถัดไป เพราะยังมีรอบที่ไม่รู้ว่าเซิร์ฟเวอร์รับและคิดเงินไปแล้วหรือยัง */
   ticketRecheck: true;
-  /** ครั้งล่าสุดที่เซิร์ฟเวอร์บอกโต๊ะ ตามนาฬิกาของเครื่อง (มิลลิวินาที) */
+  /** ครั้งล่าสุดที่เซิร์ฟเวอร์บอกโต๊ะ ตามเวลาขายจริง (มิลลิวินาที) */
   ticketsAt: number;
   sentMoves: readonly SentMove[];
   /** ไม่มีคือยังไม่เปิดกะ */

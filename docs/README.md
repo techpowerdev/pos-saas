@@ -50,6 +50,7 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | spec | [A3 ฐานข้อมูลในเครื่อง](specs/sync/A3-local-database.md) | รอตรวจ |
 | spec | [A4 ส่งบิลและกันบิลซ้ำ](specs/sync/A4-send-bills.md) | อนุมัติแผนแล้ว PR 1 และ 2 รวมแล้ว PR 3 รอตรวจ |
 | spec | [A5 เลขบิลและสถานะรอส่ง](specs/sync/A5-bill-numbers.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว 24 ธ.ค. 2026 |
+| spec | [A8 ใช้เวลาจริงกับบิลแม้นาฬิกาเครื่องผิด](specs/sync/A8-real-time-on-bills.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (28 ธ.ค. 2026) โค้ดเสร็จแล้ว รอตรวจ |
 | spec | [E3 เปลี่ยนเครื่องขายและแจ้งบิลที่ต้องตรวจ](specs/sync/E3-change-device.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (26 ธ.ค. 2026) |
 | ADR | [แยกฐานข้อมูลตามเครื่องและเก็บงานเป็นลำดับ](adr/sync/A3-01-local-data-layout.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [service worker ที่เขียนเอง](adr/sync/A3-02-offline-app-shell.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
@@ -58,6 +59,7 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | ADR | [ใบคืนเงินและลำดับ](adr/sync/A4-03-refund-order.md) | ใช้อยู่ ยกเว้นข้อที่ต้องได้คำตอบ `applied` ก่อนจ่ายและข้อที่กักใบถัดไปตามใบก่อนหน้า ซึ่ง [ADR D3-01](../shift-report/D3-01-refund-vat-on-server.md) แทนแล้ว |
 | ADR | [ออกเลขเอกสารในเครื่อง](adr/sync/A5-01-local-document-number.md) | ข้อเสนอ (มีผลเมื่อรวม PR เลขบิล #18) |
 | ADR | [ขายได้ทีละแท็บ](adr/sync/A5-02-single-sale-tab.md) | ข้อเสนอ (มีผลเมื่อรวม PR เลขบิล #18) |
+| ADR | [เวลาขายจริงมาจากเซิร์ฟเวอร์](adr/sync/A8-01-real-time-from-server.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [ฐานข้อมูลลองขายแยกจากของจริง](adr/sync/E2-01-practice-database.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [ส่งบิลค้างแทนเครื่องเดิม](adr/sync/E3-01-send-for-previous-device.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [บันทึกในเครื่องแบบ strict](adr/sync/T4-04-strict-durability.md) | ยอมรับ |

@@ -1,5 +1,6 @@
 import { findVatRate, MoneyError } from '@pos/core';
 import { useMemo } from 'react';
+import { saleTime } from '../sync/index.ts';
 
 export type TaxInfo = Omit<Parameters<typeof findVatRate>[0], 'soldAt'>;
 
@@ -17,6 +18,6 @@ function currentVatRate(hour: number, tax: TaxInfo): number | null | undefined {
 
 /** อัตราเปลี่ยนตอนเที่ยงคืนของร้านเท่านั้น จึงหาใหม่ชั่วโมงละครั้งแทนทุกครั้งที่แตะ */
 export function useVatRate(tax: TaxInfo): number | null | undefined {
-  const hour = Math.floor(Date.now() / HOUR_MS);
+  const hour = Math.floor(saleTime() / HOUR_MS);
   return useMemo(() => currentVatRate(hour, tax), [hour, tax]);
 }

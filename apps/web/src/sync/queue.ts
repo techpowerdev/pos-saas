@@ -2,6 +2,7 @@ import { MAX_PUSH_OPERATIONS, type PushResult, toJsonNames } from '@pos/core';
 import { readRecord } from './contact.ts';
 import type { DeviceDatabase, Operation } from './database.ts';
 import { withLocalErrors } from './local-error.ts';
+import { saleTime } from './sale-clock.ts';
 import { reportedShiftSeq } from './shift.ts';
 
 /** เซิร์ฟเวอร์รับคำขอละไม่เกิน 2 MB เผื่อไว้ให้ส่วนหัวของคำขอ */
@@ -77,7 +78,7 @@ export function saveResults(
       const record = await readRecord(database, now);
       await database.writeState('sync', {
         ...record,
-        contactAt: now,
+        contactAt: saleTime(),
         offlineMs: 0,
         seenAt: now,
         serverMs: Date.parse(serverTime),

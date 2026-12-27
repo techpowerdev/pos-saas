@@ -634,6 +634,13 @@ describe('บันทึกไม่แน่นอน', () => {
 const OTHER_BILL = 'R02A-000593';
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const search = () => page.getByRole('textbox', { name: 'ค้นเลขบิล' });
+/** เวลาของใบคืนนำหน้านาฬิกาเครื่องเท่ากับที่เซิร์ฟเวอร์นำหน้า */
+async function expectLastRefundAhead(minutes: number) {
+  const time = await run<string>(`
+    return (await database.operations.toArray())
+      .filter(({ type }) => type === 'refund.create').at(-1).occurredAt;`);
+  expect(Math.abs(Date.parse(time) - Date.now() - minutes * 60_000)).toBeLessThan(60_000);
+}
 
 /** บิลตามที่เซิร์ฟเวอร์รู้ ไม่บอกอย่างอื่นคือขายจากจุดคิดเงิน 2 */
 function serverBill(goods: Goods[], change: Partial<ServerBill> = {}): ServerBill {
@@ -794,7 +801,7 @@ describe('บิลของเครื่องอื่น', () => {
     expect(await refunds()).toMatchObject([{ kind: 'void', totalSatang: 27_000 }]);
   });
 
-  it('บิลที่ไม่มีในร้าน บิลที่ออกใบกำกับภาษี และเครื่องที่นาฬิกาช้า คืนไม่ได้', async () => {
+  it('บิลที่ไม่มีในร้านและบิลที่ออกใบกำกับภาษีคืนไม่ได้', async () => {
     await openShop(['0']);
     await button('บิล').click();
     await search().fill('R09Z-000001');
@@ -805,18 +812,45 @@ describe('บิลของเครื่องอื่น', () => {
     await row(OTHER_BILL).click();
     await page.getByText('บิลที่ออกเป็นใบกำกับภาษียังคืนเงินในระบบไม่ได้').waitFor();
     expect(await button('คืนเงิน').count()).toBe(0);
+    expect(await refunds()).toEqual([]);
+  });
 
+  it('เครื่องที่นาฬิกาช้าคืนบิลของเครื่องอื่นได้ ใบคืนได้เวลาจริง', async () => {
+    await openShop(['0']);
+    await button('บิล').click();
     const bill = serverBill(shopping, { documentNo: 'R02A-000594' });
     bill.order.soldAt = minutesAgo(-70);
     api.bills.set(bill.documentNo, bill);
     api.clockAheadMs = 70 * 60_000;
-    await pauseTaps();
     await search().fill(bill.documentNo);
     await openRefund(bill.documentNo);
     await choose('ทั้งบิล', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 270.00');
-    await page.getByText('นาฬิกาของเครื่องนี้ช้ากว่าเวลาจริง').waitFor();
-    expect(await pinDialog().count()).toBe(0);
+    await typeOwnerPin();
+    await payout().waitFor();
+    await expectLastRefundAhead(70);
+  });
+
+  it('นาฬิกาเดินหน้าระหว่างรอ PIN เจ้าของ ยังไม่คืนจนกว่าจะยืนยันเวลา', async () => {
+    await page.clock.install();
+    await openShop(['0']);
+    await sell(shopping);
+    await button('บิล').click();
+    await setOnline(false);
+    await openRefund('R01A-000001');
+    await choose('ทั้งบิล', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 270.00');
+    await pinDialog().getByText('PIN 6 หลัก').waitFor();
+    await page.clock.setSystemTime(Date.now() + 5 * 3_600_000);
+    await typeOwnerPin();
+    await page.getByText('ยังไม่ได้คืนเงิน อย่าเพิ่งจ่ายเงินให้ลูกค้า นาฬิกาของเครื่องเพิ่งเปลี่ยน').waitFor();
     expect(await refunds()).toEqual([]);
+    // เน็ตกลับมาแล้วแอปถามเซิร์ฟเวอร์และปิดหน้าถามเวลาเอง
+    await setOnline(true);
+    await heading('ตอนนี้วันและเวลานี้ใช่ไหม').waitFor({ state: 'hidden' });
+    await heading('กำลังเช็กเวลา').waitFor({ state: 'hidden' });
+    await button('คืนเงินสด 270.00').click();
+    await typeOwnerPin();
+    await payout().waitFor();
+    await expectLastRefundAhead(0);
   });
 
   it('ขายตอนนาฬิกาเร็วแล้วนาฬิกากลับมาถูก คืนได้ทั้งตอนมีเน็ตและไม่มีเน็ต', async () => {
@@ -842,7 +876,7 @@ describe('บิลของเครื่องอื่น', () => {
     expect(await refunds()).toHaveLength(2);
   });
 
-  it('ไม่มีเน็ตและรู้จากการติดต่อครั้งล่าสุดว่านาฬิกาช้า ให้ตั้งเวลาก่อนคืน', async () => {
+  it('ไม่มีเน็ตและนาฬิกาช้า คืนได้และใบคืนได้เวลาจริงจากการติดต่อครั้งล่าสุด', async () => {
     await openShop(['0']);
     await sell(shopping, { minutesFast: 70 });
     api.clockAheadMs = 70 * 60_000;
@@ -851,9 +885,9 @@ describe('บิลของเครื่องอื่น', () => {
     await button('บิล').click();
     await openRefund('R01A-000001');
     await choose('ทั้งบิล', 'ทำผิดรายการ', FRESH, 'คืนเงินสด 270.00');
-    await page.getByText('นาฬิกาของเครื่องนี้ช้ากว่าเวลาจริง').waitFor();
-    expect(await pinDialog().count()).toBe(0);
-    expect(await refunds()).toEqual([]);
+    await typeOwnerPin();
+    await payout().waitFor();
+    await expectLastRefundAhead(70);
   });
 
   it('เครื่องที่ขายขาดการติดต่อเกิน 15 นาที เตือนก่อนใส่ PIN แต่ยังคืนได้', async () => {

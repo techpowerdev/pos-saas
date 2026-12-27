@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { Button, Card, formatBaht, Notice } from '../platform/index.ts';
-import { AFTER_COUNT_TEXT, type CashMovement, cashMoveTitle, timeText } from '../sync/index.ts';
+import {
+  AFTER_COUNT_TEXT,
+  type CashMovement,
+  cashMoveTitle,
+  saleTimeIso,
+  timeText,
+} from '../sync/index.ts';
 import styles from './shift.module.css';
 
 /** ยาวกว่านี้จะดันช่องนับเงินลงไปไกล */
@@ -10,7 +16,7 @@ const SHOWN_AT_FIRST = 3;
 export type ShownMovement = Omit<CashMovement, 'reason'> & { reason: string };
 
 export function MovementList({ movements }: { movements: readonly ShownMovement[] }) {
-  const now = new Date().toISOString();
+  const now = saleTimeIso();
   return (
     <ul className={styles.movements}>
       {movements.map((movement) => (

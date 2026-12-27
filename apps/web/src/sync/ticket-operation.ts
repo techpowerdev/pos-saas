@@ -45,11 +45,15 @@ type Cancelled = Omit<TicketCancelOperation, 'items'> & {
 };
 
 /** สร้างครั้งเดียวต่อการกดยกเลิก เซิร์ฟเวอร์เขียนประวัติจากงานนี้ */
-export const newTicketCancel = (ticketId: string, { items, ...cancel }: Cancelled) => ({
+export const newTicketCancel = (
+  ticketId: string,
+  occurredAt: string,
+  { items, ...cancel }: Cancelled,
+) => ({
   opId: crypto.randomUUID(),
   type: 'ticket.cancel',
   entityId: ticketId,
-  occurredAt: new Date().toISOString(),
+  occurredAt,
   payload: {
     ...cancel,
     items: items.map((item) => ({ id: crypto.randomUUID(), ...item })),
@@ -58,11 +62,11 @@ export const newTicketCancel = (ticketId: string, { items, ...cancel }: Cancelle
 export type NewTicketCancel = ReturnType<typeof newTicketCancel>;
 
 /** สร้างครั้งเดียวต่อการกดยืนยัน ใช้ทั้งย้ายและรวม */
-export const newTicketMove = (ticketId: string, move: TicketMove) => ({
+export const newTicketMove = (ticketId: string, occurredAt: string, move: TicketMove) => ({
   opId: crypto.randomUUID(),
   type: 'ticket.move',
   entityId: ticketId,
-  occurredAt: new Date().toISOString(),
+  occurredAt,
   payload: move,
 });
 export type NewTicketMove = ReturnType<typeof newTicketMove>;

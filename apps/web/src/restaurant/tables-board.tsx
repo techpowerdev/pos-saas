@@ -9,6 +9,7 @@ import {
   onlyChosen,
   orderedTotal,
   payableTotal,
+  saleTime,
   timeText,
   useTicketFreshness,
 } from '../sync/index.ts';
@@ -53,9 +54,9 @@ function zonesOf({ tables, tickets }: OpenTables): Zone[] {
 const MINUTE_MS = 60_000;
 
 function useMinutes(): number {
-  const [now, setNow] = useState(Date.now);
+  const [now, setNow] = useState(saleTime);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), MINUTE_MS / 2);
+    const timer = setInterval(() => setNow(saleTime()), MINUTE_MS / 2);
     return () => clearInterval(timer);
   }, []);
   return now;

@@ -23,6 +23,7 @@ import {
   readPayments,
   readTables,
   SyncPill,
+  saleTimeIso,
   useLiveRead,
   useMembership,
   useSyncStatus,
@@ -88,7 +89,7 @@ export function SaleFloor(props: SaleFloorProps) {
         isOrderOnly={isOrderOnly}
         message={place.message}
         splitting={place.splitting}
-        onSell={(next) => setPlace({ name: 'sale', visit: Date.now(), ...next })}
+        onSell={(next) => setPlace({ name: 'sale', visit: performance.now(), ...next })}
       />
     );
   }
@@ -178,7 +179,7 @@ function Tables(props: TablesProps) {
     mode: CartTable['mode'],
     { items, people }: PayPlan = { items: null, people: null },
   ) => {
-    const now = new Date().toISOString();
+    const now = saleTimeIso();
     const wanted: CartTable = {
       ticketId: ticket?.id ?? crypto.randomUUID(),
       tableId: table.id,

@@ -5,6 +5,7 @@ import {
   newTicketMove,
   type OpenTicket,
   orderedTotal,
+  saleTimeIso,
   type TableMove,
 } from '../sync/index.ts';
 import styles from './tables.module.css';
@@ -43,7 +44,7 @@ export function MoveConfirm(props: MoveConfirmProps) {
     const { id, tableId, tableName, openedBy, openedAt } = ticket;
     const into =
       target && hasUnpaid(target) ? { ticketId: target.id, totalSatang: targetTotal } : null;
-    const operation = newTicketMove(id, {
+    const operation = newTicketMove(id, saleTimeIso(), {
       from: { id: tableId, name: tableName },
       ...{ to, into, openedBy, openedAt, movedBy: sellerId, totalSatang: total },
     });

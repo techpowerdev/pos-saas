@@ -274,6 +274,31 @@ describe('เครื่องขาย', () => {
     await onHand('15 ชิ้น');
   });
 
+  it('นาฬิกาเดินหน้าก่อนกดบันทึก ถามเวลาก่อน แล้วบันทึกด้วยเวลาจริง', async () => {
+    api.onHand.set(WATER, 12_000);
+    await page.clock.install();
+    await openDevice();
+    await openWater();
+    await setOnline(false);
+    await button('รับเข้าหรือปรับยอด').click();
+    await dialog(/^ปรับสต๊อก/)
+      .getByRole('textbox')
+      .fill('3');
+    await page.clock.setSystemTime(Date.now() + 5 * 3_600_000);
+    await button('บันทึก จาก 12 เป็น 15').click();
+    await button('ลองต่อเน็ตอีกครั้ง').waitFor();
+    expect(await run('return database.operations.count();')).toBe(0);
+    // เน็ตกลับมาแล้วแอปถามเซิร์ฟเวอร์และปิดหน้าถามเวลาเอง
+    await setOnline(true);
+    await button('ลองต่อเน็ตอีกครั้ง').waitFor({ state: 'hidden' });
+    await heading('กำลังเช็กเวลา').waitFor({ state: 'hidden' });
+    await button('บันทึก จาก 12 เป็น 15').click();
+    await expect.poll(() => api.received.size).toBe(1);
+    const [operation] = api.received.values();
+    const wrongMs = Date.parse(operation?.occurredAt ?? '') - Date.now();
+    expect(Math.abs(wrongMs)).toBeLessThan(60_000);
+  });
+
   it('จำนวนที่ผิดบอกวิธีแก้ ขายเป็นชิ้นใส่เศษไม่ได้ ขายตามน้ำหนักใส่ได้', async () => {
     api.onHand.set(SHALLOT, 1500);
     await openDevice();

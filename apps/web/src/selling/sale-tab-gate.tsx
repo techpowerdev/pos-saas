@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Button, Card, Notice } from '../platform/index.ts';
 import { type DeviceDatabase, useSaleTab } from '../sync/index.ts';
 import styles from './sale.module.css';
+import { TimeCheck } from './time-check.tsx';
 
 type SaleTabGateProps = {
   database: DeviceDatabase;
@@ -24,7 +25,12 @@ function Gate({ database, children }: SaleTabGateProps) {
     case 'opening':
       return <Opening />;
     case 'selling':
-      return children({ isResumed: state.isResumed, onTabReplaced: restart });
+      return (
+        <>
+          {children({ isResumed: state.isResumed, onTabReplaced: restart })}
+          <TimeCheck />
+        </>
+      );
     case 'elsewhere':
       return (
         <div className={styles.message}>

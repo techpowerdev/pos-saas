@@ -2,6 +2,7 @@ import type { Table } from 'dexie';
 import { Dexie } from 'dexie';
 import { DeviceDatabase, PRACTICE_ID, PRACTICE_NAME } from './database.ts';
 import { LocalError, withLocalErrors } from './local-error.ts';
+import { saleTimeIso } from './sale-clock.ts';
 
 /** แท็บที่ลองขายถือไว้จนจบ ปิดแท็บแล้วเบราว์เซอร์คืนให้เอง */
 const LOCK_NAME = 'pos-practice';
@@ -77,7 +78,7 @@ async function create(real: DeviceDatabase, sellerId: string): Promise<DeviceDat
       await practice.writeState('shift', {
         id: crypto.randomUUID(),
         openedBy: sellerId,
-        openedAt: new Date().toISOString(),
+        openedAt: saleTimeIso(),
         openingFloatSatang: 0,
       });
     });

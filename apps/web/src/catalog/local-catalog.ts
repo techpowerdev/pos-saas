@@ -1,5 +1,11 @@
 import { type Catalog, MoneyError, usesVat } from '@pos/core';
-import { type DeviceDatabase, readCatalog, readPullProgress, readShop } from '../sync/index.ts';
+import {
+  type DeviceDatabase,
+  readCatalog,
+  readPullProgress,
+  readShop,
+  saleTime,
+} from '../sync/index.ts';
 
 /** สินค้าที่เครื่องขายเก็บไว้ ไม่มีต้นทุนและแก้ไม่ได้ คืน `null` ถ้ายังรับข้อมูลร้านไม่ครบ */
 export async function readLocalCatalog(database: DeviceDatabase): Promise<Catalog | null> {
@@ -19,7 +25,7 @@ export async function readLocalCatalog(database: DeviceDatabase): Promise<Catalo
   );
   return {
     vatRegistered: isVatRegistered({
-      at: new Date(),
+      at: new Date(saleTime()),
       timeZone: shop?.timezone ?? '',
       taxProfiles,
     }),

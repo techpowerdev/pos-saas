@@ -44,6 +44,7 @@ import {
   readHeldBills,
   recallBill,
   SyncPill,
+  saleTimeIso,
   sendRound,
   useHeldBills,
   useLocalStock,
@@ -420,7 +421,7 @@ export function SalePage(props: SalePageProps) {
   };
   const send = () => {
     if (!table) return;
-    const orderedAt = new Date().toISOString();
+    const orderedAt = saleTimeIso();
     const roundId = crypto.randomUUID();
     const items = lines.map((line, position) => ({
       id: crypto.randomUUID(),
@@ -601,7 +602,7 @@ export function SalePage(props: SalePageProps) {
           isBusy={billSwitch.isRunning}
           onRecall={({ id }) => recall(id)}
           onDiscard={(bill, totalSatang) => {
-            const operation = newDiscard(bill.id, {
+            const operation = newDiscard(bill.id, saleTimeIso(), {
               staffId: seller.id,
               itemCount: piecesInCart(bill.lines),
               totalSatang,

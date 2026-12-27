@@ -14,7 +14,6 @@ import { expectAccessible, startWeb } from './web.ts';
 
 const CASHIER_ID = '00000000-0000-4000-8000-000000000012';
 const CASHIER_PIN = '7316';
-const DAY_MS = 86_400_000;
 
 let web: Awaited<ReturnType<typeof startWeb>>;
 let context: BrowserContext;
@@ -507,11 +506,16 @@ it('เจ้าของเลิกใช้โต๊ะที่มีลู�
 it('ไม่ต่อเน็ตครบ 2 วัน โต๊ะเดิมสั่งเพิ่มและคิดเงินได้ แต่เปิดโต๊ะใหม่ไม่ได้', async () => {
   await openTables();
   await order(5, 'โซดา');
-  await setOnline(false);
-  await page.clock.install({ time: Date.now() + 2 * DAY_MS });
-  await setOnline(true);
   api.overrides.set('GET /v1/sync/pull', FakeApi.refuse(500, 'internal', ''));
-  await page.reload();
+  await page.clock.install();
+  // เปิดแอปทุกวันแต่ต่อระบบไม่ได้ เวลาที่ผ่านไปจึงไม่น่าสงสัยและแอปไม่ถามเวลา
+  for (const hours of [20, 40, 49]) {
+    await page.goto('about:blank');
+    await page.clock.setSystemTime(Date.now() + hours * 3_600_000);
+    await page.goto(web.origin);
+    await button(/^ฝน/).waitFor();
+    await run('await sync.syncNow();');
+  }
   await enter();
   await page.getByText('ยังเปิดโต๊ะใหม่ไม่ได้').waitFor();
   expect(await card(1, 'ว่าง').getAttribute('aria-disabled')).toBe('true');

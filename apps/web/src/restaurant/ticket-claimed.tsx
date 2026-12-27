@@ -1,6 +1,6 @@
 import { type TicketClaim, tableLabel } from '@pos/core';
 import { Button, Card, ignoreRepeatTap, Notice } from '../platform/index.ts';
-import { timeText } from '../sync/index.ts';
+import { saleTimeIso, timeText } from '../sync/index.ts';
 import { sittingText } from './table-text.ts';
 import styles from './tables.module.css';
 import { type StepProps, TicketStep } from './ticket-step.tsx';
@@ -79,7 +79,7 @@ export function UncheckedPayment(props: UncheckedPaymentProps) {
   const since =
     answeredAt === null
       ? ''
-      : ` หลัง ${timeText(new Date(answeredAt).toISOString(), new Date().toISOString())}`;
+      : ` หลัง ${timeText(new Date(answeredAt).toISOString(), saleTimeIso())}`;
   return (
     <TicketStep
       {...step}

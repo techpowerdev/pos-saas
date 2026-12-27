@@ -858,3 +858,18 @@
   max-width: 640px;
   margin: 0 auto;
 }
+
+.openTime > strong {
+  display: inline-block;
+}
+
+.time {
+  font-size: var(--text-xl);
+  font-weight: 700;
+}
+
+.timeForm {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}

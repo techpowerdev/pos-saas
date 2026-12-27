@@ -789,7 +789,10 @@ describe('ประวัติจากเครื่อง', () => {
 
   it('งานลบบิลที่พักซึ่งแอปสร้างจริง เซิร์ฟเวอร์รับและได้ประวัติตรงกับบิล', async () => {
     const audit = { staffId: cashierId, itemCount: 3, totalSatang: 19_500 };
-    const operation = { ...newDiscard(randomUUID(), audit), seq: till.nextSeq() } as Send;
+    const operation = {
+      ...newDiscard(randomUUID(), new Date().toISOString(), audit),
+      seq: till.nextSeq(),
+    } as Send;
     expect(await sendOne(till, operation)).toMatchObject({ status: 'applied' });
     expect(await logsOf(operation.entityId)).toMatchObject([
       {
