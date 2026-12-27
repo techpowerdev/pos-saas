@@ -136,6 +136,7 @@ export class FakeApi {
   businessType = 'cafe';
   usesQueue: boolean | null = null;
   usesTables = false;
+  serviceChargeBp = 0;
   tables: DiningTable[] = [];
   /** ร้านในชุดทดสอบส่วนใหญ่ขายไปแล้ว หน้าเริ่มต้นจึงไม่ขึ้น */
   hasSold = true;
@@ -906,9 +907,15 @@ export class FakeApi {
     }
     if (path.endsWith(' /v1/shop/settings')) {
       if (path.startsWith('PATCH')) Object.assign(this, updateShopSettingsSchema.parse(body));
-      const { discountCapBp, businessType, usesQueue, usesTables } = this;
+      const { discountCapBp, businessType, usesQueue, usesTables, serviceChargeBp } = this;
       return {
-        json: { discountCapBp, businessType, usesQueue, usesTables } satisfies ShopSettings,
+        json: {
+          discountCapBp,
+          businessType,
+          usesQueue,
+          usesTables,
+          serviceChargeBp,
+        } satisfies ShopSettings,
       };
     }
     if (path === 'GET /v1/shop/setup') {

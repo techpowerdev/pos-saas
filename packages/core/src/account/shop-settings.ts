@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SERVICE_CHARGE_CHOICES_BP } from '../restaurant/index.ts';
 
 /** ร้านนั่งโต๊ะยังไม่เปิดให้สมัคร */
 export const BUSINESS_TYPES = ['cafe', 'retail', 'service', 'other'] as const;
@@ -22,6 +23,8 @@ export const shopSettingsSchema = shopDiscountSchema.extend({
   usesQueue: z.boolean().nullable(),
   /** ร้านเปิดโต๊ะและคิดเงินทีหลังได้ */
   usesTables: z.boolean(),
+  /** ค่าบริการของบิลโต๊ะ หน่วย 1/10000 ค่า 0 คือไม่คิด */
+  serviceChargeBp: z.int().min(0),
 });
 /** ส่งเฉพาะช่องที่เปลี่ยน ช่องที่ไม่ส่งคงเดิม */
 export const updateShopSettingsSchema = z
@@ -30,6 +33,7 @@ export const updateShopSettingsSchema = z
     businessType: z.enum(BUSINESS_TYPES, 'เลือกประเภทร้านจากตัวเลือกที่มี'),
     usesQueue: z.boolean(),
     usesTables: z.boolean(),
+    serviceChargeBp: z.literal(SERVICE_CHARGE_CHOICES_BP, 'เลือกค่าบริการจากตัวเลือกที่มี'),
   })
   .partial()
   .refine((change) => Object.keys(change).length > 0, 'ไม่มีอะไรให้แก้');

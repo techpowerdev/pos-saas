@@ -83,6 +83,7 @@ export function exportSheets(data: SalesExport): Sheet[] {
   type Refund = SalesExport['refunds'][number];
   type Shift = SalesExport['shifts'][number];
   type Movement = SalesExport['movements'][number];
+  const hasServiceCharge = data.report.serviceChargeSatang > 0;
   const hasVat = data.bills.some(({ vatSatang }) => vatSatang !== null);
   return [
     summarySheet(data, toValue),
@@ -97,6 +98,9 @@ export function exportSheets(data: SalesExport): Sheet[] {
         textColumn('คนขาย', (bill) => bill.staffName),
         amountColumn('ก่อนลด', (bill) => bill.grossSatang),
         amountColumn('ส่วนลด', (bill) => bill.discountSatang),
+        ...(hasServiceCharge
+          ? [amountColumn<Bill>('ค่าบริการ', (bill) => bill.serviceChargeSatang)]
+          : []),
         amountColumn('ยอดบิล', (bill) => bill.totalSatang),
         ...(hasVat ? [amountColumn<Bill>('VAT', (bill) => bill.vatSatang)] : []),
         ...methodColumns<Bill>((bill) => bill.payments),
@@ -115,6 +119,14 @@ export function exportSheets(data: SalesExport): Sheet[] {
         { title: 'จำนวน', width: 9, isAmount: true, cell: ({ line }) => quantity(line.qtyMilli) },
         amountColumn('ราคาต่อหน่วย', ({ line }) => line.unitPriceSatang),
         amountColumn('ส่วนลด', ({ line }) => line.discountSatang),
+        ...(hasServiceCharge
+          ? [
+              amountColumn<{ bill: Bill; line: Bill['lines'][number] }>(
+                'ค่าบริการ',
+                ({ line }) => line.serviceChargeSatang,
+              ),
+            ]
+          : []),
         amountColumn('ยอดสุทธิ', ({ line }) => line.netSatang),
       ],
       function* () {
@@ -188,6 +200,10 @@ export function exportSheets(data: SalesExport): Sheet[] {
 function daySheet({ report, dayProfits, bills }: SalesExport): Sheet {
   const payments = new Map(report.days.map((day) => [day.date, [] as MethodAmount[]]));
   for (const bill of bills) payments.get(bill.businessDate)?.push(...bill.payments);
+  const serviceCharges = new Map<string, number>();
+  for (const { businessDate, serviceChargeSatang } of bills) {
+    serviceCharges.set(businessDate, (serviceCharges.get(businessDate) ?? 0) + serviceChargeSatang);
+  }
   const profits = new Map(dayProfits.map((day) => [day.date, day.grossProfitSatang]));
   type Day = SalesExport['report']['days'][number];
   return table<Day>(
@@ -196,6 +212,9 @@ function daySheet({ report, dayProfits, bills }: SalesExport): Sheet {
       dateColumn('วันที่ขาย', (day) => day.date),
       { title: 'จำนวนบิล', width: 11, isAmount: true, cell: (day) => count(day.billCount) },
       amountColumn('ยอดขาย', (day) => day.totalSatang),
+      ...(report.serviceChargeSatang > 0
+        ? [amountColumn<Day>('รวมค่าบริการ', (day) => serviceCharges.get(day.date) ?? 0)]
+        : []),
       amountColumn('คืนเงิน', (day) => -day.refundSatang),
       amountColumn('สุทธิ', (day) => day.totalSatang - day.refundSatang),
       amountColumn('กำไรขั้นต้น', (day) => profits.get(day.date) ?? null),
@@ -223,6 +242,9 @@ function summarySheet(data: SalesExport, toValue: (iso: string) => number): Shee
     [],
     [text('ยอดขายสุทธิ (บาท)'), baht(report.netSatang)],
     [text('ขายก่อนหักคืน'), baht(report.totalSatang)],
+    ...(report.serviceChargeSatang > 0
+      ? [[text('ในนี้เป็นค่าบริการ'), baht(report.serviceChargeSatang)]]
+      : []),
     [text('คืนเงิน'), baht(-refunds.totalSatang)],
     [text('จำนวนบิล'), count(report.billCount)],
     [text('จำนวนใบคืน'), count(refunds.count)],

@@ -38,6 +38,15 @@ function staffUpdate(before: Details, after: Details): string {
   return `${changes.join(' และ') || 'แก้ข้อมูล'} ของ ${text(before, 'name')}`;
 }
 
+function serviceChargeUpdate(before: Details, after: Details): string {
+  const was = number(before, 'serviceChargeBp') ?? 0;
+  const now = number(after, 'serviceChargeBp') ?? 0;
+  if (now === 0) return 'เลิกคิดค่าบริการ';
+  return was === 0
+    ? `เริ่มคิดค่าบริการ ${percentText(now)}`
+    : `เปลี่ยนค่าบริการ จาก ${percentText(was)} เป็น ${percentText(now)}`;
+}
+
 /** หนึ่งครั้งอาจแก้หลายช่อง */
 function settingsUpdate(before: Details, after: Details): string {
   const typeName = (details: Details) => businessTypeName(text(details, 'businessType'));
@@ -46,6 +55,7 @@ function settingsUpdate(before: Details, after: Details): string {
     'businessType' in after && `เปลี่ยนประเภทร้าน จาก ${typeName(before)} เป็น ${typeName(after)}`,
     'usesQueue' in after && (after.usesQueue ? 'เปิดใช้เลขคิว' : 'เลิกใช้เลขคิว'),
     'usesTables' in after && (after.usesTables ? 'เปิดใช้โต๊ะ' : 'เลิกใช้โต๊ะ'),
+    'serviceChargeBp' in after && serviceChargeUpdate(before, after),
   ].filter(Boolean);
   return changes.join(', ') || 'แก้การตั้งค่าร้าน';
 }
@@ -390,6 +400,10 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
     what: `ลดราคาบิล ${text(after, 'receiptNo')}`,
     amountSatang: number(after, 'discountSatang'),
     needsApproval: after.needsApproval === true,
+  }),
+  'order.waive_service_charge': (_, after) => ({
+    what: `ไม่คิดค่าบริการ ${percentText(number(after, 'serviceChargeBp') ?? 0)} ในบิล ${text(after, 'receiptNo')} ${tableLabel(text(after, 'tableName'))}`,
+    amountSatang: number(after, 'serviceChargeSatang'),
   }),
   'order.refund': refundEntry('คืนเงินบิล'),
   'order.void': refundEntry('ยกเลิกบิล'),

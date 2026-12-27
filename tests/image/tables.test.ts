@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { type DiningTable, type DiningTableList, MAX_TABLES, serverBillSchema } from '@pos/core';
+import {
+  type DiningTable,
+  type DiningTableList,
+  MAX_TABLES,
+  type OrderCreate,
+  serverBillSchema,
+} from '@pos/core';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { type Client, createHelpers, ownerPin, startApp } from './account-client.ts';
 import {
@@ -188,6 +194,38 @@ it('เปิดใช้โต๊ะแล้วเครื่องขาย�
   expect(next.shops).toMatchObject([{ modules: { queue: true, tables: true } }]);
 });
 
+it('ตั้งค่าบริการแล้วเครื่องขายได้ค่า ค่าอื่นไม่หาย และคนขายหรือร้านอื่นเปลี่ยนไม่ได้', async () => {
+  const { device } = await enroll(owner, shop.registerId);
+  await owner.patch('/v1/shop/settings', { usesTables: true });
+  const { body } = await owner.patch('/v1/shop/settings', { serviceChargeBp: 1000 });
+  expect(body).toMatchObject({ usesTables: true, serviceChargeBp: 1000 });
+  const { body: pulled } = await device.get('/v1/sync/pull?from=0');
+  expect(pulled.shops).toMatchObject([{ modules: { tables: true, service_charge_bp: 1000 } }]);
+  // คนขายใช้เครื่องที่จับคู่ไว้ ไม่มีการเข้าใช้ของเจ้าของ
+  const refused = await device.patch('/v1/shop/settings', { serviceChargeBp: 0 });
+  expect(refused.body.code).toBe('owner_required');
+  for (const serviceChargeBp of [750, 2000, -1]) {
+    expect((await owner.patch('/v1/shop/settings', { serviceChargeBp })).status).toBe(400);
+  }
+  const other = await openShop();
+  await other.owner.patch('/v1/shop/settings', { serviceChargeBp: 300 });
+  const { body: kept } = await owner.get('/v1/shop/settings');
+  expect(kept).toMatchObject({ serviceChargeBp: 1000 });
+  const { body: stopped } = await owner.patch('/v1/shop/settings', { serviceChargeBp: 0 });
+  expect(stopped).toMatchObject({ usesTables: true, serviceChargeBp: 0 });
+  const audits = await admin(
+    `SELECT before->'service_charge_bp' AS before, after->'service_charge_bp' AS after
+     FROM pos.audit_logs
+     WHERE shop_id = $1 AND action = 'shop.update_settings' AND after ? 'service_charge_bp'
+     ORDER BY occurred_at`,
+    [shop.shopId],
+  );
+  expect(audits).toEqual([
+    { before: 0, after: 1000 },
+    { before: 1000, after: 0 },
+  ]);
+});
+
 describe('บิลและประวัติของโต๊ะ', () => {
   const orderOf = async (id: string) =>
     (
@@ -244,6 +282,51 @@ describe('บิลและประวัติของโต๊ะ', () => {
       errorCode: 'missing_reference',
     });
     expect(await orderOf(bad.entityId)).toBeUndefined();
+  });
+
+  it('รับค่าบริการตามอัตราของบิลแม้ไม่ตรงกับร้าน และลงประวัติเมื่อคนขายไม่คิด', async () => {
+    const till = await openTill();
+    const [table] = await add(['โต๊ะ 5'], till.owner);
+    const atTable = {
+      channel: 'dine_in',
+      queueNo: null,
+      table: { id: table?.id ?? '', name: 'โต๊ะ 5' },
+    };
+    const lines = [
+      { unitPriceSatang: 48_500, modifiersSatang: 0, qtyMilli: 1000, taxCategory: 'vat' },
+    ] as const;
+    const charged = sale(till, atTable as Partial<OrderCreate>, { lines, serviceChargeBp: 1000 });
+    expect(await sendOne(till, charged)).toMatchObject({ status: 'applied' });
+    const waived = sale(till, { ...atTable, waivedServiceChargeBp: 1000 } as Partial<OrderCreate>, {
+      lines,
+    });
+    expect(await sendOne(till, waived)).toMatchObject({ status: 'applied' });
+    const totals = await admin(
+      `SELECT id, service_charge_satang::int AS charge, total_satang::int AS total
+       FROM pos.orders WHERE shop_id = $1 ORDER BY total_satang DESC`,
+      [till.shopId],
+    );
+    expect(totals).toEqual([
+      { id: charged.entityId, charge: 4850, total: 53_350 },
+      { id: waived.entityId, charge: 0, total: 48_500 },
+    ]);
+    const audits = await admin(
+      `SELECT entity_id, actor_staff_id, after FROM pos.audit_logs
+       WHERE shop_id = $1 AND action = 'order.waive_service_charge'`,
+      [till.shopId],
+    );
+    expect(audits).toEqual([
+      {
+        entity_id: waived.entityId,
+        actor_staff_id: till.staffId,
+        after: {
+          receipt_no: expect.stringMatching(/^R01A-\d{6}$/),
+          table_name: 'โต๊ะ 5',
+          service_charge_bp: 1000,
+          service_charge_satang: 4850,
+        },
+      },
+    ]);
   });
 
   it('ประวัติยกเลิกบอกโต๊ะ เหตุผล จำนวน และยอด ส่งซ้ำได้รายการเดียว', async () => {

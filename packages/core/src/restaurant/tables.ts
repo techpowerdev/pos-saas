@@ -52,6 +52,16 @@ export type NewDiningTable = z.infer<typeof createTablesSchema>['tables'][number
 export const usesTables = ({ modules }: { modules: Record<string, unknown> }): boolean =>
   modules.tables === true;
 
+/**
+ * อัตราค่าบริการที่เลือกได้ หน่วย 1/10000 ค่า 0 คือไม่คิด
+ * เปอร์เซ็นต์เต็มทำให้บิลที่แยกรวมกันได้เท่าบิลเดียว เมื่อราคาเป็นบาทเต็ม (ADR R5-01)
+ */
+export const SERVICE_CHARGE_CHOICES_BP = [0, 300, 500, 700, 1000] as const;
+
+/** ค่าบริการของบิลโต๊ะ ค่าที่ไม่รู้จักถือว่าไม่คิด ลูกค้าจึงไม่ถูกเก็บเกิน */
+export const serviceChargeRate = ({ modules }: { modules: Record<string, unknown> }): number =>
+  SERVICE_CHARGE_CHOICES_BP.find((bp) => bp === modules.service_charge_bp) ?? 0;
+
 /** เหตุผลที่เลือกได้เมื่อยกเลิกสิ่งที่สั่งเข้าโต๊ะแล้ว */
 export const TICKET_CANCEL_REASONS = [
   'changed_mind',

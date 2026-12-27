@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import {
   createTablesSchema,
   MAX_TABLES,
+  serviceChargeRate,
   tableLabel,
   tableOrderSchema,
   updateTableSchema,
@@ -22,6 +23,15 @@ it('ใช้โต๊ะเฉพาะร้านที่เปิดเอ�
   expect(usesTables({ modules: { tables: true } })).toBe(true);
   for (const tables of [undefined, false, null, 'true', 1]) {
     expect(usesTables({ modules: { tables } }), String(tables)).toBe(false);
+  }
+});
+
+it('คิดค่าบริการเฉพาะอัตราที่เลือกได้ ค่าอื่นถือว่าไม่คิด', () => {
+  const rate = (serviceChargeBp: unknown) =>
+    serviceChargeRate({ modules: { service_charge_bp: serviceChargeBp } });
+  expect([300, 500, 700, 1000].map(rate)).toEqual([300, 500, 700, 1000]);
+  for (const value of [undefined, null, 0, 750, 3000, -1, '1000']) {
+    expect(rate(value), String(value)).toBe(0);
   }
 });
 

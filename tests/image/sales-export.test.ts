@@ -56,7 +56,10 @@ function expectBalanced({ report, dayProfits, bills, refunds, shifts }: SalesExp
   for (const bill of bills) {
     expect(sum(bill.lines, (line) => line.netSatang)).toBe(bill.totalSatang);
     expect(sum(bill.payments, (payment) => payment.amountSatang)).toBe(bill.totalSatang);
-    expect(bill.grossSatang - bill.discountSatang).toBe(bill.totalSatang);
+    expect(bill.grossSatang - bill.discountSatang + bill.serviceChargeSatang).toBe(
+      bill.totalSatang,
+    );
+    expect(sum(bill.lines, (line) => line.serviceChargeSatang)).toBe(bill.serviceChargeSatang);
   }
   for (const { method, amountSatang } of report.payments) {
     const paid = bills.flatMap((bill) => bill.payments).filter((entry) => entry.method === method);
@@ -145,6 +148,33 @@ it('ส่วนลด ตัวเลือก และ VAT อยู่ใน
   expect(first).toMatchObject({ modifiers: ['เพิ่มช็อต'], qtyMilli: 2000, unitPriceSatang: 6000 });
   expect(second).toMatchObject({ modifiers: [], unitPriceSatang: 3000 });
   expect((first?.discountSatang ?? 0) + (second?.discountSatang ?? 0)).toBe(1000);
+});
+
+it('ค่าบริการอยู่ในบิล รายการ และยอดรวม แต่ไม่อยู่ในยอดของสินค้า และคืนเงินได้ครบ', async () => {
+  const lines = [48_500, 9900].map((unitPriceSatang) => ({
+    unitPriceSatang,
+    modifiersSatang: 0,
+    qtyMilli: 1000,
+    taxCategory: 'vat' as const,
+  }));
+  const discount = { type: 'percent', bp: 500 } as const;
+  const bill = sale(
+    till,
+    { discountApprovedBy: till.staffId },
+    { lines, discount, serviceChargeBp: 1000 },
+  );
+  await accept(till, [bill]);
+  const data = await read(till.owner);
+  expectBalanced(data);
+  const { itemsSatang, billDiscountSatang, serviceChargeSatang, totalSatang } = bill.payload;
+  expect(serviceChargeSatang).toBe(5548);
+  expect(data.report.serviceChargeSatang).toBe(serviceChargeSatang);
+  expect(sum(data.report.topProducts, (product) => product.totalSatang)).toBe(
+    itemsSatang - billDiscountSatang,
+  );
+  await accept(till, [refunding(till, bill, [one, { lineNo: 2, qtyMilli: 1000 }])]);
+  const after = await read(till.owner);
+  expect(after.report).toMatchObject({ netSatang: 0, refunds: { totalSatang } });
 });
 
 it('บิลและใบคืนเข้ามาระหว่างส่งออก ยอดทุกส่วนยังตรงกัน', async () => {

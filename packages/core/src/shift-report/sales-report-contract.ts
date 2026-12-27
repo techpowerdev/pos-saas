@@ -85,6 +85,8 @@ export const salesReportSchema = z.object({
     /** เฉพาะวิธีที่มียอด เรียงจากมาก */
     methods: z.array(z.object({ method: paymentMethod, amountSatang: satang })),
   }),
+  /** รวมอยู่ใน `totalSatang` แล้ว แต่ไม่อยู่ในยอดของสินค้า */
+  serviceChargeSatang: satang,
   averageSatang: satang.nullable(),
   /** หลังหักคืนเงิน `null` คือไม่มีรายการไหนมีต้นทุน */
   grossProfitSatang: satang.nullable(),

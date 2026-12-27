@@ -43,6 +43,7 @@ export function Completeness({ report }: { report: SalesReport }) {
 
 export function Totals({ report }: { report: SalesReport }) {
   const { netSatang, totalSatang, refunds, billCount, averageSatang, uncosted } = report;
+  const { serviceChargeSatang } = report;
   const { grossProfitSatang } = report;
   const hasSales = billCount > 0 || refunds.count > 0;
   return (
@@ -63,6 +64,12 @@ export function Totals({ report }: { report: SalesReport }) {
               <dd>{formatBaht(-refunds.totalSatang)}</dd>
             </div>
           </>
+        )}
+        {serviceChargeSatang > 0 && (
+          <div>
+            <dt>{refunds.count > 0 ? 'ค่าบริการก่อนหักคืน' : 'ในนี้เป็นค่าบริการ'}</dt>
+            <dd>{formatBaht(serviceChargeSatang)}</dd>
+          </div>
         )}
         <div>
           <dt>จำนวนบิล</dt>
@@ -122,11 +129,14 @@ export function MethodAmounts({ rows, title, note }: MethodAmounts) {
   );
 }
 
-export function TopProducts({ products }: { products: SalesReport['topProducts'] }) {
+type TopProductsProps = { products: SalesReport['topProducts']; hasServiceCharge: boolean };
+
+export function TopProducts({ products, hasServiceCharge }: TopProductsProps) {
   return (
     <Card>
       <div className={styles.section}>
         <h2>ขายดี</h2>
+        {hasServiceCharge && <p className={styles.detail}>ยอดของสินค้าไม่รวมค่าบริการ</p>}
         <ol className={`${styles.list} ${styles.ranks}`}>
           {products.map(({ productId, name, unitName, qtyMilli, totalSatang }, index) => (
             <li key={productId}>

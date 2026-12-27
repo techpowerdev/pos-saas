@@ -67,6 +67,32 @@ export async function readItemAmounts(
 }
 
 /**
+ * จำนวนที่ยังไม่จ่ายของรายการที่เหมือน `itemId` ทุกช่องในบิลหลักเดียวกัน รอบเก่าอยู่ก่อน
+ * ของที่ชั่งแต่ละชิ้นไม่เหมือนกัน จึงแทนกันไม่ได้ (ADR R5-02)
+ * เฉพาะของที่สั่งก่อนปิดบิล เพราะรอบที่มาช้ารวมบิลเก่าเข้ากับลูกค้าชุดใหม่ได้
+ */
+export async function readSameItems(
+  tx: ShopTransaction,
+  shopId: string,
+  itemId: string,
+  soldAt: string,
+): Promise<{ id: string; unpaidMilli: number }[]> {
+  const { rows } = await tx.query<TicketItemAmounts & { id: string }>(
+    `SELECT i.id, ${AMOUNTS_SQL}
+     FROM pos.ticket_items paid
+     JOIN pos.tickets p ON p.shop_id = $1 AND p.id = paid.ticket_id
+     JOIN pos.tickets t ON t.shop_id = $1
+       AND coalesce(t.merged_into, t.id) = coalesce(p.merged_into, p.id)
+     JOIN pos.ticket_items i ON i.shop_id = $1 AND i.ticket_id = t.id
+       AND i.id <> paid.id AND i.line = paid.line AND i.ordered_at <= $3
+     WHERE paid.shop_id = $1 AND paid.id = $2 AND paid.line->>'sell_by' = 'piece'
+     ORDER BY i.ordered_at, i.id`,
+    [shopId, itemId, soldAt],
+  );
+  return rows.map(({ id, ...amounts }) => ({ id, unpaidMilli: unpaidMilli(amounts) }));
+}
+
+/**
  * คิดใหม่ว่าบิลหลักยังมีของที่ไม่ได้จ่ายหรือไม่ ต้องเรียกทุกครั้งที่แถวของโต๊ะเปลี่ยน
  * จ่ายครบแล้วการจองหมดไป ถ้าโต๊ะเปิดบิลใหม่ไปแล้ว ของที่มาช้าจะรวมเข้าบิลใหม่
  */

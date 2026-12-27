@@ -59,7 +59,11 @@ function order(
   till: Till,
   table: Table,
   items: Item[],
-  { ticketId = randomUUID(), at = now() }: { ticketId?: string; at?: string } = {},
+  {
+    ticketId = randomUUID(),
+    at = now(),
+    ...more
+  }: { ticketId?: string; at?: string } & Partial<TicketLine> = {},
 ): Send {
   const line: TicketLine = {
     productId: till.productId,
@@ -71,6 +75,7 @@ function order(
     unitPriceSatang: 5000,
     taxCategory: 'vat',
     trackStock: true,
+    ...more,
   };
   return {
     opId: randomUUID(),
@@ -772,6 +777,78 @@ describe('คิดเงินซ้ำ', () => {
     expect(accepted, JSON.stringify(accepted.body)).toMatchObject({ status: 200 });
     expect((await saleCounts(shop.shopId))[0]).toBe(2);
     expect(await viewOf(first)).toEqual({});
+  });
+
+  it('ของเหมือนกันจากคนละรอบ แยกจ่ายจากรอบเดียวกันได้จนครบที่สั่ง เกินจากนั้นถูกกัก', async () => {
+    const { first, second } = await openPair();
+    const [table, joined] = [await addTable(first), await addTable(first)];
+    const [ticketId, into] = [randomUUID(), randomUUID()];
+    const same = { modifiers: [{ id: randomUUID(), name: 'ไข่มุก', priceSatang: 1000 }] };
+    // ต่างแค่ชื่อตัวเลือก จึงใช้แทนกันไม่ได้
+    const unlike = { modifiers: [{ id: randomUUID(), name: 'เยลลี่', priceSatang: 1000 }] };
+    const [a, b, c, d] = [item(2000), item(), item(), item()];
+    await expectApplied(first, order(first, table, [a], { ticketId, ...same }));
+    await expectApplied(second, order(second, table, [b], { ticketId, ...same }));
+    await expectApplied(first, order(first, table, [c], { ticketId, ...unlike }));
+    await expectApplied(second, order(second, joined, [d], { ticketId: into, ...same }));
+    await expectApplied(first, move(first, { ticketId, from: table, to: joined, into }));
+    const follower = new Follower();
+    await follower.poll(first);
+
+    const part = (qtyMilli: number) => [{ ...a, qtyMilli }];
+    await expectApplied(first, bill(first, joined, part(1000)));
+    // เหลือรอบแรก 1 ที่เกินไปนับกับรอบที่เหมือนกัน
+    await expectApplied(second, bill(second, joined, part(2000)));
+    const seen = await follower.poll(first);
+    expect(Object.values(seen[joined.id] ?? {}).sort()).toEqual([1000, 1000]);
+    expect(seen).toEqual(await viewOf(second));
+    expect(seen[joined.id]).toHaveProperty(c.id);
+    // เหมือนกันเหลือ 1 แต่บิลนี้ต้องใช้ 2 จึงไม่รับบางส่วน
+    expect(await sendOne(second, bill(second, joined, part(2000)))).toMatchObject(ALREADY_PAID);
+    expect(await follower.poll(first)).toEqual(seen);
+    await expectApplied(second, bill(second, joined, part(1000)));
+    expect(await sendOne(first, bill(first, joined, part(1000)))).toMatchObject(ALREADY_PAID);
+    await expectApplied(first, bill(first, joined, [c]));
+    expect(await follower.poll(second)).toEqual({});
+  });
+
+  it('บิลซ้ำไม่ใช้ของที่สั่งหลังบิลนั้นปิด แม้รอบที่มาช้ารวมบิลเก่าเข้ากับลูกค้าชุดใหม่', async () => {
+    const { first, second } = await openPair();
+    const table = await addTable(first);
+    const ticketId = randomUUID();
+    const same = { modifiers: [{ id: randomUUID(), name: 'ไข่มุก', priceSatang: 1000 }] };
+    const [old, late, fresh] = [item(), item(), item()];
+    await expectApplied(first, order(first, table, [old], { ticketId, ...same }));
+    // เครื่องที่สองทำตอนไม่มีเน็ต แล้วส่งมาหลังลูกค้าชุดใหม่สั่ง
+    const lateOrder = order(second, table, [late], { ticketId, name: 'กาแฟ' });
+    const duplicate = bill(second, table, [old, late]);
+    await expectApplied(first, bill(first, table, [old]));
+    await expectApplied(first, order(first, table, [fresh], same));
+
+    await expectApplied(second, lateOrder);
+    expect(await sendOne(second, duplicate)).toMatchObject(ALREADY_PAID);
+    expect(await leftAt(first, table)).toEqual({ [late.id]: 1000, [fresh.id]: 1000 });
+  });
+
+  it('บิลที่มีชิ้นที่เหมือนกันอยู่แล้วไม่นับชิ้นนั้นซ้ำ และของที่ยกเลิกหรือของชั่งใช้แทนไม่ได้', async () => {
+    const { first, second } = await openPair();
+    const table = await addTable(first);
+    const ticketId = randomUUID();
+    const same = { modifiers: [{ id: randomUUID(), name: 'ไข่มุก', priceSatang: 1000 }] };
+    const [a, b, c] = [item(), item(), item()];
+    await expectApplied(first, order(first, table, [a, b, c], { ticketId, ...same }));
+    await expectApplied(first, cancel(first, ticketId, [c]));
+    await expectApplied(first, bill(first, table, [a]));
+    expect(await sendOne(second, bill(second, table, [a, b]))).toMatchObject(ALREADY_PAID);
+    await expectApplied(second, bill(second, table, [a]));
+    expect(await viewOf(first)).toEqual({});
+
+    const [heavy, light] = [item(500), item(500)];
+    const weighed = { ...same, sellBy: 'weight', unitName: 'กก.' } as const;
+    await expectApplied(first, order(first, table, [heavy, light], weighed));
+    await expectApplied(first, bill(first, table, [heavy]));
+    expect(await sendOne(second, bill(second, table, [heavy]))).toMatchObject(ALREADY_PAID);
+    expect(await leftAt(first, table)).toEqual({ [light.id]: 500 });
   });
 
   it('แยกจ่ายรายการเดียวจนครบจำนวนได้ เกินจากนั้นถูกกัก', async () => {

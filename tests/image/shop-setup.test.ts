@@ -87,6 +87,7 @@ describe('ประเภทร้านและเลขคิว', () => {
       businessType: 'cafe',
       usesQueue: null,
       usesTables: false,
+      serviceChargeBp: 0,
     };
     expect(await settings()).toEqual(start);
     expect((await change({ businessType: 'retail' })).body).toEqual({
@@ -102,6 +103,7 @@ describe('ประเภทร้านและเลขคิว', () => {
       businessType: 'retail',
       usesQueue: false,
       usesTables: false,
+      serviceChargeBp: 0,
     });
     expect(await history()).toEqual([
       { before: { business_type: 'cafe' }, after: { business_type: 'retail' } },
@@ -173,6 +175,7 @@ describe('ประเภทร้านและเลขคิว', () => {
       businessType: 'retail',
       usesQueue: true,
       usesTables: false,
+      serviceChargeBp: 0,
     });
   });
 });
