@@ -118,11 +118,11 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | spec | [R1 โต๊ะและบิลเปิดค้าง](specs/restaurant/R1-tables.md) | อนุมัติแผนแล้ว 26 ธ.ค. 2026 ส่วนที่ 1 (ตั้งค่า) รวมแล้วใน PR 59 ส่วนที่ 2 (หน้าขาย) อยู่ใน PR นี้ |
 | spec | [R3 หลายเครื่องใช้โต๊ะร่วมกัน](specs/restaurant/R3-shared-tables.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (26 ธ.ค. 2026) |
 | spec | [R4 ย้ายโต๊ะ รวมโต๊ะ และแยกบิล](specs/restaurant/R4-move-merge-split.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (27 ธ.ค. 2026) |
-| spec | [R5 ค่าบริการ](specs/restaurant/R5-service-charge.md) | รอเจ้าของโปรเจกต์อนุมัติแผน |
+| spec | [R5 ค่าบริการ](specs/restaurant/R5-service-charge.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (27 ธ.ค. 2026) |
 | ADR | [ข้อมูลบิลของโต๊ะ](adr/restaurant/R1-01-ticket-data.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [รวมโต๊ะจากหลายเครื่อง](adr/restaurant/R3-01-merge-shared-tables.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [ถามเซิร์ฟเวอร์เป็นรอบ](adr/restaurant/R3-02-poll-for-tables.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [ย้ายและรวมโต๊ะด้วยงานเดียว](adr/restaurant/R4-01-move-ticket.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
 | ADR | [แยกบิลโดยคิดเงินทีละส่วน](adr/restaurant/R4-02-split-by-settlement.md) | ข้อเสนอ (มีผลเมื่อรวม PR นี้) |
-| ADR | [ค่าบริการเฉพาะบิลของโต๊ะ](adr/restaurant/R5-01-service-charge.md) | ข้อเสนอ (มีผลเมื่อเจ้าของโปรเจกต์อนุมัติแผน) |
-| ADR | [ชิ้นที่เหมือนกันแทนกันได้ตอนคิดเงิน](adr/restaurant/R5-02-interchangeable-items.md) | ข้อเสนอ (มีผลเมื่อเจ้าของโปรเจกต์อนุมัติแผน) |
+| ADR | [ค่าบริการเฉพาะบิลของโต๊ะ](adr/restaurant/R5-01-service-charge.md) | เจ้าของโปรเจกต์อนุมัติแล้ว (27 ธ.ค. 2026) |
+| ADR | [ชิ้นที่เหมือนกันแทนกันได้ตอนคิดเงิน](adr/restaurant/R5-02-interchangeable-items.md) | เจ้าของโปรเจกต์อนุมัติแล้ว (27 ธ.ค. 2026) |

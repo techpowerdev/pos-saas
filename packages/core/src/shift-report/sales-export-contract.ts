@@ -37,6 +37,7 @@ export const salesExportSchema = z.object({
       grossSatang: satang,
       /** รวมส่วนลดรายการและส่วนลดท้ายบิล */
       discountSatang: satang,
+      serviceChargeSatang: satang,
       totalSatang: satang,
       /** `null` คือขายตอนร้านยังไม่จด VAT */
       vatSatang: satang.nullable(),
@@ -51,6 +52,8 @@ export const salesExportSchema = z.object({
           unitPriceSatang: satang,
           /** รวมส่วนลดท้ายบิลที่เฉลี่ยมา */
           discountSatang: satang,
+          /** ค่าบริการของบิลที่เฉลี่ยมา */
+          serviceChargeSatang: satang,
           netSatang: satang,
         }),
       ),

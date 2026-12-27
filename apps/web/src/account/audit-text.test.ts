@@ -347,6 +347,22 @@ it('บอกว่าแก้โต๊ะอะไร และใครยก
   );
   expect(what('table.archive', null, before)).toBe('เลิกใช้โต๊ะ โต๊ะ 1');
   expect(what('shop.update_settings', { usesTables: true })).toBe('เปิดใช้โต๊ะ');
+  const rate = (from: number, to: number) =>
+    what('shop.update_settings', { serviceChargeBp: to }, { serviceChargeBp: from });
+  expect([rate(0, 1000), rate(1000, 500), rate(500, 0)]).toEqual([
+    'เริ่มคิดค่าบริการ 10%',
+    'เปลี่ยนค่าบริการ จาก 10% เป็น 5%',
+    'เลิกคิดค่าบริการ',
+  ]);
+  const waived = {
+    receiptNo: 'R01A-000124',
+    tableName: 'โต๊ะ 5',
+    serviceChargeBp: 1000,
+    serviceChargeSatang: 4850,
+  };
+  expect(
+    describeEntry(entry({ action: 'order.waive_service_charge', after: waived })),
+  ).toMatchObject({ what: 'ไม่คิดค่าบริการ 10% ในบิล R01A-000124 โต๊ะ 5', amountSatang: 4850 });
 
   const cancel = { tableName: 'โต๊ะ 5', reason: 'out_of_stock', totalSatang: 13_000 };
   const item = { ...cancel, itemName: 'ลาเต้', qtyMilli: 2000, unitName: 'แก้ว' };

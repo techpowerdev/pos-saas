@@ -3,6 +3,7 @@ import type { ShopTransaction } from '../platform/index.ts';
 import { defineHandler, type ReceivedOperation, type Sender } from './handler.ts';
 import { requireAmounts, requireContext, requireDocument } from './order-check.ts';
 import { auditDiscount } from './order-discount.ts';
+import { auditWaivedServiceCharge } from './order-service-charge.ts';
 import { requireUnpaidItems, settleItems } from './order-ticket.ts';
 import { requireRecentTimes } from './time.ts';
 
@@ -29,6 +30,7 @@ export const createOrder = defineHandler(orderCreateSchema, async (tx, sender, o
   await insertDocument(tx, shopId, orderId, order);
   await cutStock(tx, shopId, orderId, branchId);
   await auditDiscount(tx, sender, orderId, order);
+  await auditWaivedServiceCharge(tx, sender, orderId, order);
   if (ticket) await settleItems(tx, sender, orderId, ticket);
 });
 

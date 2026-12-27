@@ -69,6 +69,7 @@ function dayReport(change: Partial<SalesReport> = {}): SalesReport {
     totalSatang: 575_000,
     netSatang: 575_000,
     refunds: NO_REFUNDS,
+    serviceChargeSatang: 0,
     averageSatang: 5990,
     grossProfitSatang: 431_800,
     uncosted: { productCount: 2, totalSatang: 42_000 },
@@ -151,7 +152,7 @@ describe('รายงานยอดขาย', () => {
     await page.getByText('ข้อมูลถึง 25 ธ.ค. 18:42').waitFor();
     await page.getByText('กำไรไม่รวมยอดขาย 420.00 ของ 2 สินค้า').waitFor();
     await page.getByText('หักส่วนลดและคืนเงินแล้ว').waitFor();
-    expect(await page.getByText(/^คืนเงิน/).count()).toBe(0);
+    expect(await page.getByText(/^คืนเงิน|ค่าบริการ/).count()).toBe(0);
     await page.getByText('หน้าร้าน ติดต่อล่าสุด').waitFor();
     expect(await text('ยอดอาจยังไม่ครบ').count()).toBe(0);
     // โปรแกรมอ่านจออ่านค่าของทุกแท่งได้ รวมชั่วโมงที่ไม่มีบิล
@@ -165,6 +166,14 @@ describe('รายงานยอดขาย', () => {
     await heading('รายงาน').hover();
     await page.getByText(/^12:00-12:59 สูงสุด/).waitFor();
     expect(api.reportQueries[0]).toEqual({ period: 'today' });
+  });
+
+  it('บอกค่าบริการเฉพาะเมื่อมี และบอกว่ายอดของสินค้าไม่รวม', async () => {
+    api.salesReport = () => dayReport({ serviceChargeSatang: 48_500 });
+    await openReport();
+    await page.getByText('ในนี้เป็นค่าบริการ').waitFor();
+    await text('485.00').waitFor();
+    await page.getByText('ยอดของสินค้าไม่รวมค่าบริการ').waitFor();
   });
 
   it('แตะแท่งบนจอสัมผัสแล้วยอดค้างให้อ่านหลังยกนิ้ว', async () => {

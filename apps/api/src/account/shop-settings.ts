@@ -1,6 +1,7 @@
 import {
   fromJsonNames,
   type ShopSettings,
+  serviceChargeRate,
   shopDiscountSchema,
   updateShopSettingsSchema,
   usesTables,
@@ -36,6 +37,7 @@ async function readSettings(
     businessType: shop.businessType,
     usesQueue: typeof queue === 'boolean' ? queue : null,
     usesTables: usesTables(shop),
+    serviceChargeBp: serviceChargeRate(shop),
   };
 }
 
@@ -44,6 +46,7 @@ const COLUMNS = {
   businessType: 'business_type',
   usesQueue: 'uses_queue',
   usesTables: 'uses_tables',
+  serviceChargeBp: 'service_charge_bp',
 } as const satisfies Record<keyof ShopSettings, string>;
 const FIELDS = Object.keys(COLUMNS) as (keyof ShopSettings)[];
 
@@ -71,7 +74,7 @@ export function registerShopSettings(app: FastifyInstance, { database }: Account
            settings = settings || jsonb_strip_nulls(jsonb_build_object('discount_cap_bp', $2::int)),
            business_type = coalesce($3, business_type),
            modules = modules || jsonb_strip_nulls(jsonb_build_object(
-             'queue', $4::boolean, 'tables', $5::boolean))
+             'queue', $4::boolean, 'tables', $5::boolean, 'service_charge_bp', $6::int))
          WHERE id = $1`,
         [
           shopId,
@@ -79,6 +82,7 @@ export function registerShopSettings(app: FastifyInstance, { database }: Account
           sent('businessType'),
           sent('usesQueue'),
           sent('usesTables'),
+          sent('serviceChargeBp'),
         ],
       );
       const after = await readSettings(tx, shopId);

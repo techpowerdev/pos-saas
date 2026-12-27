@@ -4,14 +4,19 @@ import {
   findRootsOfItems,
   lockTickets,
   readItemAmounts,
+  readSameItems,
   refreshTicket,
 } from '../restaurant/index.ts';
 import { type ReceivedOperation, Rejected, type Sender } from './handler.ts';
 
 type PaidItems = { items: NonNullable<OrderCreate['ticketItems']>; rev: number };
 
+/** จำนวนที่คิดเงินไปแล้ว และเกินที่สั่ง */
+type Excess = { id: string; qtyMilli: number; receiptNo: string };
+
 /**
  * บิลนี้ต้องไม่คิดเงินรายการที่บิลอื่นคิดไปแล้ว ล็อกโต๊ะไว้จนบันทึกเสร็จ (ADR R3-01)
+ * ส่วนที่เกินนับเป็นชิ้นที่เหมือนกันและยังไม่จ่ายก่อน ไม่พอจึงกัก (ADR R5-02)
  * `null` คือบิลที่ไม่บอกรายการของโต๊ะ เช่น บิลหน้าร้าน หรือบิลจากแอปรุ่นก่อน
  */
 export async function requireUnpaidItems(
@@ -26,20 +31,47 @@ export async function requireUnpaidItems(
   const itemIds = items.map(({ itemId }) => itemId);
   const known = await readItemAmounts(tx, shopId, itemIds);
   const paidBefore = await readPaidBefore(tx, shopId, itemIds);
+  const settled = new Map<string, number>();
+  const excesses: Excess[] = [];
   for (const [index, { itemId, qtyMilli, orderedMilli: claimedMilli }] of items.entries()) {
     const id = itemId.toLowerCase();
     // บิลที่แยกมาถึงก่อนงานสั่งได้ เครื่องที่ปิดบิลจึงบอกจำนวนที่สั่งมาด้วย (ADR R4-02)
     const orderedMilli = known.get(id)?.orderedMilli ?? claimedMilli;
     const earlier = paidBefore.get(id);
     // แอปรุ่นก่อนไม่บอกจำนวนที่สั่ง มีบิลอื่นคิดเงินไปแล้วจึงถือว่าซ้ำ
-    if (earlier && (orderedMilli === undefined || earlier.qtyMilli + qtyMilli > orderedMilli)) {
+    if (earlier && orderedMilli === undefined) {
       throw new Rejected('ticket_already_paid', earlier.receiptNo);
     }
     if (orderedMilli !== undefined && qtyMilli > orderedMilli) {
       throw new Rejected('amount_mismatch', `ticketItems.${index}.qtyMilli`);
     }
+    const leftMilli = earlier ? Math.max(0, (orderedMilli ?? 0) - earlier.qtyMilli) : qtyMilli;
+    const fitMilli = Math.min(qtyMilli, leftMilli);
+    if (fitMilli > 0) settled.set(id, fitMilli);
+    if (earlier && fitMilli < qtyMilli) {
+      excesses.push({ id, qtyMilli: qtyMilli - fitMilli, receiptNo: earlier.receiptNo });
+    }
   }
-  return { items, rev };
+  // หลังรู้ว่าบิลนี้ใช้ทุกรายการของตัวเองไปเท่าไรแล้ว จะได้ไม่นับชิ้นเดียวสองครั้ง
+  for (const excess of excesses) await settleSameItems(tx, shopId, excess, settled);
+  return { items: [...settled].map(([itemId, qtyMilli]) => ({ itemId, qtyMilli })), rev };
+}
+
+/** เพิ่มส่วนที่เกินลงใน `settled` ของชิ้นที่เหมือนกัน */
+async function settleSameItems(
+  tx: ShopTransaction,
+  shopId: string,
+  { id, qtyMilli, receiptNo }: Excess,
+  settled: Map<string, number>,
+): Promise<void> {
+  let left = qtyMilli;
+  for (const same of await readSameItems(tx, shopId, id)) {
+    const used = settled.get(same.id) ?? 0;
+    const added = Math.min(left, Math.max(0, same.unpaidMilli - used));
+    if (added > 0) settled.set(same.id, used + added);
+    left -= added;
+  }
+  if (left > 0) throw new Rejected('ticket_already_paid', receiptNo);
 }
 
 /**

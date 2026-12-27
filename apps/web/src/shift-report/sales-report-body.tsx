@@ -24,7 +24,12 @@ export function SalesReportBody({ report }: { report: SalesReport }) {
           rows={report.refunds.methods}
           note="บิลเดิมอาจขายก่อนช่วงนี้"
         />
-        {report.billCount > 0 && <TopProducts products={report.topProducts} />}
+        {report.billCount > 0 && (
+          <TopProducts
+            products={report.topProducts}
+            hasServiceCharge={report.serviceChargeSatang > 0}
+          />
+        )}
       </div>
       {(report.billCount > 0 || report.refunds.count > 0) && report.days.length > 1 && (
         <DayTable days={report.days} />

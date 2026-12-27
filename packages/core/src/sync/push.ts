@@ -252,6 +252,8 @@ export const orderCreateSchema = z
     /** null คือขายขณะร้านยังไม่จด VAT */
     vatRateBp: z.int().min(0).max(3000).nullable(),
     serviceChargeBp: z.int().min(0).max(3000),
+    /** อัตราที่คนขายกดไม่คิดในบิลนี้ แอปรุ่นก่อน R5 ไม่ส่ง (ADR R5-01) */
+    waivedServiceChargeBp: z.int().min(1).max(3000).exactOptional(),
     itemsSatang: satang,
     billDiscountSatang: satang,
     serviceChargeSatang: satang,
@@ -289,7 +291,12 @@ export const orderCreateSchema = z
     ({ table, channel, queueNo }) => !table || (channel === 'dine_in' && queueNo === null),
     'บิลของโต๊ะต้องกินที่ร้านและไม่มีเลขคิว',
   )
-  .refine(({ table, ticketItems }) => table || !ticketItems, 'รายการของโต๊ะต้องมีโต๊ะ');
+  .refine(({ table, ticketItems }) => table || !ticketItems, 'รายการของโต๊ะต้องมีโต๊ะ')
+  .refine(
+    ({ table, serviceChargeBp, waivedServiceChargeBp }) =>
+      waivedServiceChargeBp === undefined || (table && serviceChargeBp === 0),
+    'บิลที่ไม่คิดค่าบริการต้องเป็นบิลของโต๊ะและไม่มีค่าบริการ',
+  );
 export type OrderCreate = z.infer<typeof orderCreateSchema>;
 
 /** เนื้อหาของงาน `ticket.order` คือหนึ่งรอบที่สั่ง รหัสบิลเปิดค้างอยู่ใน `entityId` และรหัสรอบคือรหัสงาน */

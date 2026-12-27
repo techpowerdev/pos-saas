@@ -137,6 +137,25 @@ describe('เนื้อหาบิล', () => {
     }
   });
 
+  it('รับบิลของโต๊ะที่คนขายไม่คิดค่าบริการ แต่ต้องไม่มีค่าบริการในบิลนั้น', () => {
+    const waived = {
+      ...order,
+      channel: 'dine_in',
+      queueNo: null,
+      table: { id: id(8), name: 'โต๊ะ 5' },
+      waivedServiceChargeBp: 1000,
+    };
+    expect(orderCreateSchema.parse(waived)).toEqual(waived);
+    const { table: _table, ...counter } = waived;
+    for (const wrong of [
+      counter,
+      { ...waived, serviceChargeBp: 1000 },
+      { ...waived, waivedServiceChargeBp: 0 },
+    ]) {
+      expect(orderCreateSchema.safeParse(wrong).success).toBe(false);
+    }
+  });
+
   it.each<[string, object]>([
     ['ชื่อร้านบนเอกสารว่าง', { document: { ...order.document, shopName: '' } }],
     ['มีช่องที่ไม่รู้จัก', { shopId: id(9) }],

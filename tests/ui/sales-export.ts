@@ -7,6 +7,7 @@ const line = (name: string, unitPriceSatang: number, qty = 1, modifiers: string[
   qtyMilli: qty * 1000,
   unitPriceSatang,
   discountSatang: 0,
+  serviceChargeSatang: 0,
   netSatang: unitPriceSatang * qty,
 });
 
@@ -25,6 +26,7 @@ export function salesExport(from = '2026-12-24', to = '2026-12-25'): SalesExport
       totalSatang: 6500,
       methods: [{ method: 'cash', amountSatang: 6500 }],
     },
+    serviceChargeSatang: 0,
     averageSatang: 13_500,
     grossProfitSatang: 12_000,
     uncosted: { productCount: 1, totalSatang: 5500 },
@@ -72,6 +74,7 @@ export function salesExport(from = '2026-12-24', to = '2026-12-25'): SalesExport
         shiftOpenedAt: '2026-12-24T00:00:00.000Z',
         grossSatang: 13_000,
         discountSatang: 0,
+        serviceChargeSatang: 0,
         totalSatang: 13_000,
         vatSatang: null,
         payments: [{ method: 'cash', amountSatang: 13_000 }],
@@ -85,6 +88,7 @@ export function salesExport(from = '2026-12-24', to = '2026-12-25'): SalesExport
         shiftOpenedAt: '2026-12-25T00:02:00.000Z',
         grossSatang: 15_000,
         discountSatang: 1000,
+        serviceChargeSatang: 0,
         totalSatang: 14_000,
         vatSatang: null,
         payments: [

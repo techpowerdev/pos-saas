@@ -23,13 +23,14 @@ const TOP_PRODUCT_COUNT = 10;
 const SALES_SQL = `
   WITH sold AS MATERIALIZED (
     SELECT o.id, o.business_date, o.vat_rate_bp, o.total_satang, o.vat_satang,
+           o.service_charge_satang,
            extract(hour FROM o.sold_at AT TIME ZONE s.timezone)::int AS hour
     FROM pos.orders o JOIN pos.shops s ON s.id = o.shop_id
     WHERE o.shop_id = $1 AND o.business_date BETWEEN $2 AND $3
   ), items AS MATERIALIZED (
     SELECT sold.business_date, sold.vat_rate_bp, i.product_id,
            sum(i.qty_milli) AS qty_milli,
-           sum(i.net_satang) AS net_satang,
+           sum(i.net_satang - i.service_charge_satang) AS product_satang,
            coalesce(sum(i.unit_cost_satang * i.qty_milli), 0) AS cost_milli_satang,
            count(i.unit_cost_satang) AS costed_lines,
            count(*) - count(i.unit_cost_satang) AS uncosted_lines,
@@ -77,6 +78,7 @@ const SALES_SQL = `
     FROM refunded GROUP BY 1, 2
   )
   SELECT
+    (SELECT coalesce(sum(service_charge_satang), 0)::float8 FROM sold) AS "serviceChargeSatang",
     (SELECT coalesce(json_agg(json_build_object(
         'date', b.business_date, 'billCount', b.bill_count, 'vatRateBp', b.vat_rate_bp,
         'totalSatang', b.total_satang, 'vatSatang', b.vat_satang,
@@ -107,7 +109,7 @@ const SALES_SQL = `
      ) p) AS payments,
     (SELECT coalesce(json_agg(t), '[]') FROM (
        SELECT i.product_id AS "productId", p.name, p.unit_name AS "unitName",
-              sum(i.qty_milli) AS "qtyMilli", sum(i.net_satang) AS "totalSatang"
+              sum(i.qty_milli) AS "qtyMilli", sum(i.product_satang) AS "totalSatang"
        FROM items i JOIN pos.products p ON p.shop_id = $1 AND p.id = i.product_id
        GROUP BY i.product_id, p.name, p.unit_name
        ORDER BY 5 DESC, 4 DESC, 1 LIMIT ${TOP_PRODUCT_COUNT}
@@ -117,7 +119,10 @@ const SALES_SQL = `
         'totalSatang', coalesce(sum(uncosted_vatable + uncosted_exempt), 0))
      FROM items) AS uncosted`;
 
-type SalesRow = Pick<SalesReport, 'payments' | 'topProducts' | 'uncosted'> & {
+type SalesRow = Pick<
+  SalesReport,
+  'payments' | 'serviceChargeSatang' | 'topProducts' | 'uncosted'
+> & {
   groups: (SalesGroup & { date: string; billCount: number })[];
   refundGroups: (SalesGroup & { date: string; refundCount: number })[];
   refundMethods: SalesReport['refunds']['methods'];
@@ -197,6 +202,7 @@ export async function readSales(
       totalSatang: refundSatang,
       methods: row.refundMethods,
     },
+    serviceChargeSatang: row.serviceChargeSatang,
     averageSatang: averageBill(totalSatang, billCount),
     grossProfitSatang: sumGrossProfit(dayProfits.map(({ grossProfitSatang }) => grossProfitSatang)),
     uncosted,

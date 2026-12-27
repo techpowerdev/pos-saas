@@ -81,7 +81,7 @@ type BillRow = Pick<Bill, 'businessDate' | 'registerName' | 'staffName'> & {
   id: string;
   soldAt: Date;
   shiftOpenedAt: Date;
-  amounts: Pick<Bill, 'totalSatang' | 'vatSatang'>;
+  amounts: Pick<Bill, 'totalSatang' | 'serviceChargeSatang' | 'vatSatang'>;
   items: Pick<Bill, 'grossSatang' | 'discountSatang' | 'lines'>;
   /** `null` เมื่อลดจนเหลือ 0 จึงไม่มีการรับเงิน */
   payments: Bill['payments'] | null;
@@ -99,7 +99,8 @@ async function readBills(
   const { rows } = await tx.query<BillRow>(
     `SELECT o.id, o.business_date::text AS "businessDate", o.sold_at AS "soldAt",
        g.name AS "registerName", st.name AS "staffName", s.opened_at AS "shiftOpenedAt",
-       json_build_object('totalSatang', o.total_satang, 'vatSatang',
+       json_build_object('totalSatang', o.total_satang,
+         'serviceChargeSatang', o.service_charge_satang, 'vatSatang',
          CASE WHEN o.vat_rate_bp IS NOT NULL THEN o.vat_satang END) AS amounts,
        (SELECT json_build_object(
           'grossSatang', sum(i.gross_satang),
@@ -109,6 +110,7 @@ async function readBills(
           'modifiers', jsonb_path_query_array(i.modifiers, '$[*].name'),
           'unitPriceSatang', i.unit_price_satang + i.modifiers_satang,
           'discountSatang', i.line_discount_satang + i.bill_discount_satang,
+          'serviceChargeSatang', i.service_charge_satang,
           'netSatang', i.net_satang) ORDER BY i.line_no))
         FROM pos.order_items i WHERE i.shop_id = $1 AND i.order_id = o.id) AS items,
        (SELECT json_agg(json_build_object('method', p.method, 'amountSatang', p.amount_satang)

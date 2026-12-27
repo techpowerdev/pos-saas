@@ -76,6 +76,12 @@ function discountSatang(discount: Discount | undefined, base: number, field: str
   return Math.min(multiplyDivide(base, discount.bp, FULL_RATE_BP), base);
 }
 
+/** ค่าบริการของยอดหลังหักส่วนลดทั้งหมด */
+export const serviceChargeOf = (
+  { itemsSatang, billDiscountSatang }: Pick<Bill, 'itemsSatang' | 'billDiscountSatang'>,
+  serviceChargeBp: number,
+): number => multiplyDivide(itemsSatang - billDiscountSatang, serviceChargeBp, FULL_RATE_BP);
+
 /** VAT ที่รวมอยู่ในยอด `null` คือร้านไม่จด VAT */
 export const vatInGross = (grossSatang: number, vatRateBp: number | null): number =>
   vatRateBp === null ? 0 : multiplyDivide(grossSatang, vatRateBp, FULL_RATE_BP + vatRateBp);
@@ -132,7 +138,7 @@ export function calculateBill(input: BillInput): Bill {
 
   const discounted = itemAmounts.map((amount, index) => amount - (discountShares[index] ?? 0));
   const afterDiscount = itemsSatang - billDiscountSatang;
-  const serviceChargeSatang = multiplyDivide(afterDiscount, serviceChargeBp, FULL_RATE_BP);
+  const serviceChargeSatang = serviceChargeOf({ itemsSatang, billDiscountSatang }, serviceChargeBp);
   const serviceShares = allocate(serviceChargeSatang, discounted);
 
   const lines = items.map(({ afterLineDiscount, ...item }, index): BillLine => {

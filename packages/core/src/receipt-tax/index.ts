@@ -6,6 +6,7 @@ export {
   CALC_VERSION,
   calculateBill,
   type Discount,
+  serviceChargeOf,
   type TaxCategory,
   type TaxTotals,
   vatInGross,

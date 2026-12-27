@@ -187,3 +187,29 @@ it('มีช่อง VAT เมื่อมีบิลที่ขายต�
     expect(empty.rows.get(name), name).toHaveLength(1);
   }
 });
+
+it('มีช่องค่าบริการเมื่อมีบิลที่คิด และก่อนลดหักส่วนลดบวกค่าบริการเท่ายอดบิลทุกแถว', async () => {
+  const data = salesExport();
+  data.report.serviceChargeSatang = 1000;
+  data.bills = data.bills.map((bill, index) =>
+    index === 0
+      ? {
+          ...bill,
+          grossSatang: 12_000,
+          serviceChargeSatang: 1000,
+          lines: bill.lines.map((line) => ({ ...line, serviceChargeSatang: 1000 })),
+        }
+      : bill,
+  );
+  const { rows } = await read(data);
+  for (const sheet of ['รายวัน', 'บิล', 'รายการขาย']) {
+    const title = sheet === 'รายวัน' ? 'รวมค่าบริการ' : 'ค่าบริการ';
+    expect(total(rows.get(sheet), title), sheet).toBe(1000);
+  }
+  expect(rows.get('สรุป')).toContainEqual(['ในนี้เป็นค่าบริการ', 10]);
+  const [header = [], ...bills] = rows.get('บิล') ?? [];
+  const cell = (row: (typeof bills)[number], title: string) => Number(row[header.indexOf(title)]);
+  for (const row of bills) {
+    expect(cell(row, 'ก่อนลด') - cell(row, 'ส่วนลด') + cell(row, 'ค่าบริการ')).toBe(cell(row, 'ยอดบิล'));
+  }
+});
