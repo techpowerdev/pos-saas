@@ -899,6 +899,71 @@ describe('คิดเงินซ้ำ', () => {
     expect(await viewOf(first)).toEqual({});
   });
 
+  it('คิดเงินเกินที่สั่งก่อนงานสั่งมาถึง ลงประวัติครั้งเดียวพร้อมเลขบิล แม้ส่งซ้ำ', async () => {
+    const { shop, first, second } = await openPair();
+    const table = await addTable(first);
+    const [over, exact] = [item(), item(2000)];
+    const part = (till: Till, { id }: Item) =>
+      bill(till, table, [{ id, qtyMilli: 1000 }], {
+        ticketItems: [{ itemId: id, qtyMilli: 1000, orderedMilli: 5000 }],
+      });
+    const bills = [part(first, over), part(second, over)];
+    await expectApplied(first, bills[0] as Send, part(first, exact));
+    await expectApplied(second, bills[1] as Send, part(second, exact));
+    expect(await auditOf(shop.shopId, 'ticket.overcharge')).toEqual([]);
+
+    const ordered = order(first, table, [exact, over]);
+    await expectApplied(first, ordered);
+    await sendOne(first, ordered);
+    const receiptNos = await admin<{ no: string }>(
+      `SELECT s.prefix || '-' || lpad(d.doc_no::text, 6, '0') AS no
+       FROM pos.documents d JOIN pos.doc_series s ON s.shop_id = d.shop_id AND s.id = d.series_id
+       WHERE d.shop_id = $1 AND d.order_id = ANY ($2::uuid[])`,
+      [shop.shopId, bills.map((sent) => sent?.entityId)],
+    );
+    const entries = await auditOf(shop.shopId, 'ticket.overcharge');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      actor_staff_id: second.staffId,
+      after: {
+        table_name: table.name,
+        item_name: 'ลาเต้',
+        unit_name: 'แก้ว',
+        ordered_milli: 1000,
+        paid_milli: 2000,
+      },
+    });
+    expect([entries[0]?.after.receipt_nos].flat().sort()).toEqual(
+      receiptNos.map(({ no }) => no).sort(),
+    );
+    expect(await viewOf(first)).toEqual({});
+  });
+
+  it('แยกบิล ยกเลิก ย้าย และรวมโต๊ะตามปกติไม่ลงประวัติว่าคิดเงินเกิน', async () => {
+    const { shop, first, second } = await openPair();
+    const [from, to] = [await addTable(first), await addTable(first)];
+    const [a, b, late] = [item(2000), item(), item(2000)];
+    const [ordered, target] = [order(first, from, [a]), order(second, to, [b])];
+    await expectApplied(first, ordered);
+    await expectApplied(second, target);
+    await expectApplied(first, cancel(first, ordered.entityId, [{ ...a, qtyMilli: 1000 }]));
+    const place = { ticketId: ordered.entityId, from, to, into: target.entityId };
+    await expectApplied(first, move(first, place));
+    await expectApplied(second, bill(second, to, [{ ...a, qtyMilli: 1000 }, b]));
+    // บิลที่แยกมาถึงก่อนงานสั่ง แต่รวมแล้วไม่เกิน
+    for (const till of [first, second]) {
+      await expectApplied(
+        till,
+        bill(till, from, [{ ...late, qtyMilli: 1000 }], {
+          ticketItems: [{ itemId: late.id, qtyMilli: 1000, orderedMilli: 2000 }],
+        }),
+      );
+    }
+    await expectApplied(first, order(first, from, [late]));
+    expect(await viewOf(first)).toEqual({});
+    expect(await auditOf(shop.shopId, 'ticket.overcharge')).toEqual([]);
+  });
+
   it('จำนวนหรือสินค้าในบิลไม่ตรงกับรายการที่บอกว่าคิดเงินถูกกัก โต๊ะไม่ว่าง', async () => {
     const { shop, first } = await openPair();
     const table = await addTable(first);
