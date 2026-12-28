@@ -6,6 +6,7 @@ import {
   type CompleteRecovery,
   type CreateMembershipNotice,
   type CreateShop,
+  createdShopSchema,
   deviceProfileSchema,
   enrolledSchema,
   enrollmentCodeSchema,
@@ -188,7 +189,7 @@ export const api = {
     await logout().catch(() => {});
   },
   legal: () => call(legalStatusSchema, 'GET', '/v1/legal'),
-  createShop: (shop: CreateShop) => call(done, 'POST', '/v1/shops', shop),
+  createShop: (shop: CreateShop) => call(createdShopSchema, 'POST', '/v1/shops', shop),
   /** `shopId` คือร้านที่จะแสดงต่อจากนี้ ถ้าไม่ใส่คือร้านที่จอแสดงอยู่ */
   device: (shopId?: string) =>
     call(deviceProfileSchema, 'GET', '/v1/device', undefined, undefined, shopId),

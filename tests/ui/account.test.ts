@@ -478,6 +478,27 @@ describe.each([360, 1280])('จอกว้าง %i px', (width) => {
     expect(api.promptpay).toBeNull();
   });
 
+  it('อีกแท็บเปลี่ยนร้านก่อนเลือกเครื่องหลังสมัคร เบราว์เซอร์นี้ไม่ถูกจับคู่กับร้านนั้น', async () => {
+    api.signInAs('otp', false);
+    await open();
+    await field('ชื่อร้าน').fill('ร้านสมมติ');
+    await button('ไปต่อ').click();
+    await button('ไปต่อ').click();
+    await field('ชื่อที่แสดงบนเครื่องขาย').fill('เจ้าของสมมติ');
+    await field('ชื่อ-นามสกุลตามบัตรประชาชน').fill('สมมติ ตัวอย่าง');
+    await fillNewPin(6, '482915');
+    await button('สร้างร้าน').click();
+    await page.getByText('ร้านสมมติ เพิ่มหรือเปลี่ยนเครื่องทีหลังได้').waitFor();
+
+    const { owner } = api.me;
+    if (!owner) throw new Error('ต้องเข้าใช้แล้ว');
+    const secondShop = { id: '00000000-0000-4000-8000-000000000099', name: 'ร้านที่สอง' };
+    api.me.owner = { ...owner, shop: secondShop };
+    await button('ขายด้วยเครื่องนี้').click();
+    await heading('เบราว์เซอร์นี้เข้าใช้อีกร้านแล้ว').waitFor();
+    expect(api.calls).not.toContain('POST /v1/devices/enroll');
+  });
+
   it('อีกแท็บเปลี่ยนไปเข้าอีกร้าน แท็บนี้ไม่บันทึกและพาไปร้านที่เข้าใช้อยู่', async () => {
     api.signInAs('otp');
     await page.goto(web.origin);

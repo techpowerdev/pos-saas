@@ -82,6 +82,8 @@ export const createShopSchema = z.object({
   legalEdition: z.number().int().positive().optional(),
 });
 
+/** ร้านที่เพิ่งสร้าง */
+export const createdShopSchema = z.object({ id, name: z.string() });
 export const shopNameSchema = z.object({ name: z.string(), vatRegistered: z.boolean() });
 export const updateShopNameSchema = z.strictObject({ name });
 

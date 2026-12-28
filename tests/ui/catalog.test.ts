@@ -866,6 +866,8 @@ describe('ไม่มีเน็ตและสิทธิ์หมดอา�
     await page.getByText('อีกร้าน', { exact: true }).waitFor();
     expect(api.calls.filter((call) => call === 'POST /v1/products')).toHaveLength(1);
     expect(saved('ของร้านแรก')).toBeUndefined();
+    // ฟอร์มของร้านแรกต้องไม่ค้างอยู่ใต้ชื่อร้านใหม่
+    await field('ชื่อสินค้า').waitFor({ state: 'detached' });
   });
 
   it('ยืนยันด้วยเบอร์อีกร้านแล้วตรวจร้านไม่สำเร็จ ยังไม่ส่งอะไรจนกว่าจะรู้ว่าเป็นร้านไหน', async () => {
