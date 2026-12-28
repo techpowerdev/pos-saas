@@ -33,9 +33,11 @@ const shopFields = createShopSchema.shape;
 /** ข้อตกลงที่หน้านี้ถืออยู่เก่าแล้ว */
 const LEGAL_CODES = ['legal_changed', 'signup_closed'];
 
+export type OwnShop = { id: string; name: string };
+
 type CreateShopStepsProps = {
   /** usesFirstPin คือร้านถูกสร้างจากการกดครั้งก่อน และ PIN ที่กรอกล่าสุดไม่ได้ใช้ */
-  onDone: (usesFirstPin: boolean) => void;
+  onDone: (shop: OwnShop, usesFirstPin: boolean) => void;
   /** เคยมีร้านแล้ว แต่เบอร์เดิมใช้ไม่ได้ */
   onRecover: () => void;
 };
@@ -179,9 +181,18 @@ export function CreateShopSteps({ onDone, onRecover }: CreateShopStepsProps) {
     const { name, businessType, ownerName, idCardName } = draft;
     run(async () => {
       firstPin.current ??= pin;
+      let shop: OwnShop | null | undefined;
       let exists = false;
       try {
-        await api.createShop({ name, businessType, ownerName, idCardName, vat, pin, legalEdition });
+        shop = await api.createShop({
+          name,
+          businessType,
+          ownerName,
+          idCardName,
+          vat,
+          pin,
+          legalEdition,
+        });
       } catch (caught) {
         if (caught instanceof ApiError && LEGAL_CODES.includes(caught.code)) {
           // สิ่งที่ยอมรับไว้ไม่ใช่ฉบับที่ใช้อยู่แล้ว ต้องอ่านและติ๊กใหม่
@@ -191,8 +202,10 @@ export function CreateShopSteps({ onDone, onRecover }: CreateShopStepsProps) {
         // คำขอก่อนหน้าสำเร็จแล้วแต่คำตอบมาไม่ถึง
         if (!(caught instanceof ApiError && caught.code === 'shop_exists')) throw caught;
         exists = true;
+        shop = (await api.me()).owner?.shop;
+        if (!shop) throw caught;
       }
-      onDone(exists && firstPin.current !== pin);
+      onDone(shop, exists && firstPin.current !== pin);
     });
   };
   return (

@@ -8,7 +8,7 @@ import { removeLeftPractice, SyncPill, startSync, useIsOrderOnly } from '../sync
 import styles from './account.module.css';
 import { ApiError, api, canWorkLocally, messageOf, setShownShop } from './api.ts';
 import { CatalogTab, type OwnerSignIn, StockTab } from './catalog-tab.tsx';
-import { CreateShopSteps } from './create-shop.tsx';
+import { CreateShopSteps, type OwnShop } from './create-shop.tsx';
 import { DatabaseOpening } from './database-opening.tsx';
 import { deviceStore } from './device-store.ts';
 import { DevicesPage } from './devices-page.tsx';
@@ -35,12 +35,11 @@ import { ROLE_NAMES } from './texts.ts';
 import { useDeviceDatabase } from './use-device-database.ts';
 import { useShopSetup } from './use-shop-setup.ts';
 
-type OwnShop = { id: string; name: string };
 type View =
   | { name: 'loading' | 'sign-in' | 'create-shop' | 'revoked' | 'shop-changed' }
   | { name: 'recovery'; on: 'phone' | 'revoked' }
   | { name: 'pair'; dataLost: boolean }
-  | { name: 'choose-device'; usesFirstPin: boolean }
+  | { name: 'choose-device'; shop: OwnShop; usesFirstPin: boolean }
   | { name: 'failed'; message: string }
   | {
       name: 'owner';
@@ -98,6 +97,7 @@ async function storedView(): Promise<View | null> {
 
 function shopIdOf(view: View): string | null {
   if (view.name === 'device') return view.profile.shop.id;
+  if (view.name === 'choose-device') return view.shop.id;
   return view.name === 'owner' || view.name === 'operator' ? (view.shop?.id ?? null) : null;
 }
 
@@ -201,12 +201,19 @@ export function AccountApp() {
     case 'create-shop':
       return (
         <CreateShopSteps
-          onDone={(usesFirstPin) => setView({ name: 'choose-device', usesFirstPin })}
+          onDone={(shop, usesFirstPin) => setView({ name: 'choose-device', shop, usesFirstPin })}
           onRecover={() => setView({ name: 'recovery', on: 'phone' })}
         />
       );
     case 'choose-device':
-      return <ChooseDevice usesFirstPin={view.usesFirstPin} onEnrolled={start} onOther={start} />;
+      return (
+        <ChooseDevice
+          shopName={view.shop.name}
+          usesFirstPin={view.usesFirstPin}
+          onEnrolled={start}
+          onOther={start}
+        />
+      );
     case 'revoked':
       return (
         <RevokedDevice
@@ -237,6 +244,8 @@ export function AccountApp() {
     case 'owner':
       return (
         <OwnerPages
+          // ยืนยันตัวใหม่แล้วเป็นอีกร้าน ค่าที่กรอกค้างไว้ต้องไม่ตามไป
+          key={view.shop.id}
           title={view.shop.name}
           detail="เครื่องของเจ้าของ"
           currentDeviceId={null}
