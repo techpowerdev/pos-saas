@@ -13,7 +13,7 @@ const broken = {
 let app: ReturnType<typeof createApp>;
 afterEach(() => app.close());
 
-function start(database: Database) {
+function start(database: Database, overrides: Partial<Parameters<typeof createApp>[0]> = {}) {
   const lines: string[] = [];
   app = createApp({
     database,
@@ -27,6 +27,7 @@ function start(database: Database) {
     otpDailyLimit: 1,
     logLevel: 'info',
     logStream: { write: (line) => lines.push(line) },
+    ...overrides,
   });
   return lines;
 }
@@ -166,5 +167,47 @@ describe('ความปลอดภัยของคำขอ', () => {
     const { headers } = await app.inject('/v1/me');
     expect(headers['content-security-policy']).toContain("default-src 'self'");
     expect(headers['cache-control']).toBe('no-store');
+  });
+});
+
+describe('ตัวส่งต่อหน้า API', () => {
+  const key = 'k'.repeat(32);
+  const startBehindProxy = () => {
+    start(healthy, { frontProxyKey: key, commit: 'abc123' });
+    app.get('/ip', async (request) => ({ ip: request.clientIp }));
+  };
+
+  it.each([
+    ['ไม่มีกุญแจ', { 'x-pos-client-ip': '203.0.113.1' }],
+    ['กุญแจผิด', { 'x-pos-client-ip': '203.0.113.1', 'x-pos-proxy-key': 'x'.repeat(32) }],
+    ['ไม่บอก IP', { 'x-pos-proxy-key': key }],
+    ['IP ผิดรูปแบบ', { 'x-pos-client-ip': 'me', 'x-pos-proxy-key': key }],
+  ])('ปฏิเสธทุกเส้นทางเมื่อ%s', async (_, headers) => {
+    startBehindProxy();
+    for (const url of ['/', '/ip', '/readyz', '/v1/me', '/nothing']) {
+      const response = await app.inject({ url, headers });
+      expect(response.statusCode, url).toBe(403);
+      expect(response.json().code).toBe('wrong_address');
+    }
+  });
+
+  it('โฮสต์ตรวจสถานะตรงได้ และรู้ว่ารุ่นไหนทำงานอยู่', async () => {
+    startBehindProxy();
+    expect((await app.inject('/healthz')).json()).toEqual({ status: 'ok', commit: 'abc123' });
+  });
+
+  it('เชื่อ IP ที่มากับกุญแจเท่านั้น', async () => {
+    startBehindProxy();
+    const headers = {
+      'x-pos-client-ip': '203.0.113.1',
+      'x-pos-proxy-key': key,
+      'x-forwarded-for': '198.51.100.9',
+    };
+    expect((await app.inject({ url: '/ip', headers })).json()).toEqual({ ip: '203.0.113.1' });
+    await app.close();
+
+    start(healthy);
+    app.get('/ip', async (request) => ({ ip: request.clientIp }));
+    expect((await app.inject({ url: '/ip', headers })).json()).toEqual({ ip: '127.0.0.1' });
   });
 });

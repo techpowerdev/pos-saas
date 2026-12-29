@@ -3,6 +3,12 @@ import { z } from 'zod';
 
 const databaseUrl = z.string().regex(/^postgres(ql)?:\/\//);
 
+const phoneList = z
+  .string()
+  .default('')
+  .transform((text) => text.split(',').filter((phone) => phone.trim() !== ''))
+  .pipe(z.array(thaiMobileSchema));
+
 /** ค่าที่ต้องตั้งครบหรือไม่ตั้งเลย */
 const OFFER_NAMES = [
   'MEMBERSHIP_MONTH_SATANG',
@@ -35,8 +41,10 @@ const configSchema = z
     AUTH_SECRET: z.string().min(32),
     /** ที่อยู่ของแอปที่ผู้ใช้เปิด เช่น https://pos.example คำขอจากที่อื่นถูกปฏิเสธ */
     APP_ORIGIN: z.url().refine((url) => URL.parse(url)?.origin === url),
-    /** log = ตัวส่งจำลอง ใช้ได้เฉพาะเครื่องตัวเอง */
-    SMS_PROVIDER: z.enum(['log']),
+    /** log = ตัวส่งจำลอง ใช้ได้เฉพาะเครื่องตัวเอง, trial = ระบบทดลอง ใช้คู่กับ TRIAL_PHONES */
+    SMS_PROVIDER: z.enum(['log', 'trial']),
+    /** เบอร์ที่ขอรหัสได้ในระบบทดลอง คั่นด้วยจุลภาค */
+    TRIAL_PHONES: phoneList,
     OTP_DAILY_LIMIT: z.coerce.number().int().positive(),
     /** IP ของตัวกลางของโฮสต์ที่อยู่หน้า API เช่น 10.0.0.0/8 ถ้าไม่ตั้ง ผู้ใช้ทุกคนจะถูกนับเป็น IP เดียวกัน */
     TRUSTED_PROXIES: z.string().min(1).optional(),
@@ -49,14 +57,17 @@ const configSchema = z
     MEMBERSHIP_PROMPTPAY_ID: promptpayIdSchema.optional(),
     MEMBERSHIP_PAYEE_NAME: z.string().trim().min(1).optional(),
     /** เบอร์ของทีมงานที่ยืนยันค่าสมาชิกได้ คั่นด้วยจุลภาค ถ้าไม่ตั้งจะไม่มีใครเข้าหน้านั้นได้ */
-    OPERATOR_PHONES: z
-      .string()
-      .default('')
-      .transform((text) => text.split(',').filter((phone) => phone.trim() !== ''))
-      .pipe(z.array(thaiMobileSchema)),
+    OPERATOR_PHONES: phoneList,
+    /** กุญแจที่ตัวส่งต่อหน้า API แนบมา ถ้าตั้งไว้จะไม่รับคำขอที่ยิงตรง และไม่ต้องตั้ง TRUSTED_PROXIES */
+    FRONT_PROXY_KEY: z.string().min(32).optional(),
+    /** ชื่อตัวแปรที่โฮสต์ใส่รหัส commit ให้ ใช้บอกใน /healthz ว่ารุ่นไหนทำงานอยู่ */
+    COMMIT_VARIABLE: z.string().min(1).optional(),
   })
   .refine((config) => config.SMS_PROVIDER !== 'log' || isLocalOrigin(config.APP_ORIGIN), {
     path: ['SMS_PROVIDER'],
+  })
+  .refine((config) => config.SMS_PROVIDER !== 'trial' || config.TRIAL_PHONES.length > 0, {
+    path: ['TRIAL_PHONES'],
   })
   .superRefine((config, context) => {
     const missing = OFFER_NAMES.filter((name) => config[name] === undefined);

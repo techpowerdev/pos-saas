@@ -8,7 +8,7 @@ spec บอกว่างานหนึ่งทำอะไรและผ่
 | ชนิด | เรื่อง | สถานะ |
 |---|---|---|
 | spec | [A2 ฐานข้อมูลที่แยกแต่ละร้าน](specs/platform/A2-tenant-database.md) | รอตรวจ |
-| spec | [T10 ระบบทดลองบนโฮสต์](specs/platform/T10-trial-hosting.md) | รอเจ้าของโปรเจกต์อนุมัติแผน |
+| spec | [T10 ระบบทดลองบนโฮสต์](specs/platform/T10-trial-hosting.md) | เจ้าของโปรเจกต์อนุมัติแผนแล้ว (30 ธ.ค. 2026) โค้ดเสร็จแล้ว รอตรวจ และรอลองบนโฮสต์จริง |
 | spec | [T4 วางโครงโปรเจกต์](specs/platform/T4-project-setup.md) | รอตรวจ |
 | spec | [T5 ชิ้นส่วนหน้าจอกลาง](specs/platform/T5-ui-kit.md) | รอตรวจ |
 | spec | [T6 แนวทางตั้งชื่อ](specs/platform/T6-naming.md) | รอตรวจ |

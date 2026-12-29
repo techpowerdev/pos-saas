@@ -1,0 +1,14 @@
+{
+  "name": "pos-trial",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "../../apps/web/dist",
+    "binding": "ASSETS",
+    // แอปขอ /index.html ตรง ๆ ตอนเก็บไฟล์ไว้ใช้แบบไม่มีเน็ต จึงห้าม redirect
+    "html_handling": "none",
+    "run_worker_first": ["/", "/v1/*", "/readyz"]
+  }
+}

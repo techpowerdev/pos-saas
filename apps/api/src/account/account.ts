@@ -28,6 +28,8 @@ export type AccountOptions = {
   authSecret: string;
   otpDailyLimit: number;
   sendSms: SendSms;
+  /** เบอร์แบบ +66 ที่ขอรหัสได้ในระบบทดลอง `null` คือทุกเบอร์ */
+  trialPhones: readonly string[] | null;
   /** เบอร์แบบ +66 ของทีมงานที่ยืนยันค่าสมาชิกได้ */
   operatorPhones: readonly string[];
   trialDays: number;

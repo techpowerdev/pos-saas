@@ -56,7 +56,7 @@ async function quotaOf(
   }
   const restorable = await findByOldPhone(tx, phone);
   const stranger = restorable
-    ? { quota: `stranger:${clientNetwork(request.ip)}`, shared: true }
+    ? { quota: `stranger:${clientNetwork(request.clientIp)}`, shared: true }
     : { quota: 'stranger', shared: false };
   // ดูเครื่องขายก่อนคุกกี้ เพราะมือถือเจ้าของที่กลายเป็นเครื่องขายยังมีคุกกี้ แต่คนขายใช้ร่วมแล้ว
   // เครื่องที่เพิ่งถูกถอดยังแยกกองในช่วงเอาคืน ใช้แยกโควตาเท่านั้น ไม่ให้สิทธิ์ใด
@@ -80,7 +80,7 @@ const accountOf = (use: OtpPurpose) => (use.purpose === 'sign_in' ? null : use.a
 
 /** ส่งรหัสไปที่เบอร์แล้วคืนเลขอ้างอิง */
 export async function sendOtp(
-  { auth, keyed, sendSms, otpDailyLimit }: AccountDeps,
+  { auth, keyed, sendSms, otpDailyLimit, trialPhones }: AccountDeps,
   request: FastifyRequest,
   phone: string,
   use: OtpPurpose,
@@ -92,9 +92,11 @@ export async function sendOtp(
     // และ IP อยู่แรกสุด IP ที่ติดเพดานแล้วจึงใช้โควตาของเบอร์คนอื่นไม่ได้
     const { quota, shared } = await quotaOf(tx, keyed, request, phone, use);
     const cooldown = keyed('otp-cooldown', quota, phone);
-    const network = keyed('otp-ip', clientNetwork(request.ip));
+    const network = keyed('otp-ip', clientNetwork(request.clientIp));
     if (!(await hit(tx, { bucket: network, max: 30, seconds: HOUR })))
       return { blocked: 'limit' } as const;
+    // หลังนับ IP คนนอกจึงไล่หาเบอร์ในรายชื่อไม่ได้
+    if (trialPhones && !trialPhones.includes(phone)) return { blocked: 'not_invited' } as const;
     if (!(await hit(tx, { bucket: cooldown, max: 1, seconds: MINUTE })))
       return { blocked: 'cooldown' } as const;
     // บัญชีหนึ่งส่งหาเบอร์อื่นได้จำกัด ไม่ให้ใช้เป็นเครื่องส่ง SMS หาคนอื่น
@@ -134,6 +136,9 @@ export async function sendOtp(
   if ('blocked' in outcome) {
     if (outcome.blocked === 'cooldown') {
       throw new AppError(429, 'otp_cooldown', 'เพิ่งส่งรหัสไป กรุณารอ 1 นาทีแล้วขอใหม่');
+    }
+    if (outcome.blocked === 'not_invited') {
+      throw new AppError(403, 'phone_not_invited', 'เบอร์นี้ยังไม่ได้รับเชิญให้ทดลองใช้');
     }
     if (outcome.blocked === 'total') request.log.error('daily otp limit reached');
     throw new AppError(429, 'otp_limit', 'ขอรหัสบ่อยเกินไป กรุณาลองใหม่ภายหลัง');

@@ -38,7 +38,10 @@ async function main(): Promise<void> {
     operatorPhones: config.OPERATOR_PHONES,
     trialDays: config.TRIAL_DAYS,
     membershipOffer: membershipOffer(config),
+    trialPhones: config.SMS_PROVIDER === 'trial' ? config.TRIAL_PHONES : undefined,
     trustedProxies: config.TRUSTED_PROXIES,
+    frontProxyKey: config.FRONT_PROXY_KEY,
+    commit: config.COMMIT_VARIABLE && process.env[config.COMMIT_VARIABLE],
     logLevel: config.LOG_LEVEL,
     webDir: config.WEB_DIR,
   });
@@ -52,7 +55,8 @@ async function main(): Promise<void> {
     },
   });
 
-  if (!config.TRUSTED_PROXIES && !config.APP_ORIGIN.startsWith('http://localhost')) {
+  const knowsClientIp = config.TRUSTED_PROXIES || config.FRONT_PROXY_KEY;
+  if (!knowsClientIp && !config.APP_ORIGIN.startsWith('http://localhost')) {
     app.log.warn('TRUSTED_PROXIES is not set: users behind a proxy share one rate limit');
   }
   await app.listen({ host: config.HOST, port: config.PORT });
