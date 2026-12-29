@@ -43,6 +43,10 @@ export function registerSync(app: FastifyInstance, database: Database): void {
         onInternalError: reportInternalError(request),
         onInterrupted: (error) => request.log.error({ err: error }, 'push interrupted'),
         onLimited: (deviceId) => request.log.warn({ deviceId }, 'device send limit reached'),
+        onLost: (deviceId, missing) =>
+          request.log.warn({ deviceId, missing }, 'saved operations are missing'),
+        onReleaseFailed: (error) =>
+          request.log.error({ err: error }, 'waiting operations not rechecked'),
       }),
   );
 

@@ -17,6 +17,7 @@ export {
   MAX_BILL_LINES,
   MAX_CASH_MOVE_SATANG,
   MAX_PUSH_OPERATIONS,
+  type MissingRange,
   type OrderCreate,
   orderCreateSchema,
   type PushedOperation,

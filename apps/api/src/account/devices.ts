@@ -402,6 +402,9 @@ async function replaceDevice(
   return { deviceId, branchId };
 }
 
+/** กู้ฐานข้อมูลแล้วไม่รู้ว่าชุดเลขไหนออกไปหลังเวลาสำรอง จึงข้ามไปเท่านี้ต่อการกู้หนึ่งครั้ง (ADR A11-02) */
+const SKIPPED_PER_RESTORE = 5;
+
 /**
  * ชุดเลขครบทุกชนิดเอกสาร เครื่องจึงออกเอกสารได้ตอนไม่มีเน็ต (ADR A5-01)
  * นับเครื่องที่เคยจับคู่จุดนี้ทั้งหมด โดยผู้เรียกล็อกจุดคิดเงินไว้แล้ว ตัวอักษรจึงไม่ซ้ำ
@@ -410,13 +413,16 @@ async function addDocSeries(
   tx: ShopTransaction,
   { shopId, registerId, deviceId }: { shopId: string; registerId: string; deviceId: string },
 ): Promise<void> {
-  const { rows } = await tx.query<{ code: string; installation: number }>(
-    `SELECT r.code, (SELECT count(*)::int FROM pos.devices WHERE register_id = r.id) AS installation
+  const { rows } = await tx.query<{ code: string; installation: number; restores: number }>(
+    `SELECT r.code, (SELECT count(*)::int FROM pos.devices WHERE register_id = r.id) AS installation,
+       (SELECT count(*)::int FROM ref.restores
+        WHERE recorded_at >= (SELECT created_at FROM pos.shops WHERE id = r.shop_id)) AS restores
      FROM pos.registers r WHERE r.id = $1`,
     [registerId],
   );
   const register = rows[0];
   if (!register) throw noRegister();
+  const installation = register.installation + register.restores * SKIPPED_PER_RESTORE;
   const types = Object.keys(DOC_TYPE_LETTERS) as DocType[];
   await tx.query(
     `INSERT INTO pos.doc_series (shop_id, id, register_id, device_id, doc_type, prefix)
@@ -427,7 +433,7 @@ async function addDocSeries(
       registerId,
       deviceId,
       types,
-      types.map((type) => documentPrefix(type, register.code, register.installation)),
+      types.map((type) => documentPrefix(type, register.code, installation)),
     ],
   );
 }

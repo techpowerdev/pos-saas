@@ -15,8 +15,11 @@ import { readItem } from './quarantine-list.ts';
 import { applyOperation, type OnInternalError } from './receive.ts';
 
 type Owner = { shopId: string; staffId: string };
+/** `staffId` เป็น `null` เมื่อระบบตรวจตามเองโดยไม่มีใครกด */
+type Reviewer = { shopId: string; staffId: string | null };
 type Decision = z.output<typeof resolveQuarantineSchema>;
-type Context = { database: Database; owner: Owner; onInternalError: OnInternalError };
+type ReviewContext = { database: Database; owner: Reviewer; onInternalError: OnInternalError };
+type Context = ReviewContext & { owner: Owner };
 
 /** เวลาที่ใช้กับงานหลายรายการในหนึ่งคำขอ ที่เหลือทำต่อในคำขอถัดไป */
 const TIME_LIMIT_MS = 8_000;
@@ -100,16 +103,41 @@ async function releaseWaiting(
   return progress.released;
 }
 
-async function recheckWaiting(
-  context: Context,
+/**
+ * ตรวจงานที่รอสิ่งที่เพิ่งรับจากเครื่อง โดยเจ้าของไม่ต้องกด เช่น ใบคืนที่มาถึงก่อนบิลของอีกเครื่อง (spec A11)
+ * งานที่ผ่านแล้วอาจมีงานอื่นรออยู่อีก จึงตรวจต่อเป็นทอด ๆ
+ * งานที่เจ้าของเคยรับเรื่องไว้ต้องมีชื่อคนรับ จึงรอให้เจ้าของกดเหมือนเดิม
+ */
+export async function releaseAfterPush(
+  context: Omit<ReviewContext, 'owner'> & { shopId: string },
   appliedIds: readonly string[],
-  deadline: number,
-  progress: { released: number },
 ): Promise<void> {
-  const { database, owner } = context;
+  const { shopId, ...rest } = context;
+  const review: ReviewContext = { ...rest, owner: { shopId, staffId: null } };
+  const deadline = Date.now() + TIME_LIMIT_MS;
+  let ids = appliedIds;
+  while (ids.length > 0) {
+    const waiting = (await findWaiting(review, ids)).filter(
+      (item) => item.is_related && item.accepted_code === null,
+    );
+    const released: string[] = [];
+    for (const { op_id: id } of waiting) {
+      if (Date.now() > deadline) return;
+      const result = await settleIfOpen(review, id, { action: 'retry', isAutomatic: true });
+      if (result?.appliedId) released.push(result.appliedId);
+    }
+    ids = released;
+  }
+}
+
+/** งานที่อ้างถึงสิ่งที่ยังไม่มี งานที่อ้างถึง `appliedIds` อยู่ก่อน */
+async function findWaiting(
+  { database, owner }: ReviewContext,
+  appliedIds: readonly string[],
+): Promise<{ op_id: string; is_related: boolean; accepted_code: string | null }[]> {
   const { rows } = await database.withShop(owner.shopId, (tx) =>
-    tx.query<{ op_id: string; is_related: boolean }>(
-      `SELECT o.op_id, EXISTS (
+    tx.query<{ op_id: string; is_related: boolean; accepted_code: string | null }>(
+      `SELECT o.op_id, q.accepted_code, EXISTS (
          SELECT 1 FROM regexp_matches(lower(q.payload::text),
            '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', 'g') AS found (id)
          WHERE found.id[1]::uuid = ANY ($2::uuid[]))
@@ -120,6 +148,16 @@ async function recheckWaiting(
       [owner.shopId, appliedIds],
     ),
   );
+  return rows;
+}
+
+async function recheckWaiting(
+  context: Context,
+  appliedIds: readonly string[],
+  deadline: number,
+  progress: { released: number },
+): Promise<void> {
+  const rows = await findWaiting(context, appliedIds);
   let othersDeadline: number | undefined;
   for (const { op_id: id, is_related: isRelated } of rows) {
     if (!isRelated) othersDeadline ??= Math.min(deadline, Date.now() + OTHERS_TIME_LIMIT_MS);
@@ -154,7 +192,7 @@ type Kept = {
 };
 
 function settle(
-  { database, owner, onInternalError }: Context,
+  { database, owner, onInternalError }: ReviewContext,
   requestedId: string,
   decision: Decision | { action: 'retry'; isAutomatic: true },
 ): Promise<Settled> {

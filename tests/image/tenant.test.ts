@@ -44,8 +44,9 @@ const listTables = (database: string) =>
      GROUP BY c.oid, c.relname ORDER BY c.relname`,
   );
 
+type Fingerprint = { name: string; rows: string; hash: string | null };
 /** จำนวนแถวและลายนิ้วมือของทุกตาราง */
-async function fingerprint(database: string): Promise<unknown[]> {
+async function fingerprint(database: string): Promise<Fingerprint[]> {
   const tables = await queryAs<{ name: string }>(
     'pos',
     database,
@@ -92,8 +93,12 @@ afterAll(() => Promise.all(openDatabases.map((database) => database.close())));
 
 it('กู้จากสำเนาสำรองแล้วข้อมูลตรงกันทุกตาราง', async () => {
   const restored = await fingerprint('tenant_restored');
-  expect(restored).toHaveLength(40 + 13 + 1 + 1);
-  expect(restored).toEqual(await fingerprint('pos'));
+  expect(restored).toHaveLength(40 + 13 + 2 + 1);
+  // สคริปต์กู้เพิ่มบันทึกการกู้ในฐานใหม่หนึ่งแถว
+  const isRestoreLog = ({ name }: Fingerprint) => name === 'ref.restores';
+  expect(restored.find(isRestoreLog)?.rows).toBe('1');
+  const withoutLog = (tables: Fingerprint[]) => tables.filter((table) => !isRestoreLog(table));
+  expect(withoutLog(restored)).toEqual(withoutLog(await fingerprint('pos')));
 });
 
 describe.each(['pos', 'tenant_restored'])('แยกข้อมูลร้านในฐาน %s', (name) => {

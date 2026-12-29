@@ -53,8 +53,14 @@ export async function pull(
 ): Promise<PullResponse> {
   return database.withShop(shopId, async (tx) => {
     // อ่านเลขล่าสุดก่อน แถวที่แก้ระหว่างอ่านได้เลขใหม่กว่านี้ จึงไปอยู่ในการดึงครั้งถัดไป
-    const { rows: revs } = await tx.query<{ last_rev: string; now: Date }>(
-      'SELECT last_rev, now() FROM pos.shop_revs WHERE shop_id = $1',
+    const { rows: revs } = await tx.query<{
+      last_rev: string;
+      now: Date;
+      restore_id: string | null;
+    }>(
+      `SELECT last_rev, now(),
+         (SELECT id FROM ref.restores ORDER BY recorded_at DESC, id DESC LIMIT 1) AS restore_id
+       FROM pos.shop_revs WHERE shop_id = $1`,
       [shopId],
     );
     const last = Number(revs[0]?.last_rev);
@@ -76,6 +82,7 @@ export async function pull(
       from,
       to,
       hasMore: to < last,
+      restoreId: revs[0]?.restore_id ?? null,
       quarantined: await countQuarantined(tx, { shopId, deviceId }),
     });
   });

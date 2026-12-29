@@ -383,6 +383,9 @@ const ENTRY_TEXTS: Record<string, (before: Details, after: Details) => EntryText
   'product.import': (_, after) => ({
     what: `${text(after, 'source') === 'starter_menu' ? 'เพิ่มเมนูตัวอย่าง' : 'นำเข้าสินค้าจาก Excel'} ${(number(after, 'productCount') ?? 0).toLocaleString('en')} ตัว`,
   }),
+  'product.rebuild': (_, after) => ({
+    what: `ระบบสร้างสินค้า ${text(after, 'name')} คืนจากบิลหลังกู้ฐานข้อมูล เป็นสินค้าที่เลิกขาย`,
+  }),
   'product.update': (before, after) => ({ what: productUpdate(before, after) }),
   'product.archive': (before) => ({ what: `เลิกขาย ${text(before, 'name')}` }),
   'category.create': (_, after) => ({ what: `เพิ่มหมวด ${text(after, 'name')}` }),

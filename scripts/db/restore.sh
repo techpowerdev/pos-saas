@@ -14,3 +14,12 @@ if [ "$existing" != 0 ]; then
 fi
 
 pg_restore --exit-on-error --single-transaction --no-owner --dbname="$DATABASE_URL" "$input"
+
+# เครื่องขายต้องรู้ว่าข้อมูลย้อน จึงบันทึกก่อนเปิด API (ADR A11-01)
+if [ "$(psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "SELECT to_regclass('ref.restores') IS NOT NULL")" = t ]; then
+  # เวลาที่เริ่มสำรอง ข้อมูลในไฟล์จึงไม่เก่ากว่านี้
+  backed_up_at=$(TZ=UTC pg_restore --list "$input" | sed -n 's/^; *Archive created at //p')
+  "$(dirname "$0")/mark-restored.sh" "$backed_up_at"
+else
+  echo 'กู้แล้ว แต่ไฟล์นี้สำรองก่อนมีตาราง ref.restores ให้รัน migration แล้วรัน mark-restored.sh ก่อนเปิด API' >&2
+fi
