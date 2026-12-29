@@ -52,10 +52,20 @@ it('ส่งต่อคำขอครบ และแทน IP กับก�
   });
 });
 
-it('path แปลก ๆ พาคำขอพร้อมกุญแจไปที่อื่นไม่ได้', async () => {
+it.each(['/healthz', '/stock', '/assets/none.js', '/v1', '/%761/me', '//evil.example/v1/x'])(
+  'ตอบ 404 เองโดยไม่ส่งต่อ %s',
+  async (path) => {
+    const seen = catchForwarded();
+    const response = await worker.fetch(new Request(`https://app.example${path}`), env);
+    expect(response.status).toBe(404);
+    expect(seen).toEqual([]);
+  },
+);
+
+it('ส่งต่อ /readyz เพื่อตรวจทั้งเส้นทางหลังปล่อยรุ่น', async () => {
   const seen = catchForwarded();
-  await worker.fetch(new Request('https://app.example//evil.example/v1/x'), env);
-  expect(new URL(seen[0]?.url ?? '').host).toBe('api.example');
+  await worker.fetch(new Request('https://app.example/readyz'), env);
+  expect(seen[0]?.url).toBe('https://api.example/readyz');
 });
 
 it('หน้าเว็บมีกฎความปลอดภัยชุดเดียวกับที่ API ส่ง', () => {

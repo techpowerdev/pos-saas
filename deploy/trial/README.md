@@ -33,7 +33,8 @@
 | `TRIAL_PHONES` | เบอร์ผู้ทดลองทุกคนรวมทีมงาน คั่นด้วยจุลภาค |
 | `OPERATOR_PHONES` | เบอร์ทีมงาน ต้องอยู่ใน `TRIAL_PHONES` ด้วย |
 
-3. จดที่อยู่ `https://….onrender.com` และคัดลอก Deploy Hook จาก Settings
+3. ในหน้า Settings ของ Blueprint ตั้ง Auto Sync เป็น No ไม่อย่างนั้นการแก้ `render.yaml` จะปล่อย API เองก่อน migration
+4. จดที่อยู่ `https://….onrender.com` และคัดลอก Deploy Hook จาก Settings ของบริการ
 
 ### 4. GitHub
 
@@ -68,3 +69,4 @@
 | `กรุณาเปิดแอปจากที่อยู่ของแอป` | เปิดผิดที่อยู่ หรือ `FRONT_PROXY_KEY` ใน GitHub กับ Render ไม่ตรงกัน |
 | `คำขอนี้ไม่ได้มาจากแอป` | `APP_ORIGIN` บน Render ไม่ตรงกับที่อยู่ที่เปิด |
 | `/readyz` ตอบ 503 | ค่าฐานข้อมูลผิดหรือโควตา Neon หมด ดู log ของ Render |
+| `unrecognized configuration parameter "trial.host"` ใน SQL Editor | ยังไม่มีรหัสใดเปลี่ยน ให้รันไฟล์เดิมด้วย `psql` แทน |
