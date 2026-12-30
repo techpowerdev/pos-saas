@@ -6,6 +6,7 @@ import { expectAccessible, startWeb } from './web.ts';
 const WATER = '01900000-0000-7000-8006-000000000001';
 const SODA = '01900000-0000-7000-8006-000000000002';
 const SHALLOT = '01900000-0000-7000-8006-00000000000d';
+const TABLE_HINT = 'ของที่โต๊ะสั่งแล้ว ไม่ต้องนับรวม แม้ยังไม่ได้เสิร์ฟ';
 const PULL_STOCK = 'GET /v1/sync/stock';
 
 let web: Awaited<ReturnType<typeof startWeb>>;
@@ -110,6 +111,11 @@ async function enter(person: 'ฝน' | 'เจ้าของสมมติ', 
   await button('สินค้า', target).click();
   await heading('สินค้า', target).waitFor();
 }
+/** เหมือนได้ข้อมูลร้านหลังเจ้าของเปลี่ยนสวิตช์โต๊ะ */
+const setTables = (tables: boolean) =>
+  run(
+    `await database.shops.toCollection().modify((shop) => { shop.modules = { tables: ${tables} }; });`,
+  );
 async function openWater() {
   await button(/^น้ำดื่ม/).click();
   await button('รับเข้าหรือปรับยอด').waitFor();
@@ -241,6 +247,19 @@ describe('เครื่องขาย', () => {
     await expect
       .poll(() => recent().allTextContents())
       .toEqual([expect.stringMatching(/^นับใหม่(?!.*รอส่ง).*ได้ 9$/)]);
+  });
+
+  it.each([true, false])('ร้านใช้โต๊ะ %s บอกคนนับเรื่องของที่โต๊ะสั่งแล้วเฉพาะตอนนับ', async (tables) => {
+    api.onHand.set(WATER, 12_000);
+    await openDevice();
+    await setTables(tables);
+    await openWater();
+    await button('รับเข้าหรือปรับยอด').click();
+    await dialog(/^ปรับสต๊อก/).waitFor();
+    expect(await page.getByText(TABLE_HINT).count()).toBe(0);
+    await button('นับใหม่').click();
+    await page.getByText('เรื่องนี้ต้องให้เจ้าของใส่ PIN').waitFor();
+    await expect.poll(() => page.getByText(TABLE_HINT).count()).toBe(tables ? 1 : 0);
   });
 
   it('เจ้าของที่ใช้เครื่องอยู่นับใหม่ได้โดยไม่ถาม PIN ซ้ำ', async () => {
@@ -522,6 +541,14 @@ describe('มือถือเจ้าของ', () => {
     await page.getByText('ยอดไม่เปลี่ยน เพราะมีการนับที่ใหม่กว่าแล้ว เหลือ 7 ขวด').waitFor();
   });
 
+  it('ร้านใช้โต๊ะ บอกคนนับว่าไม่ต้องนับของที่โต๊ะสั่งแล้ว', async () => {
+    api.usesTables = true;
+    await openPhone();
+    await button('รับเข้าหรือปรับยอด').click();
+    await button('นับใหม่').click();
+    await page.getByText(TABLE_HINT).waitFor();
+  });
+
   it('ตั้งจำนวนที่เตือนแล้วขึ้นว่าใกล้หมด', async () => {
     const milk = await openPhone(4000);
     await field('เตือนเมื่อเหลือไม่เกิน (ถ้ามี)').fill('x');
@@ -572,14 +599,17 @@ describe.each([
     await adjust('ของเสีย', '1', /^บันทึก/);
     await recent().first().waitFor();
     await look('product');
+    await setTables(true);
     await button('รับเข้าหรือปรับยอด').click();
     await page.getByRole('button', { name: 'นับใหม่', exact: true }).click();
     await dialog(/^ปรับสต๊อก/)
       .getByRole('textbox')
       .fill('1000000');
+    await page.getByText(TABLE_HINT).waitFor();
     await look('count');
 
     await page.keyboard.press('Escape');
+    await setTables(false);
     await button('ขาย').click();
     const tile = page.locator('[class*="grid"] button').filter({ hasText: 'น้ำดื่ม' });
     await tile.getByText('เหลือ 2', { exact: true }).waitFor();

@@ -9,6 +9,7 @@ import {
   modifierGroupSchema,
   type ProductImport,
   productSchema,
+  shopSettingsSchema,
   stockHistorySchema,
   stockResultSchema,
 } from '@pos/core';
@@ -41,6 +42,7 @@ export function createClient({ request }: Pick<Connection, 'request'>) {
     product: (id: string) => request(productSchema, 'GET', product(id)),
     stockHistory: (id: string) =>
       request(stockHistorySchema, 'GET', `${product(id)}/stock-movements`),
+    shopSettings: () => request(shopSettingsSchema, 'GET', '/v1/shop/settings'),
     moveStock: (movement: CreateStockMovement) =>
       request(stockResultSchema, 'POST', '/v1/stock-movements', movement),
     addProduct: (values: FormValues & { id: string }) =>

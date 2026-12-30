@@ -291,6 +291,9 @@ export const orderCreateSchema = z
             qtyMilli: z.int().positive(),
             /** จำนวนที่สั่งไว้ ใช้เมื่องานสั่งยังมาไม่ถึง แอปรุ่นก่อน R4 ไม่ส่ง (ADR R4-02) */
             orderedMilli: z.int().positive().exactOptional(),
+            /** สินค้าและเวลาที่สั่ง ใช้ตัดสต๊อกเมื่องานสั่งยังมาไม่ถึง แอปรุ่นก่อน D7 ไม่ส่ง (ADR D7-01) */
+            productId: id.exactOptional(),
+            orderedAt: time.exactOptional(),
           })
           .refine(
             ({ qtyMilli, orderedMilli = qtyMilli }) => qtyMilli <= orderedMilli,

@@ -93,6 +93,21 @@ export async function readSameItems(
 }
 
 /**
+ * จำนวนแต่ละส่วนของรายการที่โต๊ะสั่งหลัง `after` แต่ไม่เกิน `until` และยังจ่ายไม่ครบ ของออกจากชั้นแล้วแต่ยังไม่ถูกตัด
+ * เป็นส่วนหนึ่งของคำสั่งที่อ่านยอดคงเหลือ บิลที่บันทึกแทรกจึงไม่หายจากทั้งสองฝั่ง `$1` คือร้าน `$2` คือสินค้า
+ */
+export const unpaidStockSql = (after: string, until: string) => `
+  (SELECT coalesce(jsonb_agg(amounts), '[]') FROM (
+     SELECT ${AMOUNTS_SQL}
+     FROM pos.tickets root
+     JOIN pos.tickets t ON t.shop_id = $1 AND (t.id = root.id OR t.merged_into = root.id)
+     JOIN pos.ticket_items i ON i.shop_id = $1 AND i.ticket_id = t.id
+     WHERE root.shop_id = $1 AND root.is_open
+       AND i.ordered_at > ${after} AND i.ordered_at <= ${until}
+       AND i.line->>'product_id' = $2::uuid::text AND (i.line->>'track_stock')::boolean
+   ) AS amounts)`;
+
+/**
  * คิดใหม่ว่าบิลหลักยังมีของที่ไม่ได้จ่ายหรือไม่ ต้องเรียกทุกครั้งที่แถวของโต๊ะเปลี่ยน
  * จ่ายครบแล้วการจองหมดไป ถ้าโต๊ะเปิดบิลใหม่ไปแล้ว ของที่มาช้าจะรวมเข้าบิลใหม่
  */

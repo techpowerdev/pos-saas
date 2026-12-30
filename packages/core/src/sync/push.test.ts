@@ -120,6 +120,8 @@ describe('เนื้อหาบิล', () => {
     expect(orderCreateSchema.parse(atTable)).toEqual(atTable);
     const ticketItems = [{ itemId: id(9), qtyMilli: 1000 }];
     expect(orderCreateSchema.parse({ ...atTable, ticketItems }).ticketItems).toEqual(ticketItems);
+    const timed = [{ ...ticketItems[0], productId: id(10), orderedAt: order.soldAt }];
+    expect(orderCreateSchema.parse({ ...atTable, ticketItems: timed }).ticketItems).toEqual(timed);
     expect(orderCreateSchema.safeParse({ ...order, ticketItems }).success).toBe(false);
     for (const wrong of [
       { channel: 'counter' },

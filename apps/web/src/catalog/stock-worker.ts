@@ -1,5 +1,11 @@
-import type { CatalogProduct, StockKind, StockResult } from '@pos/core';
-import { type DeviceDatabase, type LocalStock, onHandOf, recordOperations } from '../sync/index.ts';
+import { type CatalogProduct, type StockKind, type StockResult, usesTables } from '@pos/core';
+import {
+  type DeviceDatabase,
+  type LocalStock,
+  onHandOf,
+  readShop,
+  recordOperations,
+} from '../sync/index.ts';
 import type { CatalogClient } from './connection.ts';
 
 /** คนที่ใช้เครื่องขายอยู่ กลุ่ม account เป็นคนส่งมาให้ `null` คือมือถือเจ้าของที่ไม่ได้จับคู่ */
@@ -22,6 +28,17 @@ export function onHandFrom(
 ): number | null {
   if (source?.type === 'server') return onHandMilli;
   return source?.stock ? onHandOf(source.stock, id) : null;
+}
+
+/** ร้านใช้โต๊ะ คนนับจึงต้องรู้ว่าไม่นับของที่โต๊ะสั่งแล้ว ถามไม่ได้ถือว่าไม่ใช้ */
+export async function hasTables(source: StockSource, client: CatalogClient): Promise<boolean> {
+  try {
+    if (source.type === 'server') return (await client.shopSettings()).usesTables;
+    const { shop } = await readShop(source.database);
+    return shop !== undefined && usesTables(shop);
+  } catch {
+    return false;
+  }
 }
 
 export type StockChange = { kind: StockKind; productId: string; qtyMilli: number };

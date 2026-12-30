@@ -5,7 +5,7 @@ import {
   type StockKind,
   stockDelta,
 } from '@pos/core';
-import { type FormEvent, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import {
   Button,
   ChoiceGroup,
@@ -20,7 +20,7 @@ import styles from './catalog.module.css';
 import { type CatalogClient, type Connection, codeOf } from './connection.ts';
 import { quantityError } from './draft.ts';
 import { KIND_NAMES } from './stock-text.ts';
-import { type StockSource, saveStockChange } from './stock-worker.ts';
+import { hasTables, type StockSource, saveStockChange } from './stock-worker.ts';
 import { useTask } from './use-task.ts';
 
 type StockDialogProps = {
@@ -55,6 +55,12 @@ export function StockDialog(props: StockDialogProps) {
   const [unconfirmed, setUnconfirmed] = useState(false);
   const attempt = useRef<Attempt | null>(null);
   const { busy, error, run } = useTask(props.messageOf);
+  const [withTables, setWithTables] = useState(false);
+  const isCount = kind === 'count';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ถามครั้งเดียวต่อการเลือกนับ `source` เปลี่ยนทุกครั้งที่วาด
+  useEffect(() => {
+    if (isCount) void hasTables(source, client).then(setWithTables);
+  }, [isCount]);
 
   const qtyMilli = parseQuantity(text, sellBy);
   const worker = source.type === 'device' ? source.worker : null;
@@ -138,6 +144,9 @@ export function StockDialog(props: StockDialogProps) {
             setInvalid(undefined);
           }}
         />
+        {isCount && withTables && (
+          <p className={styles.hint}>ของที่โต๊ะสั่งแล้ว ไม่ต้องนับรวม แม้ยังไม่ได้เสิร์ฟ</p>
+        )}
         {needsOwner && <p className={styles.hint}>เรื่องนี้ต้องให้เจ้าของใส่ PIN</p>}
         {error && (
           <Notice tone="error">

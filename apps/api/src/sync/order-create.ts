@@ -5,6 +5,7 @@ import { rebuildLostProducts } from './lost-products.ts';
 import { requireAmounts, requireContext, requireDocument } from './order-check.ts';
 import { auditDiscount } from './order-discount.ts';
 import { auditWaivedServiceCharge } from './order-service-charge.ts';
+import { cutStock, cutTableStock } from './order-stock.ts';
 import { requireUnpaidItems, settleItems } from './order-ticket.ts';
 import { requireRecentTimes } from './time.ts';
 
@@ -30,7 +31,8 @@ export const createOrder = defineHandler(orderCreateSchema, async (tx, sender, o
   await insertItems(tx, shopId, orderId, order);
   await insertPayments(tx, shopId, orderId, order);
   await insertDocument(tx, shopId, orderId, order);
-  await cutStock(tx, shopId, orderId, branchId);
+  if (ticket) await cutTableStock(tx, sender, { orderId, branchId, items: ticket.items });
+  else await cutStock(tx, sender, { orderId, branchId });
   await auditDiscount(tx, sender, orderId, order);
   await auditWaivedServiceCharge(tx, sender, orderId, order);
   if (ticket) await settleItems(tx, sender, orderId, ticket);
@@ -156,25 +158,5 @@ async function insertDocument(
       businessDate,
       document.shopName,
     ],
-  );
-}
-
-async function cutStock(
-  tx: ShopTransaction,
-  shopId: string,
-  orderId: string,
-  branchId: string,
-): Promise<void> {
-  // เรียงตามสินค้า เพื่อให้สองเครื่องที่ขายสินค้าชุดเดียวกันล็อกยอดคงเหลือตามลำดับเดียวกัน
-  await tx.query(
-    `INSERT INTO pos.stock_movements
-       (shop_id, id, branch_id, product_id, delta_milli, reason, source_id, source_line,
-        unit_cost_satang, staff_id, occurred_at)
-     SELECT i.shop_id, uuidv7(), $3, i.product_id, -i.qty_milli, 'sale', i.order_id, i.line_no,
-            i.unit_cost_satang, o.staff_id, o.sold_at
-     FROM pos.order_items i JOIN pos.orders o ON o.shop_id = i.shop_id AND o.id = i.order_id
-     WHERE i.shop_id = $1 AND i.order_id = $2 AND i.track_stock
-     ORDER BY i.product_id, i.line_no`,
-    [shopId, orderId, branchId],
   );
 }
