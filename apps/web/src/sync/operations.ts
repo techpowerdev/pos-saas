@@ -82,3 +82,13 @@ export async function resendLeft(database: DeviceDatabase): Promise<number> {
   if (until === undefined) return 0;
   return database.operations.where('pendingSeq').belowOrEqual(until).count();
 }
+
+/** ใช้เมื่อยังไม่ได้จดงานล่าสุดไว้ ลำดับสูงสุดหาได้โดยไม่ต้องอ่านทุกงาน และถูกแทนด้วยงานจริงหลังส่งครั้งถัดไป */
+export const newestSent = async (database: DeviceDatabase): Promise<string | undefined> => {
+  const isSent = ({ sentAt }: Operation) => sentAt !== undefined;
+  return (await database.operations.orderBy('seq').reverse().filter(isSent).first())?.opId;
+};
+
+/** งานล่าสุดที่เซิร์ฟเวอร์ตอบรับ ใช้ถามว่าเซิร์ฟเวอร์ทำงานหายไหม เรียกใน transaction ที่อ่านงานได้ */
+export const readLastSaved = async (database: DeviceDatabase): Promise<string | undefined> =>
+  (await database.readState('lastSavedOpId')) ?? newestSent(database);

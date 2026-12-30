@@ -159,6 +159,81 @@ describe('เซิร์ฟเวอร์ถูกกู้ย้อน', () =
   }, 60_000);
 });
 
+describe('เครื่องที่เก็บเงินแล้วกลับมาหลังเลขโต๊ะของเซิร์ฟเวอร์ที่กู้ตามทัน', () => {
+  /** เครื่อง 2 เก็บเงินโต๊ะ 3 แล้วขาดการติดต่อระหว่างที่กู้ คืนฟังก์ชันให้ติดต่อได้โดยไม่มีเหตุการณ์ online */
+  async function payThenRestore(first: Station, second: Station) {
+    await first.order(3, 'ปลาเส้น');
+    await second.card(3, 'มีลูกค้า').waitFor();
+    await second.startPaying(3, '10.00');
+    await second.payCash('10.00');
+    await second.button('กลับไปหน้าโต๊ะ').click();
+    await second.card(3, 'ว่าง').waitFor();
+    await expect.poll(async () => (await second.pending()).length).toBe(0);
+    let isCut = true;
+    await second.context.route('**/v1/**', (route) =>
+      isCut ? route.abort('connectionreset') : route.fallback(),
+    );
+    const restored = new FakeTickets();
+    for (const { api } of [first, second]) {
+      api.lose([...api.received.keys()]);
+      api.tickets = restored;
+    }
+    await first.run('await sync.syncNow();');
+    const known = (await second.run<number>(`return database.readState('ticketRev');`)) ?? 0;
+    // เครื่องแรกทำงานต่อจนเลขแซงเครื่องที่สอง
+    while (restored.changes(0).rev <= known) await first.order(5, 'โซดา');
+    await expect.poll(async () => (await first.pending()).length).toBe(0);
+    expect(restored.left('3')).toEqual(['ปลาเส้น 1']);
+    return {
+      restored,
+      reconnect: () => {
+        isCut = false;
+      },
+    };
+  }
+
+  it('โต๊ะที่จ่ายแล้วไม่กลับมาบนจอเลย และเซิร์ฟเวอร์รู้ว่าจ่ายแล้ว', async () => {
+    const [first, second] = await startTwo();
+    const { restored, reconnect } = await payThenRestore(first, second);
+    reconnect();
+    const until = Date.now() + 20_000;
+    let hasFresh = false;
+    while (Date.now() < until && !hasFresh) {
+      const shown = (await second.where()).tickets.map(({ table }) => table);
+      expect(shown).not.toContain('3');
+      hasFresh = shown.includes('5');
+    }
+    expect(hasFresh).toBe(true);
+    expect(restored.left('3')).toEqual([]);
+    expect(await second.orders()).toHaveLength(1);
+    await first.card(3, 'ว่าง').waitFor();
+  }, 90_000);
+
+  it('กดคิดเงินโต๊ะอื่นเป็นคำขอแรก คำตอบของการจองไม่พาโต๊ะที่จ่ายแล้วกลับมา', async () => {
+    const [first, second] = await startTwo();
+    await first.order(6, 'โซดา');
+    await second.card(6, 'มีลูกค้า').waitFor();
+    const { reconnect } = await payThenRestore(first, second);
+    // การถามเป็นรอบไปไม่ถึง เหลือแค่คำขอจอง
+    let isPollCut = true;
+    await second.context.route('**/v1/tickets?*', (route) =>
+      isPollCut ? route.abort('connectionreset') : route.fallback(),
+    );
+    reconnect();
+    const claimed = await second.run<{ name: string }>(`
+      const ticket = (await database.tickets.toArray()).find(({ tableName }) => tableName === '6');
+      const [person] = await sync.readStaff(database);
+      return sync.withClaimLock(database, () => sync.claimTicket(database,
+        { ticketId: ticket.id, tableId: ticket.tableId, staffId: person.id, takeOver: null }));`);
+    expect(claimed).toEqual({ name: 'unanswered' });
+    const tables = async () => (await second.where()).tickets.map(({ table }) => table);
+    expect(await tables()).not.toContain('3');
+    isPollCut = false;
+    await expect.poll(tables, { timeout: 20_000 }).toContain('5');
+    expect(await tables()).not.toContain('3');
+  }, 90_000);
+});
+
 describe('เน็ตหลุด', () => {
   it('จองแล้วเน็ตหลุด รับเงินและปิดบิลได้เลย แล้วส่งเองเมื่อเน็ตกลับมา', async () => {
     const [first, second] = await startTwo();

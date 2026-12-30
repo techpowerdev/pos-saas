@@ -1,7 +1,7 @@
 import type { TicketChanges } from '@pos/core';
 import type { DeviceDatabase, Ticket, TicketItem } from './database.ts';
 import { withLocalErrors } from './local-error.ts';
-import { resendLeft } from './operations.ts';
+import { readLastSaved, resendLeft } from './operations.ts';
 import { type OrderedItem, withRemaining } from './ticket-lines.ts';
 import { checkSentMoves, readWaitingMoves, replayMoves, undoMoves } from './ticket-move.ts';
 import { joinDrafts, pendingOf, rootIn, ticketTables } from './ticket-rows.ts';
@@ -18,6 +18,8 @@ export type TicketCursor = {
   unsentRounds: ReadonlySet<string>;
   /** งานย้ายที่ยังไม่ส่งตอนถาม */
   unsentMoves: ReadonlySet<string>;
+  /** เซิร์ฟเวอร์ที่ไม่มีงานนี้แล้วไม่ตอบโต๊ะ จนกว่าเครื่องจะส่งงานที่หายกลับไป */
+  lastSavedOpId: string | undefined;
 };
 
 /** ต้องอ่านก่อนถามเซิร์ฟเวอร์ทุกครั้ง */
@@ -37,6 +39,7 @@ export const readTicketCursor = (database: DeviceDatabase): Promise<TicketCursor
         lastSeq: (await database.readState('lastSeq')) ?? 0,
         unsentRounds: new Set(unsent.map(({ opId }) => opId)),
         unsentMoves: new Set(moves.map(({ opId }) => opId)),
+        lastSavedOpId: await readLastSaved(database),
       };
     }),
   );

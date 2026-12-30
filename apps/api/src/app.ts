@@ -20,7 +20,7 @@ import {
 } from './platform/index.ts';
 import { registerTables, registerTickets } from './restaurant/index.ts';
 import { registerReports } from './shift-report/index.ts';
-import { registerSync } from './sync/index.ts';
+import { registerSync, requireSaved } from './sync/index.ts';
 
 type AppOptions = Omit<AccountOptions, 'sendSms' | 'signupNeedsLegal' | 'trialPhones'> & {
   /** ถ้าไม่ระบุจะใช้ตัวส่งจำลองที่พิมพ์ออก log */
@@ -85,7 +85,7 @@ export function createApp(options: AppOptions): FastifyInstance {
   registerSync(app, account.database);
   registerCatalog(app, account.database);
   registerTables(app, account.database);
-  registerTickets(app, account.database);
+  registerTickets(app, account.database, requireSaved);
   registerReports(app, account.database);
   if (webDir) app.register(fastifyStatic, { root: webDir });
   return app;

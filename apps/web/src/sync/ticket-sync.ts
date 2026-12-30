@@ -151,26 +151,31 @@ async function hasTables(database: DeviceDatabase): Promise<boolean> {
   return (shop && usesTables(shop)) || (await countTickets(database)) > 0;
 }
 
+const lastSavedQuery = ({ lastSavedOpId }: TicketCursor) =>
+  lastSavedOpId === undefined ? '' : `last_saved_op_id=${lastSavedOpId}`;
+
 async function pollTickets(
   database: DeviceDatabase,
   { sendNow, noteRevoked }: Pick<TicketSyncOptions, 'sendNow' | 'noteRevoked'>,
   hasSent = false,
 ): Promise<void> {
   const cursor = await readTicketCursor(database);
-  const { ok, status, result } = await fetchJson('GET', `/v1/tickets?since=${cursor.since}`, {
-    timeoutMs: POLL_TIMEOUT_MS,
-  });
+  const path = `/v1/tickets?since=${cursor.since}&${lastSavedQuery(cursor)}`;
+  const { ok, status, result } = await fetchJson('GET', path, { timeoutMs: POLL_TIMEOUT_MS });
+  /** เซิร์ฟเวอร์ถูกกู้ย้อน ต้องได้งานเดิมคืนก่อน ไม่งั้นโต๊ะที่จ่ายแล้วกลับมา หรือโต๊ะที่มีลูกค้าหายจากจอ */
+  const sendFirst = async () => {
+    if (!(await sendNow())) throw new NotFinished('ส่งงานเดิมซ้ำยังไม่ครบ');
+    return pollTickets(database, { sendNow, noteRevoked }, true);
+  };
   if (!ok) {
     const code = errorCode(result);
+    if (code === 'operations_lost' && !hasSent) return sendFirst();
     if (code === 'device_revoked') await noteRevoked();
     throw new NotFinished(`tickets ${status}`, { code });
   }
   const changes = ticketChangesSchema.parse(result);
-  if (changes.rev < cursor.rev && !hasSent) {
-    // เซิร์ฟเวอร์ถูกกู้ย้อน ต้องได้งานเดิมคืนก่อน ไม่งั้นโต๊ะที่ยังมีลูกค้าหายจากจอ
-    if (!(await sendNow())) throw new NotFinished('ส่งงานเดิมซ้ำยังไม่ครบ');
-    return pollTickets(database, { sendNow, noteRevoked }, true);
-  }
+  // เครื่องที่ไม่มีงานหายก็ยังต้องรอ เซิร์ฟเวอร์รุ่นเก่าไม่ตอบ operations_lost
+  if (changes.rev < cursor.rev && !hasSent) return sendFirst();
   await applyReply(database, changes, cursor);
 }
 
@@ -273,10 +278,12 @@ export async function claimTicket(
   }
   const cursor = await readTicketCursor(database);
   const seen = takeOver && { deviceId: takeOver.deviceId, claimedAt: takeOver.claimedAt };
-  const reply = await fetchJson('POST', `/v1/tickets/${ticketId}/claim`, {
+  const path = `/v1/tickets/${ticketId}/claim?${lastSavedQuery(cursor)}`;
+  const reply = await fetchJson('POST', path, {
     body: { since: cursor.since, staffId, takeOver: seen },
     timeoutMs: left(),
   }).catch(() => null);
+  if (reply && errorCode(reply.result) === 'operations_lost') void pollTicketsNow();
   const result = reply?.ok ? claimResultSchema.safeParse(reply.result).data : undefined;
   if (!result) return { name: 'unanswered' };
   if (result.changes.rev < cursor.rev) {

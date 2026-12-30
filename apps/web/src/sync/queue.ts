@@ -3,6 +3,7 @@ import { Dexie } from 'dexie';
 import { readRecord } from './contact.ts';
 import type { DeviceDatabase, Operation } from './database.ts';
 import { withLocalErrors } from './local-error.ts';
+import { newestSent, readLastSaved } from './operations.ts';
 import { saleTime } from './sale-clock.ts';
 import { reportedShiftSeq } from './shift.ts';
 import { markRestart } from './shop-data.ts';
@@ -38,12 +39,6 @@ export type QueueOwner = 'active' | 'replaced';
 const requireOwner = (database: DeviceDatabase, owner: QueueOwner) =>
   owner === 'active' ? database.requireActiveDevice() : database.requireDevice();
 
-/** ใช้เมื่อยังไม่ได้จดงานล่าสุดไว้ ลำดับสูงสุดหาได้โดยไม่ต้องอ่านทุกงาน และถูกแทนด้วยงานจริงหลังส่งครั้งถัดไป */
-const newestSent = async (database: DeviceDatabase): Promise<string | undefined> => {
-  const isSent = ({ sentAt }: Operation) => sentAt !== undefined;
-  return (await database.operations.orderBy('seq').reverse().filter(isSent).first())?.opId;
-};
-
 /**
  * งานชุดถัดไปที่อยู่หลังลำดับ `after`
  * คิวแบบ `active` หยุดด้วย `device_replaced` เมื่อเบราว์เซอร์เปลี่ยนไปใช้เครื่องอื่นแล้ว
@@ -61,7 +56,7 @@ export function readBatch(
         deviceId,
         pendingCount: await database.operations.orderBy('pendingSeq').count(),
         operations: fitRequest(await pending.limit(MAX_PUSH_OPERATIONS).toArray()),
-        lastSavedOpId: (await database.readState('lastSavedOpId')) ?? (await newestSent(database)),
+        lastSavedOpId: await readLastSaved(database),
       };
     }),
   );

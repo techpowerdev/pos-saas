@@ -942,6 +942,10 @@ export class FakeApi {
       if (device?.status !== 'active') {
         return FakeApi.refuse(401, 'device_revoked', 'เครื่องนี้ถูกถอดออกจากร้านแล้ว');
       }
+      const lastSaved = query.get('last_saved_op_id');
+      if (this.findsLost && lastSaved && !this.received.has(lastSaved)) {
+        return FakeApi.refuse(409, 'operations_lost', 'ระบบกำลังรับบิลเดิมกลับ');
+      }
       const ticketReply = this.tickets.handle(path, query, body, this.station(device.deviceId));
       if (ticketReply) return ticketReply;
     }
