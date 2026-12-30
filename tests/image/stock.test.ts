@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import type { PushedOperation, PushResponse, StockHistory, StockMove, StockPull } from '@pos/core';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createHelpers, ownerPin, startApp } from './account-client.ts';
@@ -70,15 +70,26 @@ async function send({ client, deviceId }: Till, ...operations: PushedOperation[]
   return (body as PushResponse).results.map((result) => result.errorCode ?? result.status);
 }
 
-/** ยอดที่เก็บไว้ต้องเท่ากับผลรวมรายการเสมอ */
+/** ยอดที่เก็บไว้ต้องเท่ากับจำนวนที่นับครั้งล่าสุดบวกรายการหลังจากนั้นเสมอ */
 async function onHand(productId: string): Promise<number> {
-  const [row] = await admin<{ balance: number; total: number }>(
-    `SELECT coalesce((SELECT on_hand_milli FROM pos.stock_balances WHERE product_id = $1), 0)::float8 AS balance,
-            coalesce((SELECT sum(delta_milli) FROM pos.stock_movements WHERE product_id = $1), 0)::float8 AS total`,
+  const rows = await admin<{ balance: number; total: number }>(
+    `WITH moves AS (
+       SELECT delta_milli, counted_milli, least(occurred_at, received_at) AS at
+       FROM pos.stock_movements WHERE product_id = $1),
+     counts AS (
+       SELECT counted_milli, at FROM moves
+       WHERE counted_milli IS NOT NULL AND at = (SELECT max(at) FROM moves WHERE counted_milli IS NOT NULL)
+       UNION ALL
+       SELECT 0, '-infinity' WHERE NOT EXISTS (SELECT 1 FROM moves WHERE counted_milli IS NOT NULL))
+     SELECT coalesce((SELECT on_hand_milli FROM pos.stock_balances WHERE product_id = $1), 0)::float8 AS balance,
+            (counted_milli + coalesce((SELECT sum(delta_milli) FROM moves
+                                       WHERE moves.counted_milli IS NULL AND moves.at > counts.at), 0))::float8 AS total
+     FROM counts`,
     [productId],
   );
-  expect(row?.balance).toBe(row?.total);
-  return row?.balance ?? Number.NaN;
+  // นับพร้อมกันในมิลลิวินาทีเดียวกัน ใช้ครั้งไหนก็ถูก
+  expect(rows.map(({ total }) => total)).toContain(rows[0]?.balance);
+  return rows[0]?.balance ?? Number.NaN;
 }
 const movements = (productId: string) =>
   admin<{ reason: string; delta: number; cost: number | null }>(
@@ -164,7 +175,7 @@ describe('ปรับสต๊อกจากเครื่อง', () => {
     expect(await history(shopId)).toHaveLength(2);
   });
 
-  it('สองเครื่องรับเข้า ตัด และนับพร้อมกัน ยอดเท่ากับผลรวมรายการเสมอ', async () => {
+  it('สองเครื่องรับเข้า ตัด และนับพร้อมกัน ยอดเท่ากับจำนวนที่นับบวกรายการหลังนับเสมอ', async () => {
     const shop = await openStockShop();
     const { first, second, productId } = shop;
     const work = Array.from({ length: 24 }, (_, index) => {
@@ -197,18 +208,71 @@ describe('นับใหม่', () => {
     expect(await onHand(productId)).toBe(13_000);
   });
 
-  it('นับได้เท่าเดิมไม่เพิ่มรายการ แต่มีประวัติและส่งซ้ำได้', async () => {
+  it('นับได้เท่าเดิมยังเก็บเป็นรายการ มีประวัติ และส่งซ้ำได้รายการเดียว', async () => {
     const shop = await openStockShop();
     const { first, productId, shopId, ownerId } = shop;
     await send(first, move(shop, first, { qtyMilli: 4000 }, minutesAgo(5)));
     const count = move(shop, first, { ...approved(shop), qtyMilli: 4000 });
     expect(await send(first, count)).toEqual(['applied']);
     expect(await send(first, count)).toEqual(['duplicate']);
-    expect(await movements(productId)).toHaveLength(1);
+    expect(await movements(productId)).toHaveLength(2);
+    expect(await onHand(productId)).toBe(4000);
     expect(await history(shopId)).toMatchObject([
       {},
       { approved_by: ownerId, after: { delta_milli: 0, superseded: false, needs_approval: true } },
     ]);
+  });
+
+  it('รายการที่เกิดก่อนนับแต่มาถึงทีหลังไม่เปลี่ยนยอด รายการหลังนับยังเปลี่ยน', async () => {
+    const shop = await openStockShop();
+    const { first, second, productId } = shop;
+    // นับได้เท่าที่ระบบมีพอดี ก็ต้องกันบิลที่มาช้าได้
+    await send(first, move(shop, first, { qtyMilli: 10_000 }, minutesAgo(60)));
+    await send(first, move(shop, first, { ...approved(shop), qtyMilli: 10_000 }, minutesAgo(30)));
+    await sell(shop, 2000, minutesAgo(40));
+    for (const kind of ['receive', 'waste', 'own_use'] as const) {
+      await send(second, move(shop, second, { kind, qtyMilli: 3000 }, minutesAgo(35)));
+    }
+    expect(await onHand(productId)).toBe(10_000);
+    expect(await movements(productId)).toHaveLength(6);
+    await sell(shop, 1000, minutesAgo(20));
+    expect(await onHand(productId)).toBe(9000);
+    const { body } = await first.client.get(`/v1/products/${productId}/stock-movements`);
+    expect((body as StockHistory).movements.map((row) => row.countedMilli)).toEqual([
+      ...[null, 10_000, null, null, null, null, null],
+    ]);
+  });
+
+  it('สามเครื่องขาย รับเข้า ตัด และนับ ส่งสลับหรือพร้อมกันแบบสุ่ม ได้ยอดตามลำดับเวลาจริง', async () => {
+    for (let round = 0; round < 12; round++) {
+      const shop = await openStockShop();
+      const { first, second, productId } = shop;
+      const queues: (() => Promise<unknown>)[][] = [[], [], []];
+      let expected = 0;
+      for (let minute = 60; minute > 40; minute--) {
+        const at = minutesAgo(minute);
+        const lane = randomInt(3);
+        const till = lane === 0 ? first : second;
+        const qtyMilli = randomInt(1, 20) * 1000;
+        const kind = (['sale', 'sale', 'receive', 'waste', 'count'] as const)[randomInt(5)];
+        if (kind === 'count') expected = qtyMilli;
+        else expected += kind === 'receive' ? qtyMilli : -qtyMilli;
+        // เลนที่สามคือบิลของเครื่องที่ลงฐานตรง ๆ
+        if (kind === 'sale' || !kind) queues[lane]?.push(() => sell(shop, qtyMilli, at));
+        else {
+          const operation = move(shop, till, { kind, qtyMilli }, at);
+          queues[lane]?.push(() => send(till, operation));
+        }
+      }
+      const run = async (queue: (() => Promise<unknown>)[]) => {
+        for (const step of queue) await step();
+      };
+      if (round % 2) await Promise.all(queues.map(run));
+      else {
+        while (queues.some((queue) => queue.length > 0)) await queues[randomInt(3)]?.shift()?.();
+      }
+      expect(await onHand(productId), `รอบ ${round}`).toBe(expected);
+    }
   });
 
   it('สองคนนับสินค้าเดียวกันพร้อมกัน ไม่หักส่วนต่างซ้ำ', async () => {
@@ -416,6 +480,7 @@ describe('รายการล่าสุดและปรับจากม�
       id: operations.at(-1)?.entityId,
       reason: 'receive',
       deltaMilli: 1000,
+      countedMilli: null,
       staffName: 'คนขายสมมติ',
       occurredAt: operations.at(-1)?.occurredAt,
     });

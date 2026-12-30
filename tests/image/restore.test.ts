@@ -205,7 +205,23 @@ describe('กู้ฐานข้อมูลย้อนหลังหลั�
       const document = (payload as Partial<OrderCreate>).document;
       if (document) document.docNo = seq;
     }
-    sentBySecond = [ordered, refunding(second, refunded, wholeBill(refunded))];
+    const refund = refunding(second, refunded, wholeBill(refunded));
+    // นับหลังขายครบ บิลที่หายจึงรวมในจำนวนนี้แล้ว
+    const count: Send = {
+      opId: randomUUID(),
+      seq: second.nextSeq(),
+      type: 'stock.move',
+      entityId: randomUUID(),
+      occurredAt: now(),
+      payload: {
+        kind: 'count',
+        productId,
+        qtyMilli: 10_000,
+        staffId: second.staffId,
+        approvedBy: second.staffId,
+      },
+    };
+    sentBySecond = [ordered, refund, count];
     const replies = [
       await send(second, sentBySecond.slice(0, 1)),
       await send(first, sentByFirst),
@@ -214,6 +230,7 @@ describe('กู้ฐานข้อมูลย้อนหลังหลั�
     expect(new Set(replies.flatMap(statuses))).toEqual(new Set(['applied']));
     report = await salesOf(first);
     stock = await stockOf(first);
+    expect(stock).toContainEqual({ productId, onHandMilli: 10_000 });
     cursor = (await first.client.get('/v1/sync/pull?from=0')).body.to;
     const { deviceId } = await helpers.enroll(late.owner, late.registerId);
     const [series] = await admin<{ prefix: string }>(
@@ -269,13 +286,14 @@ describe('กู้ฐานข้อมูลย้อนหลังหลั�
     ).toEqual(opened);
     expect(current.log.join('')).toContain('saved operations are missing');
 
-    // เครื่องที่คืนเงินส่งก่อน ใบคืนจึงมาถึงก่อนบิล
+    // เครื่องที่คืนเงินส่งก่อน ใบคืนและการนับสต๊อกจึงมาถึงก่อนบิล
     expect((await pushAfter(second, [], lastOfSecond)).missing).toEqual([
       { from: sentBySecond[0]?.seq, to: null },
     ]);
-    const [ordered, refund] = sentBySecond as [Send, Send];
-    expect((await send(second, [refund])).results).toMatchObject([
+    const [ordered, refund, count] = sentBySecond as [Send, Send, Send];
+    expect((await send(second, [refund, count])).results).toMatchObject([
       { status: 'quarantined', errorCode: 'missing_reference' },
+      { status: 'applied' },
     ]);
     expect(statuses(await send(first, sentByFirst))).toEqual(sentByFirst.map(() => 'applied'));
     expect(statuses(await send(second, [ordered]))).toEqual(['applied']);
@@ -301,7 +319,7 @@ describe('กู้ฐานข้อมูลย้อนหลังหลั�
       stock.filter(({ productId }) => productId !== newProductId),
     );
     expect(statuses(await send(first, sentByFirst))).toEqual(sentByFirst.map(() => 'duplicate'));
-    expect(statuses(await send(second, sentBySecond))).toEqual(['duplicate', 'duplicate']);
+    expect(statuses(await send(second, sentBySecond))).toEqual(sentBySecond.map(() => 'duplicate'));
     expect(await salesOf(first)).toEqual({ ...rebuilt, readAt: expect.any(String) });
     expect((await pushAfter(first, [], lastOfFirst)).missing).toBeUndefined();
 

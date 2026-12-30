@@ -473,7 +473,10 @@ export class FakeApi {
     const deltaMilli = stockDelta(move) ?? qtyMilli - before;
     this.onHand.set(productId, before + deltaMilli);
     const staffName = this.staff.find((person) => person.id === staffId)?.name ?? null;
-    this.movements.unshift({ id, productId, reason: kind, deltaMilli, staffName, occurredAt });
+    const countedMilli = kind === 'count' ? qtyMilli : null;
+    this.movements.unshift({
+      ...{ id, productId, reason: kind, deltaMilli, countedMilli, staffName, occurredAt },
+    });
   }
 
   /** `null` คือไม่ใช่เส้นทางของสต๊อก */

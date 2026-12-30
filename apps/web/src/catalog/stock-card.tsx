@@ -108,6 +108,10 @@ type HistoryListProps = {
   unsent: readonly UnsentStock[];
 };
 
+/** การนับบอกจำนวนที่นับได้ เพราะส่วนต่างขึ้นกับว่าบิลไหนมาถึงแล้ว */
+const amountText = (deltaMilli: number, countedMilli?: number | null) =>
+  typeof countedMilli === 'number' ? `ได้ ${formatQuantity(countedMilli)}` : signed(deltaMilli);
+
 function HistoryList({ history, isLoading, unsent }: HistoryListProps) {
   const movements = typeof history === 'string' ? [] : history.movements;
   const waiting = new Set(unsent.map(({ id }) => id));
@@ -117,18 +121,16 @@ function HistoryList({ history, isLoading, unsent }: HistoryListProps) {
       title: reasonName(item.reason),
       detail: `${timeText(item.occurredAt)} รอส่ง`,
       amount:
-        item.reason === 'count'
-          ? `ได้ ${formatQuantity(item.countedMilli)}`
-          : signed(item.deltaMilli),
+        item.reason === 'count' ? amountText(0, item.countedMilli) : amountText(item.deltaMilli),
     })),
     // เซิร์ฟเวอร์บันทึกแล้วแต่เครื่องยังไม่ได้คำตอบ แสดงแถวเดียว
     ...movements
       .filter(({ id }) => !waiting.has(id))
-      .map(({ id, reason, deltaMilli, staffName, occurredAt }) => ({
+      .map(({ id, reason, deltaMilli, countedMilli, staffName, occurredAt }) => ({
         id,
         title: reasonName(reason),
         detail: [timeText(occurredAt), staffName].filter(Boolean).join(' '),
-        amount: signed(deltaMilli),
+        amount: amountText(deltaMilli, countedMilli),
       })),
   ];
   return (
