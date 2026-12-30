@@ -7,9 +7,18 @@ import { readTicketChanges } from './ticket-changes.ts';
 import { findRoot, lockTickets } from './tickets.ts';
 
 const idParams = z.object({ id: z.uuid() });
-const changesQuery = z.object({
+/** อยู่ใน URL ของการจองด้วย เพราะเซิร์ฟเวอร์รุ่นเก่าไม่รับช่องใหม่ในเนื้อหา แต่ข้ามช่องใน URL */
+const lastSavedQuery = z.object({ lastSavedOpId: z.uuid().optional() });
+const changesQuery = lastSavedQuery.extend({
   since: z.string().regex(/^\d+$/).transform(Number).pipe(z.int()),
 });
+
+/** กลุ่ม sync เรียกกลุ่มนี้อยู่แล้ว จึงรับตัวตรวจผ่านพารามิเตอร์แทนการเรียกกลับ */
+type RequireSaved = (
+  tx: ShopTransaction,
+  device: { shopId: string; deviceId: string },
+  lastSavedOpId: string | undefined,
+) => Promise<void>;
 
 type Claimable = {
   isOpen: boolean;
@@ -82,20 +91,29 @@ async function claimTicket(
 }
 
 /** ต้องเรียกหลัง registerAccount เพราะใช้ตัวตรวจสิทธิ์ของกลุ่มนั้น */
-export function registerTickets(app: FastifyInstance, database: Database): void {
+export function registerTickets(
+  app: FastifyInstance,
+  database: Database,
+  requireSaved: RequireSaved,
+): void {
   const access = { config: { access: 'device' } } as const;
 
   app.get('/v1/tickets', access, (request) => {
-    const { shopId } = deviceOf(request);
-    const { since } = parseQuery(changesQuery, request.query);
-    return database.withShop(shopId, (tx) => readTicketChanges(tx, shopId, since));
+    const device = deviceOf(request);
+    const { since, lastSavedOpId } = parseQuery(changesQuery, request.query);
+    return database.withShop(device.shopId, async (tx) => {
+      await requireSaved(tx, device, lastSavedOpId);
+      return readTicketChanges(tx, device.shopId, since);
+    });
   });
 
   app.post('/v1/tickets/:id/claim', access, (request) => {
     const device = deviceOf(request);
     const { id: ticketId } = parse(idParams, request.params);
+    const { lastSavedOpId } = parseQuery(lastSavedQuery, request.query);
     const input = parse(claimTicketSchema, request.body);
     return database.withShop(device.shopId, async (tx): Promise<ClaimResult> => {
+      await requireSaved(tx, device, lastSavedOpId);
       const isClaimed = await claimTicket(tx, device, { ...input, ticketId });
       return { isClaimed, changes: await readTicketChanges(tx, device.shopId, input.since) };
     });

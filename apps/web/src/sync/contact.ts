@@ -6,6 +6,7 @@ import {
 } from './database.ts';
 import { withLocalErrors } from './local-error.ts';
 import { type OfflineState, offlineMs, offlineState, serverMs } from './offline-days.ts';
+import { resendLeft } from './operations.ts';
 
 export type { OfflineState } from './offline-days.ts';
 
@@ -49,7 +50,9 @@ export function noteClock(database: DeviceDatabase): Promise<void> {
 export type SyncStatus = {
   /** งานที่ยังไม่ส่ง รวมงานใน `stuck` */
   pending: number;
-  /** เวลาที่เกิดของงานเก่าสุดที่ยังไม่ส่ง (มิลลิวินาที) */
+  /** งานใน `pending` ที่เคยส่งแล้วแต่เซิร์ฟเวอร์ทำหาย จึงกำลังส่งซ้ำ */
+  resending: number;
+  /** เวลาที่เกิดของงานเก่าสุดที่ยังไม่เคยส่ง (มิลลิวินาที) */
   oldestPendingAt: number | null;
   /** งานที่เซิร์ฟเวอร์ไม่รับคำขอ ลองใหม่เองเรื่อย ๆ แต่ควรให้คนดู */
   stuck: number;
@@ -72,9 +75,11 @@ export function readSyncStatus(database: DeviceDatabase): Promise<SyncStatus> {
       const now = Date.now();
       const record = await readRecord(database, now);
       const { stuck, quarantined, contactAt, clockSkewMs } = record;
-      const oldest = await database.operations.orderBy('pendingSeq').first();
+      const resending = await resendLeft(database);
+      const oldest = await database.operations.orderBy('pendingSeq').offset(resending).first();
       return {
         pending: await database.operations.orderBy('pendingSeq').count(),
+        resending,
         oldestPendingAt: oldest ? Date.parse(oldest.occurredAt) : null,
         stuck,
         quarantined,

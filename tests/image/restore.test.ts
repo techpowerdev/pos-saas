@@ -272,6 +272,16 @@ describe('กู้ฐานข้อมูลย้อนหลังหลั�
     );
     const lastOfFirst = sentByFirst.at(-1)?.opId ?? '';
     const lastOfSecond = sentBySecond.at(-1)?.opId ?? '';
+    // ไม่ตอบโต๊ะจนกว่างานที่หายจะกลับมา ไม่งั้นโต๊ะที่จ่ายแล้วดูเหมือนยังไม่จ่าย
+    const ticketId = sentBySecond[0]?.entityId;
+    const claim = { since: 0, staffId: first.staffId, takeOver: null };
+    const askTickets = async (lastSaved: string) => [
+      await first.client.get(`/v1/tickets?since=0&last_saved_op_id=${lastSaved}`),
+      await first.client.post(`/v1/tickets/${ticketId}/claim?last_saved_op_id=${lastSaved}`, claim),
+    ];
+    const lost = { status: 409, body: { code: 'operations_lost' } };
+    expect(await askTickets(lastOfFirst)).toMatchObject([lost, lost]);
+    expect((await first.client.get('/v1/tickets?since=0')).status).toBe(200);
     const reply = await pushAfter(first, [sale(first)], lastOfFirst);
     expect(reply.results).toEqual([]);
     const missing = reply.missing ?? [];
@@ -322,6 +332,12 @@ describe('กู้ฐานข้อมูลย้อนหลังหลั�
     expect(statuses(await send(second, sentBySecond))).toEqual(sentBySecond.map(() => 'duplicate'));
     expect(await salesOf(first)).toEqual({ ...rebuilt, readAt: expect.any(String) });
     expect((await pushAfter(first, [], lastOfFirst)).missing).toBeUndefined();
+    expect(await askTickets(lastOfFirst)).toMatchObject([
+      { status: 200, body: { tickets: [] } },
+      { status: 200, body: { isClaimed: false } },
+    ]);
+    // งานของอีกเครื่องไม่นับว่าเป็นของเครื่องนี้
+    expect(await askTickets(lastOfSecond)).toMatchObject([lost, lost]);
 
     const { body } = await first.owner.get(`/v1/audit-logs?from=${bangkokDate(now())}`);
     const entries = (body as AuditPage).entries;

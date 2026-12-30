@@ -1,6 +1,7 @@
 import type { TicketChanges } from '@pos/core';
 import type { DeviceDatabase, Ticket, TicketItem } from './database.ts';
 import { withLocalErrors } from './local-error.ts';
+import { readLastSaved, resendLeft } from './operations.ts';
 import { type OrderedItem, withRemaining } from './ticket-lines.ts';
 import { checkSentMoves, readWaitingMoves, replayMoves, undoMoves } from './ticket-move.ts';
 import { joinDrafts, pendingOf, rootIn, ticketTables } from './ticket-rows.ts';
@@ -17,6 +18,8 @@ export type TicketCursor = {
   unsentRounds: ReadonlySet<string>;
   /** งานย้ายที่ยังไม่ส่งตอนถาม */
   unsentMoves: ReadonlySet<string>;
+  /** เซิร์ฟเวอร์ที่ไม่มีงานนี้แล้วไม่ตอบโต๊ะ จนกว่าเครื่องจะส่งงานที่หายกลับไป */
+  lastSavedOpId: string | undefined;
 };
 
 /** ต้องอ่านก่อนถามเซิร์ฟเวอร์ทุกครั้ง */
@@ -36,6 +39,7 @@ export const readTicketCursor = (database: DeviceDatabase): Promise<TicketCursor
         lastSeq: (await database.readState('lastSeq')) ?? 0,
         unsentRounds: new Set(unsent.map(({ opId }) => opId)),
         unsentMoves: new Set(moves.map(({ opId }) => opId)),
+        lastSavedOpId: await readLastSaved(database),
       };
     }),
   );
@@ -134,20 +138,22 @@ async function noteLostMoves(database: DeviceDatabase, rows: Map<string, Ticket>
 /**
  * รวมสิ่งที่เปลี่ยนจากเซิร์ฟเวอร์เข้ากับแถวในเครื่องด้วยรหัส แถวที่มีแล้วไม่ถูกทับ (ADR R3-01)
  * คำตอบที่มาช้ากว่าคำตอบอื่นถูกทิ้ง ถ้าแอปปิดระหว่างนี้ ถามใหม่ด้วยเลขเดิมได้ผลเดิม
+ * คืนเท็จเมื่อใช้คำตอบนี้ไม่ได้ เพราะเซิร์ฟเวอร์ยังได้งานที่หายไม่ครบ โต๊ะที่จ่ายแล้วจึงอาจดูเหมือนยังไม่จ่าย
  */
 export function applyTicketChanges(
   database: DeviceDatabase,
   changes: TicketChanges,
   cursor: TicketCursor,
-): Promise<void> {
+): Promise<boolean> {
   const { tickets, ticketItems, ticketCancels, ticketSettlements, operations } = database;
   return withLocalErrors(() =>
     database.transaction('rw', ticketTables(database), async () => {
       await database.requireActiveDevice();
+      if ((await resendLeft(database)) > 0) return false;
       const now = (await database.readState('ticketRev')) ?? 0;
-      if (now !== cursor.rev && changes.rev <= now) return;
+      if (now !== cursor.rev && changes.rev <= now) return true;
       // ถามทุก 3 วินาที ส่วนใหญ่ไม่มีอะไรเปลี่ยน
-      if (!changes.isFull && changes.rev === now) return;
+      if (!changes.isFull && changes.rev === now) return true;
 
       const before = new Map((await tickets.toArray()).map((ticket) => [ticket.id, ticket]));
       const rows = new Map(before);
@@ -215,6 +221,7 @@ export function applyTicketChanges(
       if (hasWaiting) await database.writeState('ticketRecheck', true);
       else if (changes.isFull) await database.state.delete('ticketRecheck');
       if (changes.isFull && !hasWaiting) await noteLostMoves(database, rows);
+      return true;
     }),
   );
 }

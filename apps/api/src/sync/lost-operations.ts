@@ -1,9 +1,38 @@
 import type { MissingRange } from '@pos/core';
-import type { Database } from '../platform/index.ts';
+import { AppError, type Database, type ShopTransaction } from '../platform/index.ts';
 import type { Sender } from './handler.ts';
 
 /** ขาดเป็นช่องมากกว่านี้ถือว่าขาดทั้งหมดหลังช่องสุดท้าย งานที่มีอยู่แล้วส่งซ้ำได้ */
 const MAX_RANGES = 1000;
+
+/** งานนี้ของเครื่องนี้ยังอยู่ในฐานข้อมูล ทั้งที่รับแล้วและที่กักเพราะรหัสซ้ำ */
+async function isSaved(
+  tx: ShopTransaction,
+  { shopId, deviceId }: Pick<Sender, 'shopId' | 'deviceId'>,
+  opId: string,
+): Promise<boolean> {
+  const { rows } = await tx.query(
+    `SELECT 1 FROM pos.sync_ops WHERE shop_id = $1 AND op_id = $3 AND device_id = $2
+     UNION ALL
+     SELECT 1 FROM pos.sync_conflicts WHERE shop_id = $1 AND device_id = $2 AND op_id = $3
+     LIMIT 1`,
+    [shopId, deviceId, opId],
+  );
+  return rows.length > 0;
+}
+
+/**
+ * ไม่ตอบโต๊ะให้เครื่องที่งานล่าสุดหายไปกับการกู้ เพราะโต๊ะที่เครื่องนั้นเก็บเงินแล้วยังดูเหมือนไม่จ่าย
+ * ต้องเรียกใน transaction เดียวกับที่อ่านโต๊ะ แอปรุ่นก่อน A11 ไม่บอกงานล่าสุด
+ */
+export async function requireSaved(
+  tx: ShopTransaction,
+  sender: Pick<Sender, 'shopId' | 'deviceId'>,
+  lastSavedOpId: string | undefined,
+): Promise<void> {
+  if (lastSavedOpId === undefined || (await isSaved(tx, sender, lastSavedOpId))) return;
+  throw new AppError(409, 'operations_lost', 'ระบบกำลังรับบิลเดิมกลับ กรุณารอสักครู่');
+}
 
 /**
  * ลำดับที่เซิร์ฟเวอร์ไม่มี ถ้างานล่าสุดที่เคยตอบรับหายไปแล้ว `null` คือไม่มีอะไรหาย (ADR A11-01)
@@ -15,14 +44,7 @@ export async function findLostOperations(
   lastSavedOpId: string,
 ): Promise<MissingRange[] | null> {
   return database.withShop(shopId, async (tx) => {
-    const { rows: known } = await tx.query(
-      `SELECT 1 FROM pos.sync_ops WHERE shop_id = $1 AND op_id = $3 AND device_id = $2
-       UNION ALL
-       SELECT 1 FROM pos.sync_conflicts WHERE shop_id = $1 AND device_id = $2 AND op_id = $3
-       LIMIT 1`,
-      [shopId, deviceId, lastSavedOpId],
-    );
-    if (known.length > 0) return null;
+    if (await isSaved(tx, { shopId, deviceId }, lastSavedOpId)) return null;
     // งานที่ย้ายมาจาก sync_conflicts มีลำดับติดลบ ไม่ใช่ลำดับของเครื่อง
     const { rows } = await tx.query<{ from: number; to: number | null }>(
       `SELECT before + 1 AS "from", seq - 1 AS "to" FROM (

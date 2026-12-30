@@ -17,6 +17,7 @@ import { acceptRevoked, resolveQuarantined } from './quarantine-resolve.ts';
 import type { OnInternalError } from './receive.ts';
 import { pullStock } from './stock-pull.ts';
 
+export { requireSaved } from './lost-operations.ts';
 export { readQuarantineTotals } from './quarantine-list.ts';
 
 /** คำขอที่ใหญ่กว่านี้เครื่องต้องแบ่งส่ง */

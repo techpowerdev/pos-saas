@@ -1,16 +1,17 @@
-import { type PushResult, pushReplySchema, pushResultSchema } from '@pos/core';
+import { type MissingRange, type PushResult, pushReplySchema, pushResultSchema } from '@pos/core';
 import { fetchJson } from '../platform/index.ts';
 import type { DeviceDatabase } from './database.ts';
 import {
   type Batch,
   deleteOldSent,
+  finishRound,
   type QueueOwner,
   readBatch,
+  requeueLost,
   saveResults,
-  saveStuck,
 } from './queue.ts';
 import { timeRequest } from './sale-clock.ts';
-import { applyPull, readPullProgress } from './shop-data.ts';
+import { applyPull, readPullProgress, restartPull } from './shop-data.ts';
 import { applyStock, readStockTime } from './stock.ts';
 
 const TIMEOUT_MS = 60_000;
@@ -39,6 +40,15 @@ type Reply = {
   serverTime: string;
   lastRev: number;
   quarantined: number | undefined;
+  /** งานที่เซิร์ฟเวอร์ทำหาย มีเมื่อยังไม่ได้รับงานใดในคำขอนี้ */
+  missing: MissingRange[] | undefined;
+};
+
+export type ServerNotices = {
+  /** เครื่องนี้ถูกถอดแล้ว */
+  onRevoked: () => Promise<void>;
+  /** พบว่าฐานข้อมูลของเซิร์ฟเวอร์ถูกกู้ย้อน จดแล้วว่าต้องขอข้อมูลใหม่ทั้งหมด */
+  onRestart: () => void;
 };
 
 function readReply(value: unknown): Reply {
@@ -49,6 +59,7 @@ function readReply(value: unknown): Reply {
     results: readable,
     unreadable: results.length - readable.length,
     quarantined: rest.quarantined,
+    missing: rest.missing,
   };
 }
 
@@ -56,14 +67,15 @@ export const errorCode = (result: unknown) => (result as { code?: unknown } | nu
 
 /** `null` คือเซิร์ฟเวอร์อ่านคำขอนี้แล้วไม่รับรูปแบบหรือขนาด ส่งชุดเดิมซ้ำก็ได้ผลเดิม */
 async function pushBatch(
-  { deviceId, pendingCount, operations }: Batch,
-  onRevoked: () => Promise<void>,
+  { deviceId, pendingCount, operations, lastSavedOpId }: Batch,
+  onRevoked: ServerNotices['onRevoked'],
 ): Promise<Reply | null> {
   const noteTime = timeRequest();
   const reply = await fetchJson('POST', '/v1/sync/push', {
     body: {
       deviceId,
       pendingCount,
+      lastSavedOpId,
       operations: operations.map(({ opId, seq, type, entityId, occurredAt, payload }) => ({
         opId,
         seq,
@@ -92,7 +104,7 @@ async function pushBatch(
  */
 export async function pushAll(
   database: DeviceDatabase,
-  onRevoked: () => Promise<void>,
+  { onRevoked, onRestart }: ServerNotices,
   owner: QueueOwner = 'active',
 ): Promise<number> {
   let lastRev: number | undefined;
@@ -111,12 +123,21 @@ export async function pushAll(
 
     const reply = await pushBatch(batch, onRevoked);
     if (reply) {
-      const { results, unreadable } = reply;
+      const { results, unreadable, missing } = reply;
       try {
         await saveResults(database, reply);
       } catch (error) {
         // พื้นที่เต็มก็ยังส่งงานที่เหลือให้ถึงเซิร์ฟเวอร์ก่อน รอบหน้าส่งซ้ำได้เพราะเซิร์ฟเวอร์กันซ้ำ
         saveError = error;
+      }
+      if (missing) {
+        await requeueLost(database, missing, batch.lastSavedOpId, owner);
+        onRestart();
+        // งานเดิมต้องถึงก่อนงานใหม่ จึงเริ่มจากต้นคิว
+        triedUntil = 0;
+        oneByOneUntil = 0;
+        stuck = 0;
+        continue;
       }
       if (results.length + unreadable < batch.operations.length) {
         throw new NotFinished('เซิร์ฟเวอร์หยุดกลางชุด');
@@ -136,15 +157,21 @@ export async function pushAll(
   }
   await deleteOldSent(database);
   if (saveError) throw saveError;
-  await saveStuck(database, stuck);
+  await finishRound(database, stuck);
   return lastRev;
 }
 
 /** ดึงข้อมูลร้านจนครบ โยนข้อผิดพลาดเมื่อต้องลองใหม่ */
 export async function pullAll(
   database: DeviceDatabase,
-  onRevoked: () => Promise<void>,
+  { onRevoked, onRestart }: ServerNotices,
 ): Promise<void> {
+  let hasRestarted = false;
+  const startOver = () => {
+    if (hasRestarted) throw new NotFinished('ต้องเริ่มดึงใหม่ซ้ำ');
+    hasRestarted = true;
+    onRestart();
+  };
   for (;;) {
     const { cursor } = await readPullProgress(database);
     const noteTime = timeRequest();
@@ -152,12 +179,22 @@ export async function pullAll(
       timeoutMs: TIMEOUT_MS,
     });
     if (!ok) {
-      if (errorCode(result) === 'device_revoked') await onRevoked();
+      const code = errorCode(result);
+      if (code === 'device_revoked') await onRevoked();
+      if (code === 'cursor_ahead' && cursor > 0) {
+        await restartPull(database);
+        startOver();
+        continue;
+      }
       throw new NotFinished(`pull ${status}`);
     }
     // ก่อนเก็บข้อมูลร้าน หน้าขายที่อ่านใหม่จึงคิด VAT ของวันที่ถูก
     noteTime((result as { serverTime?: unknown } | null)?.serverTime);
     const next = await applyPull(database, result);
+    if (next.cursor < cursor) {
+      startOver();
+      continue;
+    }
     if ((result as { hasMore?: unknown }).hasMore !== true) return;
     if (next.cursor <= cursor) throw new NotFinished('ดึงแล้วไม่คืบหน้า');
   }
@@ -167,7 +204,7 @@ export async function pullAll(
 export async function pullStock(
   database: DeviceDatabase,
   isFull: boolean,
-  onRevoked: () => Promise<void>,
+  onRevoked: ServerNotices['onRevoked'],
 ): Promise<void> {
   const since = isFull ? null : await readStockTime(database);
   const query = since === null ? '' : `?since=${encodeURIComponent(since)}`;

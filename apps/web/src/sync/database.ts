@@ -274,9 +274,20 @@ type State = {
   handedOver: true;
   /** ไม่มีคือยังไม่ได้ดู หรือไม่มีอะไรค้าง */
   previous: PreviousQueues;
+  /** ต้องตรวจฐานที่ `handedOver` อีกครั้ง เพราะเซิร์ฟเวอร์อาจทำงานของฐานนั้นหาย */
+  previousRecheck: true;
   lastSeq: number;
-  /** ข้อมูลร้านที่ได้รับแล้ว `complete` เป็นจริงเมื่อเคยได้ครบทุกชุด `rowsVersion` บอกว่าแอปรุ่นไหนเก็บ */
-  pull: { cursor: number; complete: boolean; rowsVersion?: number };
+  /** งานล่าสุดที่เซิร์ฟเวอร์ตอบรับ เรียงตามเวลาที่ตอบ ไม่ใช่ลำดับงาน (ADR A11-01) */
+  lastSavedOpId: string;
+  /** กำลังส่งงานที่เซิร์ฟเวอร์ทำหายซ้ำ งานที่ค้างถึงลำดับนี้คือส่วนที่เหลือ ไม่มีคือไม่ได้ส่งซ้ำอยู่ */
+  resendUntil: number;
+  /**
+   * ข้อมูลร้านที่ได้รับแล้ว `complete` เป็นจริงเมื่อเคยได้ครบทุกชุด `rowsVersion` บอกว่าแอปรุ่นไหนเก็บ
+   * `restoreId` คือการกู้ฐานข้อมูลครั้งล่าสุดที่เซิร์ฟเวอร์บอก
+   */
+  pull: { cursor: number; complete: boolean; rowsVersion?: number; restoreId?: string | null };
+  /** รหัสแถวที่ได้แล้วของแต่ละตาราง ระหว่างดึงใหม่ตั้งแต่ต้น ใช้หาแถวที่เซิร์ฟเวอร์ไม่มีแล้ว */
+  pullSeen: Record<string, string[]>;
   /** ชื่อร้านก่อนแก้ครั้งแรก ใช้กับเอกสารจากแอปรุ่นก่อน C7 ซึ่งไม่มีชื่อในเนื้อหา ไม่มีคือยังไม่เคยแก้ */
   firstShopName: string;
   context: PullResponse['context'] & Pick<PullResponse, 'serverTime'>;
@@ -285,6 +296,8 @@ type State = {
   /** ส่วนต่างที่ใช้คิดเวลาขายจริง ไม่มีคือยังไม่เคยรู้เวลาเซิร์ฟเวอร์ */
   saleClock: SaleClock;
   stock: StockSnapshot;
+  /** ต้องขอยอดทั้งหมดครั้งถัดไป */
+  stockRecheck: true;
   /** บิลที่ทำอยู่ งานปิดบิลต้องล้างใน transaction เดียวกับที่บันทึกบิล ไม่งั้นบิลที่จ่ายแล้วกลับมาให้ขายซ้ำ */
   cart: readonly CartLine[];
   /** บิลที่พักเรียงจากเก่าสุด อยู่ในเครื่องนี้เท่านั้น ปิดกะไม่ได้จนกว่าจะว่าง */

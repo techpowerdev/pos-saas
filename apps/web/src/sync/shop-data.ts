@@ -39,6 +39,33 @@ async function readProgress(database: DeviceDatabase): Promise<PullProgress> {
   return { cursor, complete: saved?.complete ?? false };
 }
 
+/**
+ * เซิร์ฟเวอร์ถูกกู้ย้อน ครั้งถัดไปต้องขอทุกอย่างใหม่ ของเดิมยังใช้ขายต่อได้จนกว่าจะได้ครบ
+ * เรียกใน transaction ที่ตรวจเครื่องแล้ว จดลงเครื่องเพราะแอปอาจปิดก่อนได้ขอ
+ */
+export async function markRestart(
+  database: DeviceDatabase,
+  restoreId?: string | null,
+): Promise<void> {
+  const pull = await database.readState('pull');
+  if (pull) {
+    const known = restoreId === undefined ? {} : { restoreId };
+    await database.writeState('pull', { ...pull, cursor: 0, ...known });
+  }
+  await database.state.delete('pullSeen');
+  await database.writeState('stockRecheck', true);
+  await database.writeState('ticketRecheck', true);
+  await database.writeState('previousRecheck', true);
+}
+
+export const restartPull = (database: DeviceDatabase): Promise<void> =>
+  withLocalErrors(() =>
+    database.transaction('rw', database.state, async () => {
+      await database.requireActiveDevice();
+      await markRestart(database);
+    }),
+  );
+
 /** ความคืบหน้าของการรับข้อมูลร้านลงเครื่อง */
 export function readPullProgress(database: DeviceDatabase): Promise<PullProgress> {
   return withLocalErrors(() =>
@@ -58,9 +85,42 @@ async function keepFirstShopName(database: DeviceDatabase, { shops }: PullRespon
   }
 }
 
+const keyText = (key: unknown) => JSON.stringify(key);
+
+/** รวมรหัสแถวของหน้านี้ เมื่อได้หน้าสุดท้ายจึงลบแถวในเครื่องที่เซิร์ฟเวอร์ไม่มี เช่น สินค้าที่หายไปกับการกู้ */
+async function deleteUnseen(database: DeviceDatabase, page: PullResponse): Promise<void> {
+  const seen = page.from === 0 ? {} : await database.readState('pullSeen');
+  // ดึงเฉพาะที่เปลี่ยน แถวที่ไม่อยู่ในคำตอบจึงยังใช้อยู่
+  if (!seen) return;
+  const keys: Record<string, unknown[]> = {
+    shops: page.shops.map(({ id }) => id),
+    taxProfiles: page.taxProfiles.map(({ id }) => id),
+    productModifierGroups: page.productModifierGroups.map(({ productId, groupId }) => [
+      productId,
+      groupId,
+    ]),
+  };
+  for (const name of KEYED_TABLES) keys[name] = page[name].map(({ id }) => id);
+  const all = Object.fromEntries(
+    Object.entries(keys).map(([name, added]) => [
+      name,
+      [...(seen[name] ?? []), ...added.map(keyText)],
+    ]),
+  );
+  if (page.hasMore) return database.writeState('pullSeen', all);
+  for (const [name, known] of Object.entries(all)) {
+    const isKnown = new Set(known);
+    const table = database.table(name);
+    const stored = await table.toCollection().primaryKeys();
+    await table.bulkDelete(stored.filter((key) => !isKnown.has(keyText(key))));
+  }
+  await database.state.delete('pullSeen');
+}
+
 /**
  * บันทึกข้อมูลร้านหนึ่งชุดพร้อมตำแหน่งที่ดึงถึงในครั้งเดียว
  * ถ้าชุดนี้ไม่ได้ต่อจากที่เครื่องมี เช่น อีกแท็บรับไปแล้ว จะไม่บันทึกและคืนตำแหน่งปัจจุบัน
+ * คืนตำแหน่งที่ถอยหลังเมื่อเซิร์ฟเวอร์ถูกกู้ย้อน ต้องดึงใหม่ตั้งแต่ต้น
  */
 export function applyPull(database: DeviceDatabase, response: unknown): Promise<PullProgress> {
   return withLocalErrors(async () => {
@@ -81,6 +141,12 @@ export function applyPull(database: DeviceDatabase, response: unknown): Promise<
       if (page.deviceId !== device.deviceId) throw new LocalError('wrong_device');
       const current = await readProgress(database);
       if (page.from !== current.cursor) return current;
+      // เซิร์ฟเวอร์รุ่นเก่าไม่บอกรหัสการกู้
+      const { restoreId = null } = (await database.readState('pull')) ?? {};
+      if (page.from > 0 && page.restoreId !== undefined && page.restoreId !== restoreId) {
+        await markRestart(database, page.restoreId);
+        return { ...current, cursor: 0 };
+      }
 
       await keepFirstShopName(database, page);
       await database.shops.bulkPut(page.shops);
@@ -99,6 +165,8 @@ export function applyPull(database: DeviceDatabase, response: unknown): Promise<
           .map((row): [string, string] => [row.productId, row.groupId]),
       );
 
+      await deleteUnseen(database, page);
+
       // ขายไม่ได้ถ้าไม่รู้เวลาตัดวันหรือสถานะ VAT จึงไม่ถือว่าครบแม้เซิร์ฟเวอร์บอกว่าหมดแล้ว
       if (!page.hasMore) {
         const counts = [await database.shops.count(), await database.taxProfiles.count()];
@@ -115,7 +183,11 @@ export function applyPull(database: DeviceDatabase, response: unknown): Promise<
         // การดึงไม่ใช่การส่ง จำนวนวันที่ไม่ได้ต่อเน็ตจึงนับต่อ แก้เฉพาะเวลาเซิร์ฟเวอร์
         record = { ...countUntil(record, now), serverMs: Date.parse(page.serverTime) };
       }
-      await database.writeState('pull', { ...next, rowsVersion: ROWS_VERSION });
+      await database.writeState('pull', {
+        ...next,
+        rowsVersion: ROWS_VERSION,
+        restoreId: page.restoreId ?? restoreId,
+      });
       if (page.quarantined !== undefined && page.quarantined !== record.quarantined) {
         record = { ...record, quarantined: page.quarantined };
       }

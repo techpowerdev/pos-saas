@@ -219,6 +219,8 @@ describe('ส่งบิลเอง', () => {
   it('เซิร์ฟเวอร์ตอบไม่ครบชุด ส่งเฉพาะที่เหลือ', async () => {
     await pairWithShop();
     const sold = ['a', 'b'].map(() => crypto.randomUUID());
+    // คำตอบแทนข้างล่างไม่ได้บันทึกงานแรกในเซิร์ฟเวอร์จำลอง จึงต้องไม่ถูกดูว่าหาย
+    api.findsLost = false;
     api.overrides.set(PUSH, {
       json: {
         results: [{ opId: sold[0], status: 'quarantined', errorCode: 'missing_reference' }],
