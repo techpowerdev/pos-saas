@@ -42,6 +42,7 @@ npm run dev:web   # หน้าต่างที่สอง
 | `packages/core` | สูตรและรูปแบบข้อมูลที่ใช้ร่วมกัน |
 | `apps/api` | API และตัวส่งไฟล์หน้าเว็บ |
 | `apps/web` | หน้าขายและหลังร้าน |
+| `deploy/trial` | [ระบบทดลองบนโฮสต์](deploy/trial/README.md) |
 | `docs` | [spec และ ADR](docs/README.md) |
 
 หน้าจอประกอบจากชิ้นส่วนใน `apps/web/src/platform` และใช้สีจากตัวแปรใน `theme.css` ดูทุกแบบได้ที่ `/ui.html` ตอนรัน `npm run dev:web`

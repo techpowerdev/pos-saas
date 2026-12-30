@@ -9,3 +9,10 @@ export const logSms =
   async (phone, text) => {
     log.info({ phone, text }, 'simulated sms');
   };
+
+/** ระบบทดลอง ทีมงานอ่านรหัสจาก log ของโฮสต์แล้วบอกผู้ทดลองเอง (ADR T10-02) */
+export const trialSms =
+  (log: Pick<FastifyBaseLogger, 'info'>): SendSms =>
+  async (phone, text) => {
+    log.info({ phoneEnding: phone.slice(-4), text }, 'trial sms');
+  };

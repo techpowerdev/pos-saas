@@ -813,8 +813,8 @@ describe('ไม่มีเน็ตและสิทธิ์หมดอา�
     await button(/^ลาเต้เย็น/).click();
     await setOnline(false);
     await field('ราคาขาย (รวม VAT)').fill('70');
-    expect(await button('บันทึก').getAttribute('aria-disabled')).toBe('true');
     await page.getByText('บันทึกได้เมื่อมีเน็ต').waitFor();
+    expect(await button('บันทึก').getAttribute('aria-disabled')).toBe('true');
     await setOnline(true);
     await page.getByText('บันทึกได้เมื่อมีเน็ต').waitFor({ state: 'detached' });
     await save();

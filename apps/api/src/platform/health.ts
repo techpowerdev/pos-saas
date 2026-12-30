@@ -4,9 +4,10 @@ import type { FastifyInstance } from 'fastify';
 export function registerHealthRoutes(
   app: FastifyInstance,
   databases: { ping(): Promise<void> }[],
+  commit: string | undefined,
 ): void {
   // ไม่แตะฐานข้อมูล เพื่อไม่ให้โฮสต์รีสตาร์ต API ซ้ำ ๆ ตอนที่ปัญหาอยู่ที่ฐานข้อมูล
-  app.get('/healthz', async () => ({ status: 'ok' }));
+  app.get('/healthz', async () => ({ status: 'ok', commit }));
 
   app.get('/readyz', async (request, reply) => {
     try {

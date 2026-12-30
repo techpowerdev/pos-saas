@@ -248,7 +248,7 @@ export function registerDevices(app: FastifyInstance, deps: AccountDeps): void {
     const outcome = await auth.withAuth(async (tx) => {
       const limits: Limit[] = [
         {
-          bucket: keyed('enroll-ip', clientNetwork(request.ip)),
+          bucket: keyed('enroll-ip', clientNetwork(request.clientIp)),
           max: 10,
           seconds: TEN_MINUTES_SECONDS,
         },

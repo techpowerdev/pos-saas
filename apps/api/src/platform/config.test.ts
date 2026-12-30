@@ -40,6 +40,18 @@ it('ไม่ยอมใช้ตัวส่ง SMS จำลองบนโ�
   );
 });
 
+it('ระบบทดลองต้องมีรายชื่อเบอร์ ไม่งั้นใครก็ขอรหัสได้', () => {
+  const trial = { ...required, APP_ORIGIN: 'https://pos.example', SMS_PROVIDER: 'trial' };
+  expect(() => loadConfig(trial)).toThrow('TRIAL_PHONES');
+  expect(loadConfig({ ...trial, TRIAL_PHONES: '080-000-0001' }).TRIAL_PHONES).toEqual([
+    '+66800000001',
+  ]);
+});
+
+it('ไม่รับกุญแจของตัวส่งต่อที่สั้นจนเดาได้', () => {
+  expect(() => loadConfig({ ...required, FRONT_PROXY_KEY: 'short' })).toThrow('FRONT_PROXY_KEY');
+});
+
 it.each(['http://localhost:3000/', 'localhost', 'http://localhost/app'])(
   'APP_ORIGIN ต้องเทียบกับ Origin ของเบราว์เซอร์ได้ตรงตัว ไม่รับ %s',
   (APP_ORIGIN) => expect(() => loadConfig({ ...required, APP_ORIGIN })).toThrow('APP_ORIGIN'),

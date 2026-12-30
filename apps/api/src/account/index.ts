@@ -11,6 +11,6 @@ export {
 } from './identity.ts';
 export type { MembershipOffer } from './membership.ts';
 export { readShopSettings } from './shop-settings.ts';
-export { logSms, type SendSms } from './sms.ts';
+export { logSms, type SendSms, trialSms } from './sms.ts';
 export { readTaxStatus } from './tax-status.ts';
 export { parse, parseQuery } from './validate.ts';

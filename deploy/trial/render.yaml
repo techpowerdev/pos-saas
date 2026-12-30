@@ -1,0 +1,23 @@
+# ค่าของบริการบน Render ค่าที่เป็น sync: false กรอกตอนสร้างครั้งแรก ดู README.md
+services:
+  - type: web
+    name: pos-trial-api
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: develop
+    autoDeployTrigger: "off" # ปล่อยจาก GitHub Actions หลัง migration ผ่าน
+    healthCheckPath: /healthz
+    envVars:
+      - { key: APP_ORIGIN, sync: false }
+      - { key: DATABASE_URL, sync: false }
+      - { key: AUTH_DATABASE_URL, sync: false }
+      - { key: BILLING_DATABASE_URL, sync: false }
+      - { key: FRONT_PROXY_KEY, sync: false }
+      - { key: TRIAL_PHONES, sync: false }
+      - { key: OPERATOR_PHONES, sync: false }
+      - { key: AUTH_SECRET, generateValue: true }
+      - { key: SMS_PROVIDER, value: trial }
+      - { key: OTP_DAILY_LIMIT, value: "200" }
+      - { key: TRIAL_DAYS, value: "365" }
+      - { key: COMMIT_VARIABLE, value: RENDER_GIT_COMMIT }
