@@ -1049,3 +1049,164 @@ describe('ถามสิ่งที่เปลี่ยน', () => {
     });
   });
 });
+
+describe('นับสต๊อกตอนโต๊ะยังไม่จ่าย', () => {
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const adjust = (till: Till, kind: 'receive' | 'count', qtyMilli: number, at: string): Send => ({
+    opId: randomUUID(),
+    seq: till.nextSeq(),
+    type: 'stock.move',
+    entityId: randomUUID(),
+    occurredAt: at,
+    payload: {
+      kind,
+      productId: till.productId,
+      qtyMilli,
+      staffId: till.staffId,
+      approvedBy: null,
+    },
+  });
+  /** ร้านที่มีของ 12 ชิ้นบนชั้น */
+  async function openStocked() {
+    const pair = await openPair();
+    await expectApplied(pair.first, adjust(pair.first, 'receive', 12_000, minutesAgo(90)));
+    return { ...pair, table: await addTable(pair.first) };
+  }
+  const onHand = async ({ productId }: Till) => {
+    const [row] = await admin<{ on_hand: number }>(
+      'SELECT on_hand_milli::float8 AS on_hand FROM pos.stock_balances WHERE product_id = $1',
+      [productId],
+    );
+    return row?.on_hand;
+  };
+  const cuts = async (orderId: string) =>
+    (
+      await admin<{ delta: number; at: Date; cost: number }>(
+        `SELECT delta_milli::float8 AS delta, occurred_at AS at, unit_cost_satang::float8 AS cost
+         FROM pos.stock_movements WHERE source_id = $1 AND reason = 'sale' ORDER BY occurred_at`,
+        [orderId],
+      )
+    ).map(({ delta, at, cost }) => [delta, at.toISOString(), cost]);
+  /** ส่วนต่างที่ประวัติบอกเจ้าของ */
+  const difference = async ({ shopId }: Till) => {
+    const [row] = await admin<{ delta: number }>(
+      `SELECT (after->>'delta_milli')::float8 AS delta FROM pos.audit_logs
+       WHERE shop_id = $1 AND action = 'stock.count' ORDER BY occurred_at DESC LIMIT 1`,
+      [shopId],
+    );
+    return row?.delta;
+  };
+
+  it('สั่งก่อนนับแล้วจ่าย ยอดเท่าที่นับ และประวัติไม่บอกว่าของขาด', async () => {
+    const { first, table } = await openStocked();
+    const water = item(2000);
+    await expectApplied(first, order(first, table, [water], { at: minutesAgo(30) }));
+    await expectApplied(first, adjust(first, 'count', 10_000, minutesAgo(20)));
+    expect(await difference(first)).toBe(0);
+    await expectApplied(first, bill(first, table, [water]));
+    expect(await onHand(first)).toBe(10_000);
+  });
+
+  it('บิลเดียวที่สั่งก่อนและหลังนับจากสองเครื่อง หักเฉพาะของหลังนับ และบันทึกครบตามบิล', async () => {
+    const { first, second, table } = await openStocked();
+    const [before, after] = [item(2000), item(1000)];
+    const [t1, t2] = [minutesAgo(30), minutesAgo(10)];
+    await expectApplied(first, order(first, table, [before], { at: t1 }));
+    await expectApplied(first, adjust(first, 'count', 10_000, minutesAgo(20)));
+    await expectApplied(second, order(second, table, [after], { at: t2 }));
+    const paid = bill(second, table, [before, after]);
+    await expectApplied(second, paid);
+    expect(await onHand(first)).toBe(9000);
+    expect(await cuts(paid.entityId)).toEqual([
+      [-2000, t1, 2000],
+      [-1000, t2, 2000],
+    ]);
+  });
+
+  it('แยกบิล ใบหนึ่งก่อนนับ อีกใบหลังนับ', async () => {
+    const { first, table } = await openStocked();
+    const water = item(2000);
+    const half = { ...water, qtyMilli: 1000 };
+    await expectApplied(first, order(first, table, [water], { at: minutesAgo(30) }));
+    await expectApplied(first, bill(first, table, [half], { soldAt: minutesAgo(25) }));
+    await expectApplied(first, adjust(first, 'count', 10_000, minutesAgo(20)));
+    expect(await difference(first)).toBe(0);
+    await expectApplied(first, bill(first, table, [half]));
+    expect(await onHand(first)).toBe(10_000);
+  });
+
+  it('ของขาดจริงยังบอกในประวัติ แม้มีโต๊ะยังไม่จ่ายและมีของที่ยกเลิก', async () => {
+    const { first, table } = await openStocked();
+    const [water, cancelled] = [item(2000), item(3000)];
+    const ticketId = randomUUID();
+    const at = minutesAgo(30);
+    await expectApplied(first, order(first, table, [water, cancelled], { ticketId, at }));
+    await expectApplied(first, cancel(first, ticketId, [cancelled], minutesAgo(25)));
+    await expectApplied(first, adjust(first, 'count', 9000, minutesAgo(20)));
+    expect(await difference(first)).toBe(-1000);
+  });
+
+  it.each([
+    ['หลังเวลาขาย', -60],
+    ['ก่อนเปิดร้าน', 365 * 24 * 60],
+  ])('เวลาสั่ง%sใช้เวลาขายแทน และบิลที่มาก่อนงานสั่งก็เช่นกัน', async (_name, minutes) => {
+    const { first, table } = await openStocked();
+    const [wrong, unknown] = [item(1000), item(1000)];
+    await expectApplied(first, order(first, table, [wrong], { at: minutesAgo(minutes) }));
+    for (const paid of [bill(first, table, [wrong]), bill(first, table, [unknown])]) {
+      await expectApplied(first, paid);
+      expect(await cuts(paid.entityId)).toEqual([[-1000, paid.payload.soldAt, 2000]]);
+    }
+    expect(await onHand(first)).toBe(10_000);
+  });
+
+  it('สินค้าที่ไม่ตัดสต๊อกไม่มีรายการ', async () => {
+    const { first, table } = await openStocked();
+    const free = item();
+    await expectApplied(first, order(first, table, [free], { trackStock: false }));
+    const paid = bill(first, table, [free]);
+    for (const line of paid.payload.lines) line.trackStock = false;
+    await expectApplied(first, paid);
+    expect(await cuts(paid.entityId)).toEqual([]);
+  });
+
+  it('สั่ง ยกเลิก ย้าย รวม แยกบิล และนับแบบสุ่มจากสองเครื่อง ได้ยอดเท่าของจริง', async () => {
+    const shops = Array.from({ length: 12 }, async () => {
+      const { first, second, table: a } = await openStocked();
+      const [b, c] = [await addTable(first), await addTable(first)];
+      const pick = () => (Math.random() < 0.5 ? first : second);
+      const [atA, atB] = [randomUUID(), randomUUID()];
+      let onShelf = 12;
+      const left: Item[] = [];
+      for (let step = 0; step < 10; step += 1) {
+        const at = minutesAgo(60 - step * 5);
+        if (step === 4 || (step > 0 && Math.random() < 0.3)) {
+          const till = pick();
+          await expectApplied(till, adjust(till, 'count', onShelf * 1000, at));
+          expect(await difference(first), 'ของไม่ได้หาย').toBe(0);
+          continue;
+        }
+        const ordered = item(Math.random() < 0.5 ? 1000 : 2000);
+        const [ticketId, table] = Math.random() < 0.5 ? [atA, a] : [atB, b];
+        const till = pick();
+        await expectApplied(till, order(till, table, [ordered], { ticketId, at }));
+        // ยกเลิกก่อนหยิบ ของจึงยังอยู่บนชั้น
+        if (Math.random() < 0.2) await expectApplied(till, cancel(till, ticketId, [ordered], at));
+        else {
+          left.push(ordered);
+          onShelf -= ordered.qtyMilli / 1000;
+        }
+      }
+      // บางโต๊ะอาจไม่มีใครสั่ง งานย้ายจึงไม่มีผล แต่บิลยังคิดเงินได้
+      await sendOne(first, move(first, { ticketId: atA, from: a, to: c }));
+      await sendOne(second, move(second, { ticketId: atB, from: b, to: c, into: atA }));
+      const cut = Math.floor(Math.random() * (left.length + 1));
+      for (const part of [left.slice(0, cut), left.slice(cut)]) {
+        const till = pick();
+        if (part.length > 0) await expectApplied(till, bill(till, c, part));
+      }
+      expect(await onHand(first)).toBe(onShelf * 1000);
+    });
+    await Promise.all(shops);
+  });
+});

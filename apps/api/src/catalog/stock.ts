@@ -10,6 +10,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { audit, memberOf, ownerOf, parse } from '../account/index.ts';
 import { AppError, type Database, type ShopTransaction } from '../platform/index.ts';
+import { readUnpaidStock } from '../restaurant/index.ts';
 import { idParams } from './edit.ts';
 
 const HISTORY_ROWS = 20;
@@ -127,7 +128,11 @@ async function countChange(
     shopId,
     productId,
   ]);
-  const { rows } = await tx.query<{ delta: string; superseded: boolean }>(
+  const { rows } = await tx.query<{
+    delta: string;
+    superseded: boolean;
+    counted_at: string | null;
+  }>(
     `SELECT $3::bigint
        - coalesce((SELECT on_hand_milli FROM pos.stock_balances
                    WHERE branch_id = $1 AND product_id = $2), 0)
@@ -137,11 +142,22 @@ async function countChange(
        EXISTS (SELECT 1 FROM pos.audit_logs
                WHERE action = 'stock.count'
                  AND least(occurred_at, received_at) > least($4::timestamptz, now())
-                 AND after->>'product_id' = $2::uuid::text) AS superseded`,
+                 AND after->>'product_id' = $2::uuid::text) AS superseded,
+       (SELECT counted_at::text FROM pos.stock_balances
+        WHERE branch_id = $1 AND product_id = $2) AS counted_at`,
     [branchId, productId, qtyMilli, occurredAt],
   );
   const superseded = rows[0]?.superseded === true;
-  return { deltaMilli: superseded ? 0 : Number(rows[0]?.delta), superseded };
+  if (superseded) return { deltaMilli: 0, superseded };
+  // ของที่โต๊ะสั่งก่อนนับไม่อยู่บนชั้นแล้ว จึงไม่ใช่ของขาด (ADR D7-01)
+  // ที่สั่งก่อนการนับครั้งก่อน ครั้งนั้นไม่ได้นับรวมอยู่แล้ว
+  const unpaidMilli = await readUnpaidStock(tx, {
+    shopId,
+    productId,
+    after: rows[0]?.counted_at ?? null,
+    until: occurredAt,
+  });
+  return { deltaMilli: Number(rows[0]?.delta) + unpaidMilli, superseded };
 }
 
 /** สาขาของจุดคิดเงินที่ใช้อยู่ มือถือที่ไม่ได้จับคู่ใช้สาขาแรก เพราะยังมีได้สาขาเดียว */

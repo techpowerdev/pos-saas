@@ -92,6 +92,29 @@ export async function readSameItems(
   return rows.map(({ id, ...amounts }) => ({ id, unpaidMilli: unpaidMilli(amounts) }));
 }
 
+/** จำนวนของสินค้าที่ตัดสต๊อก ซึ่งโต๊ะสั่งหลัง `after` แต่ไม่เกิน `until` และยังไม่จ่าย ของออกจากชั้นแล้วแต่ยังไม่ถูกตัด */
+export async function readUnpaidStock(
+  tx: ShopTransaction,
+  {
+    shopId,
+    productId,
+    after,
+    until,
+  }: { shopId: string; productId: string; after: string | null; until: string },
+): Promise<number> {
+  const { rows } = await tx.query<TicketItemAmounts>(
+    `SELECT ${AMOUNTS_SQL}
+     FROM pos.tickets root
+     JOIN pos.tickets t ON t.shop_id = $1 AND (t.id = root.id OR t.merged_into = root.id)
+     JOIN pos.ticket_items i ON i.shop_id = $1 AND i.ticket_id = t.id
+     WHERE root.shop_id = $1 AND root.is_open AND i.ordered_at <= $3
+       AND ($4::timestamptz IS NULL OR i.ordered_at > $4)
+       AND i.line->>'product_id' = $2::uuid::text AND (i.line->>'track_stock')::boolean`,
+    [shopId, productId, until, after],
+  );
+  return rows.reduce((total, amounts) => total + unpaidMilli(amounts), 0);
+}
+
 /**
  * คิดใหม่ว่าบิลหลักยังมีของที่ไม่ได้จ่ายหรือไม่ ต้องเรียกทุกครั้งที่แถวของโต๊ะเปลี่ยน
  * จ่ายครบแล้วการจองหมดไป ถ้าโต๊ะเปิดบิลใหม่ไปแล้ว ของที่มาช้าจะรวมเข้าบิลใหม่
