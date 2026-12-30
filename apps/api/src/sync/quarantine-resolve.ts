@@ -228,6 +228,10 @@ function settle(
       return { status: 'dismissed', item: null, appliedId: null };
     }
     const kept = await readKept(tx, owner.shopId, id);
+    // เรื่องที่เจ้าของรับไว้ต้องบันทึกชื่อคนรับ จึงรอให้เจ้าของกดตรวจ
+    if (owner.staffId === null && kept.acceptedCode !== null) {
+      return { status: 'quarantined', item: null, appliedId: null };
+    }
     const isAccepted = decision.action === 'accept';
     const waived = isAccepted
       ? requireAcceptable(item, decision.errorCode)

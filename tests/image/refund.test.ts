@@ -316,6 +316,24 @@ describe('ใบคืนที่ตรวจไม่ผ่าน', () => {
     expect(await refundsOf(till.shopId)).toMatchObject([{ approved_by: till.staffId }]);
   });
 
+  it('เครื่องส่งใบคืนที่เจ้าของรับแล้วซ้ำ ไม่ทำให้เจ้าของต้องกดรับใหม่', async () => {
+    const { body: cashier } = await till.owner.post('/v1/staff', { name: 'ฝน', pin: '7316' });
+    const bill = sale(till);
+    const refund = refunding(till, bill, [one], { approvedBy: cashier.id });
+    expect(await sendOne(till, refund)).toMatchObject(kept('approval_required'));
+    const waiting = { status: 'quarantined', item: { errorCode: 'missing_reference' } };
+    expect(
+      await resolve(till, refund, { action: 'accept', errorCode: 'approval_required' }),
+    ).toMatchObject(waiting);
+
+    expect(await sendOne(till, refund)).toMatchObject(kept('missing_reference'));
+    expect((await quarantined(till)).items).toMatchObject([waiting.item]);
+    await sendOne(till, bill);
+    // ผ่านเมื่อเจ้าของกดตรวจ ใบคืนจึงมีชื่อเจ้าของเป็นผู้อนุมัติ
+    expect(await resolve(till, refund, { action: 'retry' })).toMatchObject({ status: 'applied' });
+    expect(await refundsOf(till.shopId)).toMatchObject([{ approved_by: till.staffId }]);
+  });
+
   it('วันที่ผิดหรือเลขเกินลำดับงาน เจ้าของรับได้ทีละเรื่อง', async () => {
     const bill = sale(till);
     const refund = refunding(till, bill, [one], { businessDate: '2020-01-01' });
