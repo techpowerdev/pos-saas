@@ -54,9 +54,30 @@ async function saveCounts(current: DeviceDatabase, counts: PreviousQueues): Prom
 /** ส่งจนหมด แล้วจดว่าจบ ฐานที่ไม่มีงานก็ส่งคำขอว่าง เจ้าของจึงรู้ว่าเครื่องนั้นส่งครบ */
 async function handOver(previous: DeviceDatabase): Promise<void> {
   // ถูกถอดอยู่แล้ว คำตอบนี้จึงไม่เกี่ยวกับเครื่องปัจจุบัน
-  await pushAll(previous, async () => {}, 'replaced');
+  await pushAll(previous, { onRevoked: async () => {}, onRestart: () => {} }, 'replaced');
   if ((await countPending(previous)) > 0) return;
   await withLocalErrors(() => previous.writeState('handedOver', true));
+}
+
+/** เซิร์ฟเวอร์ถูกกู้ย้อน ฐานที่เคยส่งครบแล้วจึงต้องถามใหม่ว่างานยังอยู่ไหม */
+async function reopenHandedOver(
+  current: DeviceDatabase,
+  shopId: string,
+  deviceIds: readonly string[],
+): Promise<void> {
+  if (!(await withLocalErrors(() => current.readState('previousRecheck')))) return;
+  for (const deviceId of deviceIds) {
+    await withDatabase(deviceId, (previous) =>
+      withLocalErrors(() =>
+        previous.transaction('rw', previous.state, async () => {
+          if ((await previous.readState('device'))?.shopId !== shopId) return;
+          await previous.state.delete('handedOver');
+        }),
+      ),
+    );
+  }
+  // จดหลังเปิดครบทุกฐาน แอปที่ปิดกลางคันจึงทำใหม่ได้
+  await withLocalErrors(() => current.state.delete('previousRecheck'));
 }
 
 /**
@@ -70,6 +91,10 @@ export async function sendPrevious(current: DeviceDatabase, refused: Set<string>
   );
   const deviceIds = await otherDeviceIds(current);
   let failure: unknown;
+  // ฐานหนึ่งเปิดไม่ได้ ยังต้องส่งของฐานอื่น รอบหน้าลองใหม่
+  await reopenHandedOver(current, shopId, deviceIds).catch((error: unknown) => {
+    failure = error;
+  });
 
   /** นับใหม่ทั้งหมดทุกครั้ง เพราะอีกแท็บอาจส่งไปแล้ว นับหรือจดไม่ได้ก็ยังต้องส่งต่อ */
   const noteCounts = async () => {

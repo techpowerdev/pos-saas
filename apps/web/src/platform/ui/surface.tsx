@@ -59,13 +59,17 @@ type SyncStatusProps = {
   /** เบราว์เซอร์บอกว่าไม่มีเน็ต ถ้าบอกว่ามีก็ยังไม่แน่ว่าใช้ได้ จึงไม่ขึ้นคำว่าออนไลน์ */
   isOffline: boolean;
   waiting: number;
+  /** งานที่เซิร์ฟเวอร์ทำหาย จึงกำลังส่งซ้ำ */
+  resending?: number;
   needsAttention: boolean;
   onClick: () => void;
 };
 
 /** ป้ายสถานะการส่งข้อมูล ต้องอยู่ทุกหน้าหลัก แตะเพื่อดูรายละเอียด */
-export function SyncStatus({ isOffline, waiting, needsAttention, onClick }: SyncStatusProps) {
-  const sent = waiting > 0 ? `รอส่ง ${waiting.toLocaleString('en')} รายการ` : 'ส่งครบแล้ว';
+export function SyncStatus(props: SyncStatusProps) {
+  const { isOffline, waiting, resending = 0, needsAttention, onClick } = props;
+  const label = resending > 0 ? 'ส่งบิลเดิมซ้ำ' : 'รอส่ง';
+  const sent = waiting > 0 ? `${label} ${waiting.toLocaleString('en')} รายการ` : 'ส่งครบแล้ว';
   return (
     <button
       type="button"

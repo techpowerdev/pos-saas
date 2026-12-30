@@ -94,6 +94,11 @@ export function SyncPanel(props: SyncPanelProps) {
         <strong>{waiting > 0 ? `รอส่ง ${count(waiting)} รายการ` : 'ส่งครบแล้ว'}</strong>
         <p className={styles.detail}>ติดต่อระบบล่าสุด {timeFormat.format(status.contactAt)}</p>
       </div>
+      {status.resending > 0 && (
+        <Notice icon="cloud">
+          กำลังส่งบิลเดิมขึ้นระบบอีกครั้ง ไม่ต้องขายซ้ำ เหลือ {count(status.resending)} รายการ
+        </Notice>
+      )}
       {attention.map((name) => (
         <Notice key={name} tone="error">
           {attentionText(name, status)}

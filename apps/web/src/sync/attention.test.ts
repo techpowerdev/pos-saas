@@ -6,6 +6,7 @@ const now = Date.parse('2026-12-24T12:00:00Z');
 const day = 86_400_000;
 const calm: SyncStatus = {
   pending: 3,
+  resending: 0,
   oldestPendingAt: now - day,
   stuck: 0,
   quarantined: 0,

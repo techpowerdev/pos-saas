@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { FakeApi } from './fake-api.ts';
+import { FakeTickets } from './fake-tickets.ts';
 import { Station, startTwo, tickets } from './shared-tables-station.ts';
 
 describe('คำขอหรือคำตอบมาช้า', () => {
@@ -114,6 +116,47 @@ describe('คำขอหรือคำตอบมาช้า', () => {
     await first.send(3);
     await second.card(3, 'มีลูกค้า\\s*22.00').waitFor();
   });
+});
+
+describe('เซิร์ฟเวอร์ถูกกู้ย้อน', () => {
+  it('โต๊ะที่มีลูกค้าไม่หายจากจอ และโต๊ะที่จ่ายแล้วไม่กลับมาให้เก็บเงินซ้ำ', async () => {
+    const [first, second] = await startTwo();
+    await first.order(5, 'โซดา');
+    await second.order(3, 'ปลาเส้น');
+    await second.startPaying(3, '10.00');
+    await second.payCash('10.00');
+    await second.button('กลับไปหน้าโต๊ะ').click();
+    await first.card(3, 'ว่าง').waitFor();
+    await first.move(5, 6);
+    await second.card(6, 'มีลูกค้า\\s*12.00').waitFor();
+
+    const restored = new FakeTickets();
+    for (const { api } of [first, second]) {
+      api.lose([...api.received.keys()]);
+      api.tickets = restored;
+      // ทีละงานและช้า จึงมีช่วงที่เซิร์ฟเวอร์ได้งานสั่งแล้วแต่ยังไม่ได้บิลหรือการย้าย
+      api.refusePush = (operations) =>
+        operations.length > 1 ? FakeApi.refuse(400, 'invalid_request', 'ชุดใหญ่ไป') : null;
+      api.beforePushReply = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        return true;
+      };
+    }
+    const shown = async (station: Station) => {
+      await station.run('void sync.pollTicketsNow();');
+      return (await station.where()).tickets.map(({ table }) => table);
+    };
+    const until = Date.now() + 8000;
+    while (Date.now() < until) {
+      expect(await shown(first)).toContain('6');
+      expect(await shown(second)).not.toContain('3');
+    }
+    expect(restored.left('6')).toEqual(['โซดา 1']);
+    expect(restored.left('3')).toEqual([]);
+    expect(restored.moves).toEqual(['5 ไป 6']);
+    await second.order(6, 'ปลาเส้น');
+    await first.card(6, 'มีลูกค้า\\s*22.00').waitFor();
+  }, 60_000);
 });
 
 describe('เน็ตหลุด', () => {

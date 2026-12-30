@@ -75,3 +75,10 @@ export function countPending(database: DeviceDatabase): Promise<number> {
     }),
   );
 }
+
+/** งานที่ยังต้องส่งซ้ำเพราะเซิร์ฟเวอร์ทำหาย เรียกใน transaction ที่อ่านงานได้ */
+export async function resendLeft(database: DeviceDatabase): Promise<number> {
+  const until = await database.readState('resendUntil');
+  if (until === undefined) return 0;
+  return database.operations.where('pendingSeq').belowOrEqual(until).count();
+}

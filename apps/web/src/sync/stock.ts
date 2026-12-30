@@ -7,11 +7,12 @@ import { type LocalStock, localStock } from './stock-on-hand.ts';
 
 export { type LocalStock, onHandOf, type UnsentStock } from './stock-on-hand.ts';
 
-/** เวลาของยอดที่มี ใช้ดึงเฉพาะที่เปลี่ยน `null` คือยังไม่เคยได้ */
+/** เวลาของยอดที่มี ใช้ดึงเฉพาะที่เปลี่ยน `null` คือต้องขอทั้งหมด */
 export function readStockTime(database: DeviceDatabase): Promise<string | null> {
   return withLocalErrors(() =>
     database.transaction('r', database.state, async () => {
       await database.requireDevice();
+      if (await database.readState('stockRecheck')) return null;
       return (await database.readState('stock'))?.serverTime ?? null;
     }),
   );
@@ -37,6 +38,7 @@ export function applyStock(
       if (current && Date.parse(serverTime) <= Date.parse(current.serverTime)) return;
       const onHand = isFull ? changed : { ...current?.onHand, ...changed };
       await database.writeState('stock', { serverTime, lastSeq, onHand });
+      if (isFull) await database.state.delete('stockRecheck');
     });
   });
 }

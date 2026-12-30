@@ -79,7 +79,9 @@ async function noteFailure(database: DeviceDatabase, error: unknown): Promise<vo
 }
 
 async function applyReply(database: DeviceDatabase, changes: TicketChanges, cursor: TicketCursor) {
-  await applyTicketChanges(database, changes, cursor);
+  if (!(await applyTicketChanges(database, changes, cursor))) {
+    throw new NotFinished('กำลังส่งงานเดิมซ้ำ');
+  }
   await noteAnswer(database);
 }
 
@@ -151,7 +153,8 @@ async function hasTables(database: DeviceDatabase): Promise<boolean> {
 
 async function pollTickets(
   database: DeviceDatabase,
-  noteRevoked: () => Promise<void>,
+  { sendNow, noteRevoked }: Pick<TicketSyncOptions, 'sendNow' | 'noteRevoked'>,
+  hasSent = false,
 ): Promise<void> {
   const cursor = await readTicketCursor(database);
   const { ok, status, result } = await fetchJson('GET', `/v1/tickets?since=${cursor.since}`, {
@@ -162,7 +165,13 @@ async function pollTickets(
     if (code === 'device_revoked') await noteRevoked();
     throw new NotFinished(`tickets ${status}`, { code });
   }
-  await applyReply(database, ticketChangesSchema.parse(result), cursor);
+  const changes = ticketChangesSchema.parse(result);
+  if (changes.rev < cursor.rev && !hasSent) {
+    // เซิร์ฟเวอร์ถูกกู้ย้อน ต้องได้งานเดิมคืนก่อน ไม่งั้นโต๊ะที่ยังมีลูกค้าหายจากจอ
+    if (!(await sendNow())) throw new NotFinished('ส่งงานเดิมซ้ำยังไม่ครบ');
+    return pollTickets(database, { sendNow, noteRevoked }, true);
+  }
+  await applyReply(database, changes, cursor);
 }
 
 let watchers = 0;
@@ -202,7 +211,7 @@ export function startTicketSync(
       if (document.visibilityState === 'hidden') return;
       if ((await readDeviceAccess(database)).revoked || !(await hasTables(database))) return;
       try {
-        await pollTickets(database, noteRevoked);
+        await pollTickets(database, { sendNow, noteRevoked });
       } catch (error) {
         await noteFailure(database, error);
         throw error;
@@ -270,7 +279,17 @@ export async function claimTicket(
   }).catch(() => null);
   const result = reply?.ok ? claimResultSchema.safeParse(reply.result).data : undefined;
   if (!result) return { name: 'unanswered' };
-  await applyReply(database, result.changes, cursor);
+  if (result.changes.rev < cursor.rev) {
+    // เซิร์ฟเวอร์ถูกกู้ย้อน คำตอบนี้ยังไม่รู้รายการที่หาย
+    void pollTicketsNow();
+    return { name: 'unanswered' };
+  }
+  try {
+    await applyReply(database, result.changes, cursor);
+  } catch (error) {
+    if (error instanceof NotFinished) return { name: 'unanswered' };
+    throw error;
+  }
   if (result.isClaimed) return { name: 'claimed' };
   const { claim, isOpen } = await readClaim(database, ticketId);
   if (claim) return { name: 'held' };

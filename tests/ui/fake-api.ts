@@ -20,6 +20,7 @@ import {
   otpRequestSchema,
   type PullResponse,
   type PushedOperation,
+  type PushRequest,
   type PushResponse,
   phoneEnd,
   productImportSchema,
@@ -81,6 +82,10 @@ export class FakeApi {
   readonly syncCalls: string[] = [];
   /** งานที่บันทึกแล้ว รหัสละหนึ่งงานเหมือนเซิร์ฟเวอร์จริง */
   readonly received = new Map<string, PushedOperation>();
+  /** เครื่องที่ส่งแต่ละงาน */
+  private readonly senders = new Map<string, string>();
+  /** `false` คือเซิร์ฟเวอร์รุ่นก่อน A11 ซึ่งไม่ดูว่างานหาย */
+  findsLost = true;
   /** จำนวนงานในแต่ละคำขอที่มาถึง */
   readonly pushSizes: number[] = [];
   /** งานที่ยังไม่จบ ใหม่สุดก่อน เซิร์ฟเวอร์ตัวจริงทดสอบใน tests/image/quarantine.test.ts */
@@ -242,10 +247,17 @@ export class FakeApi {
       this.pushedDevices.push(body.deviceId);
       const refused = this.refusePush(body.operations);
       if (refused) return reply(refused);
+      const missing = this.missingFrom(body);
+      if (missing) {
+        if (!(await this.beforePushReply())) return route.abort('internetdisconnected');
+        const lastRev = this.shopData?.to ?? 0;
+        return reply({ json: { results: [], missing, serverTime: this.now(), lastRev } });
+      }
       const results = body.operations.map((operation): PushResponse['results'][number] => {
         const isDuplicate = this.received.has(operation.opId);
         if (!isDuplicate) {
           this.receive(operation);
+          this.senders.set(operation.opId, body.deviceId);
           if (device.status === 'active' && !isPrevious) {
             this.tickets.receive(operation, this.station(device.deviceId));
           }
@@ -276,6 +288,7 @@ export class FakeApi {
     }
     if (!this.shopData) return reply(FakeApi.refuse(500, 'internal', 'ระบบขัดข้อง'));
     const from = Number(query.get('from'));
+    if (from > this.shopData.to) return reply(FakeApi.refuse(409, 'cursor_ahead', 'เลขใหม่กว่า'));
     const { shopId, deviceId } = device;
     const changed = <Row extends { rev: number }>(rows: Row[]) =>
       rows.filter(({ rev }) => from === 0 || rev > from);
@@ -448,6 +461,26 @@ export class FakeApi {
     this.quarantine = this.quarantine.filter((other) => other !== row);
     const status = body.action === 'dismiss' ? 'dismissed' : 'applied';
     return { json: { status, item: null, released: 0 } satisfies QuarantineResult };
+  }
+
+  /** ฐานข้อมูลถูกกู้ย้อน งานเหล่านี้จึงหายไปจากเซิร์ฟเวอร์ */
+  lose(opIds: Iterable<string>): void {
+    for (const opId of opIds) this.received.delete(opId);
+    this.lastSeq = Math.max(0, ...[...this.received.values()].map(({ seq }) => seq));
+  }
+
+  /** ช่วงลำดับที่ไม่มี แบบเดียวกับ `findLostOperations` ของเซิร์ฟเวอร์ */
+  private missingFrom({ deviceId, lastSavedOpId }: PushRequest): PushResponse['missing'] {
+    if (!this.findsLost || !lastSavedOpId || this.received.has(lastSavedOpId)) return undefined;
+    const known = [...this.received.values()]
+      .filter(({ opId }) => this.senders.get(opId) === deviceId)
+      .map(({ seq }) => seq)
+      .sort((a, b) => a - b);
+    const gaps = known.flatMap((seq, index) => {
+      const from = (known[index - 1] ?? 0) + 1;
+      return seq > from ? { from, to: seq - 1 } : [];
+    });
+    return [...gaps, { from: (known.at(-1) ?? 0) + 1, to: null }];
   }
 
   private receive(operation: PushedOperation): void {

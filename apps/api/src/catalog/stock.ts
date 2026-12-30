@@ -175,7 +175,7 @@ async function readSent(
   tx: ShopTransaction,
   { id, kind, productId, qtyMilli }: CreateStockMovement,
 ): Promise<{ superseded: boolean } | null> {
-  // นับได้เท่าเดิมไม่มีรายการสต๊อก จึงดูจากประวัติ ซึ่งเขียนทุกครั้ง
+  // การนับก่อน migration 0021 ที่ได้เท่าเดิมไม่มีรายการสต๊อก จึงดูจากประวัติ ซึ่งเขียนทุกครั้ง
   const { rows } = await tx.query<{ same: boolean; superseded: boolean }>(
     `SELECT action = $2 AND after->>'product_id' = $3::uuid::text
          AND (after->>'qty_milli')::bigint = $4 AS same,
