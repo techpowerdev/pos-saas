@@ -54,7 +54,11 @@ export async function requireUnpaidItems(
   }
   // หลังรู้ว่าบิลนี้ใช้ทุกรายการของตัวเองไปเท่าไรแล้ว จะได้ไม่นับชิ้นเดียวสองครั้ง
   for (const excess of excesses) await settleSameItems(tx, shopId, excess, settled);
-  return { items: [...settled].map(([itemId, qtyMilli]) => ({ itemId, qtyMilli })), rev };
+  const claims = new Map(items.map((item) => [item.itemId.toLowerCase(), item]));
+  return {
+    items: [...settled].map(([itemId, qtyMilli]) => ({ ...claims.get(itemId), itemId, qtyMilli })),
+    rev,
+  };
 }
 
 /** เพิ่มส่วนที่เกินลงใน `settled` ของชิ้นที่เหมือนกัน */

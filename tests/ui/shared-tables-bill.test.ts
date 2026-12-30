@@ -32,10 +32,12 @@ describe('แยกบิล', () => {
     expect(bills.map(({ totalSatang }) => totalSatang)).toEqual([2200, 2400, 1350]);
     expect(new Set(bills.map(({ document }) => document.docNo)).size).toBe(3);
     const paid = bills.flatMap(({ ticketItems = [] }) => ticketItems);
-    for (const { id, qtyMilli } of tickets.items.values()) {
+    for (const { id, qtyMilli, line, orderedAt } of tickets.items.values()) {
       const rows = paid.filter(({ itemId }) => itemId === id);
       expect(sumOf(rows.map((row) => row.qtyMilli))).toBe(qtyMilli);
       expect(rows.every(({ orderedMilli }) => orderedMilli === qtyMilli)).toBe(true);
+      expect(rows.every(({ productId }) => productId === line.productId)).toBe(true);
+      expect(rows.every((row) => row.orderedAt === orderedAt)).toBe(true);
     }
     expect(tickets.left('5')).toEqual([]);
     // เซิร์ฟเวอร์ตัดสต๊อกตามแถวของบิล

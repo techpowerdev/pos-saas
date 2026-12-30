@@ -6,7 +6,7 @@ import { reportOvercharges } from './ticket-overcharge.ts';
 
 /**
  * สั่งหนึ่งรอบเข้าโต๊ะ ถ้าอีกเครื่องเปิดโต๊ะนี้ไว้แล้ว รายการรวมเข้าบิลเดียวกัน
- * ไม่กักเพราะนาฬิกาเครื่องผิด เวลาใช้แสดงอย่างเดียว แต่ถ้าเครื่องอื่นไม่เห็นรายการ ร้านจะเก็บเงินขาด
+ * ไม่กักเพราะนาฬิกาเครื่องผิด เวลาใช้แสดงและตัดสต๊อก (ADR D7-01) แต่ถ้าเครื่องอื่นไม่เห็นรายการ ร้านจะเก็บเงินขาด
  */
 export const orderToTicket = defineHandler(ticketOrderSchema, async (tx, sender, operation) => {
   const { shopId } = sender;

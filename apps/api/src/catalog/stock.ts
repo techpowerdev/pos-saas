@@ -6,11 +6,13 @@ import {
   type StockResult,
   stockDelta,
   stockHistorySchema,
+  type TicketItemAmounts,
+  unpaidMilli,
 } from '@pos/core';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { audit, memberOf, ownerOf, parse } from '../account/index.ts';
 import { AppError, type Database, type ShopTransaction } from '../platform/index.ts';
-import { readUnpaidStock } from '../restaurant/index.ts';
+import { unpaidStockSql } from '../restaurant/index.ts';
 import { idParams } from './edit.ts';
 
 const HISTORY_ROWS = 20;
@@ -131,33 +133,32 @@ async function countChange(
   const { rows } = await tx.query<{
     delta: string;
     superseded: boolean;
-    counted_at: string | null;
+    unpaid: TicketItemAmounts[];
   }>(
-    `SELECT $3::bigint
+    `SELECT $4::bigint
        - coalesce((SELECT on_hand_milli FROM pos.stock_balances
-                   WHERE branch_id = $1 AND product_id = $2), 0)
+                   WHERE branch_id = $3 AND product_id = $2), 0)
        + coalesce((SELECT sum(delta_milli) FROM pos.stock_movements
-                   WHERE branch_id = $1 AND product_id = $2
-                     AND least(occurred_at, received_at) > least($4::timestamptz, now())), 0) AS delta,
+                   WHERE branch_id = $3 AND product_id = $2
+                     AND least(occurred_at, received_at) > least($5::timestamptz, now())), 0) AS delta,
        EXISTS (SELECT 1 FROM pos.audit_logs
                WHERE action = 'stock.count'
-                 AND least(occurred_at, received_at) > least($4::timestamptz, now())
+                 AND least(occurred_at, received_at) > least($5::timestamptz, now())
                  AND after->>'product_id' = $2::uuid::text) AS superseded,
-       (SELECT counted_at::text FROM pos.stock_balances
-        WHERE branch_id = $1 AND product_id = $2) AS counted_at`,
-    [branchId, productId, qtyMilli, occurredAt],
+       ${unpaidStockSql(
+         `coalesce((SELECT counted_at FROM pos.stock_balances
+                    WHERE branch_id = $3 AND product_id = $2), '-infinity')`,
+         '$5',
+       )} AS unpaid`,
+    [shopId, productId, branchId, qtyMilli, occurredAt],
   );
-  const superseded = rows[0]?.superseded === true;
-  if (superseded) return { deltaMilli: 0, superseded };
+  const [row] = rows;
+  if (!row) throw new Error('อ่านยอดก่อนนับไม่ได้');
+  if (row.superseded) return { deltaMilli: 0, superseded: true };
   // ของที่โต๊ะสั่งก่อนนับไม่อยู่บนชั้นแล้ว จึงไม่ใช่ของขาด (ADR D7-01)
   // ที่สั่งก่อนการนับครั้งก่อน ครั้งนั้นไม่ได้นับรวมอยู่แล้ว
-  const unpaidMilli = await readUnpaidStock(tx, {
-    shopId,
-    productId,
-    after: rows[0]?.counted_at ?? null,
-    until: occurredAt,
-  });
-  return { deltaMilli: Number(rows[0]?.delta) + unpaidMilli, superseded };
+  const unpaid = row.unpaid.reduce((total, amounts) => total + unpaidMilli(amounts), 0);
+  return { deltaMilli: Number(row.delta) + unpaid, superseded: false };
 }
 
 /** สาขาของจุดคิดเงินที่ใช้อยู่ มือถือที่ไม่ได้จับคู่ใช้สาขาแรก เพราะยังมีได้สาขาเดียว */

@@ -87,9 +87,11 @@ export function closeBill(database: DeviceDatabase, checkout: Checkout): Promise
       const itemIds = table?.items.map(({ itemId }) => itemId) ?? [];
       const ordered = await database.ticketItems.bulkGet(itemIds);
       const ticketItems = table?.items.map((item, index) => {
-        const orderedMilli = ordered[index]?.line.qtyMilli;
-        // งานสั่งอาจถูกกักหรือถึงทีหลัง เซิร์ฟเวอร์จึงต้องรู้ว่ายังเหลือเท่าไร
-        return { ...item, ...(orderedMilli !== undefined && { orderedMilli }) };
+        const row = ordered[index];
+        if (!row) return item;
+        const { line, orderedAt } = row;
+        // งานสั่งอาจถูกกักหรือถึงทีหลัง เซิร์ฟเวอร์จึงต้องรู้ว่ายังเหลือเท่าไร และของออกจากชั้นเมื่อไร
+        return { ...item, orderedMilli: line.qtyMilli, productId: line.productId, orderedAt };
       });
       const shift = await database.readState('shift');
       if (!shift) throw new LocalError('no_shift');

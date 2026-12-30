@@ -1,9 +1,9 @@
-import { toJsonNames } from '@pos/core';
+import { type OrderCreate, toJsonNames } from '@pos/core';
 import type { ShopTransaction } from '../platform/index.ts';
 import type { Sender } from './handler.ts';
 
 type SoldOrder = { orderId: string; branchId: string };
-type PaidItem = { itemId: string; qtyMilli: number };
+type PaidItem = NonNullable<OrderCreate['ticketItems']>[number];
 
 /** ตัดสต๊อกของบิลหน้าร้าน ณ เวลาขาย หนึ่งรายการต่อแถวในบิล */
 export async function cutStock(
@@ -27,7 +27,8 @@ export async function cutStock(
 
 /**
  * ตัดสต๊อกของบิลโต๊ะ ณ เวลาที่สั่ง เพราะของออกจากชั้นตั้งแต่ตอนนั้น การนับก่อนจ่ายจึงไม่ถูกหักซ้ำ (ADR D7-01)
- * จำนวนมาจากบิลเสมอ รายการบอกแค่เวลา ส่วนที่ไม่รู้เวลาสั่งหรือเวลาเป็นไปไม่ได้ใช้เวลาขาย
+ * จำนวนมาจากบิลเสมอ รายการบอกแค่เวลา งานสั่งที่ยังมาไม่ถึงใช้เวลาที่บิลบอก
+ * ส่วนที่ไม่รู้เวลาสั่งหรือเวลาเป็นไปไม่ได้ใช้เวลาขาย
  * หนึ่งรายการต่อสินค้าต่อเวลาสั่ง `source_line` จึงเป็นลำดับ ไม่ใช่แถวในบิล
  */
 export async function cutTableStock(
@@ -46,13 +47,17 @@ export async function cutTableStock(
        GROUP BY i.product_id, o.staff_id, o.sold_at, s.created_at
      ), paid AS (
        SELECT s.product_id, s.qty AS sold_qty, p.qty_milli AS qty,
-              CASE WHEN t.ordered_at BETWEEN s.earliest AND s.sold_at
-                THEN t.ordered_at ELSE s.sold_at END AS at,
-              sum(p.qty_milli) OVER (PARTITION BY s.product_id ORDER BY t.ordered_at, t.id) AS upto
-       FROM jsonb_to_recordset($4) AS p (item_id uuid, qty_milli bigint)
-       JOIN pos.ticket_items t ON t.shop_id = $1 AND t.id = p.item_id
-       JOIN sold s ON s.product_id = (t.line->>'product_id')::uuid
-       WHERE (t.line->>'track_stock')::boolean
+              CASE WHEN p.ordered_at BETWEEN s.earliest AND s.sold_at
+                THEN p.ordered_at ELSE s.sold_at END AS at,
+              sum(p.qty_milli) OVER (PARTITION BY s.product_id ORDER BY p.ordered_at, p.item_id) AS upto
+       FROM (
+         SELECT i.item_id, i.qty_milli, coalesce(t.ordered_at, i.ordered_at) AS ordered_at,
+                coalesce((t.line->>'product_id')::uuid, i.product_id) AS product_id
+         FROM jsonb_to_recordset($4)
+           AS i (item_id uuid, qty_milli bigint, product_id uuid, ordered_at timestamptz)
+         LEFT JOIN pos.ticket_items t ON t.shop_id = $1 AND t.id = i.item_id
+         WHERE coalesce((t.line->>'track_stock')::boolean, true)
+       ) AS p JOIN sold s USING (product_id)
      ), timed AS (
        -- ไม่เกินจำนวนในบิล
        SELECT product_id, at, least(upto, sold_qty) - least(upto - qty, sold_qty) AS qty FROM paid

@@ -1160,6 +1160,36 @@ describe('นับสต๊อกตอนโต๊ะยังไม่จ่�
     expect(await onHand(first)).toBe(10_000);
   });
 
+  it('บิลที่มาก่อนงานสั่งใช้เวลาสั่งที่บิลบอก ส่วนงานสั่งที่มาทีหลังไม่ตัดซ้ำ', async () => {
+    const { first, second, table } = await openStocked();
+    const water = item(2000);
+    const orderedAt = minutesAgo(30);
+    const late = order(second, table, [water], { at: orderedAt });
+    await expectApplied(first, adjust(first, 'count', 10_000, minutesAgo(20)));
+    const claimed = { itemId: water.id, qtyMilli: 2000, orderedMilli: 2000 };
+    const ticketItems = [{ ...claimed, productId: first.productId, orderedAt }];
+    const paid = bill(first, table, [water], { ticketItems });
+    await expectApplied(first, paid);
+    await expectApplied(second, late);
+    expect(await cuts(paid.entityId)).toEqual([[-2000, orderedAt, 2000]]);
+    expect(await onHand(first)).toBe(10_000);
+  });
+
+  it('จ่ายพร้อมกับที่กำลังนับ ประวัติไม่บอกว่าขาด', async () => {
+    const { first, second, table } = await openStocked();
+    for (let round = 0; round < 25; round += 1) {
+      const water = item(1000);
+      const at = now();
+      await expectApplied(first, order(first, table, [water], { at }));
+      // ของก่อนรอบนี้ถูกนับเป็น 12 ใหม่ทุกครั้ง
+      const paid = bill(first, table, [water]);
+      const count = adjust(second, 'count', 11_000, now());
+      await Promise.all([expectApplied(first, paid), expectApplied(second, count)]);
+      expect(await difference(first), `รอบ ${round}`).toBe(0);
+      await expectApplied(second, adjust(second, 'count', 12_000, now()));
+    }
+  });
+
   it('สินค้าที่ไม่ตัดสต๊อกไม่มีรายการ', async () => {
     const { first, table } = await openStocked();
     const free = item();
