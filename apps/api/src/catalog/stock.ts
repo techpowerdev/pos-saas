@@ -60,13 +60,14 @@ export async function recordStockMove(
     kind === 'count'
       ? await countChange(tx, { shopId, branchId, productId, qtyMilli, occurredAt })
       : { deltaMilli: stockDelta(move) ?? 0 };
-  // ฐานข้อมูลไม่รับรายการที่เป็น 0
-  if (change.deltaMilli !== 0) {
+  const countedMilli = kind === 'count' ? qtyMilli : null;
+  // ฐานข้อมูลไม่รับรายการที่เป็น 0 เว้นแต่การนับ ซึ่งเป็นจุดตั้งต้นของยอดแม้ได้เท่าเดิม
+  if (change.deltaMilli !== 0 || countedMilli !== null) {
     await tx.query(
       `INSERT INTO pos.stock_movements
          (shop_id, id, branch_id, product_id, delta_milli, reason, source_id, unit_cost_satang,
-          note, staff_id, occurred_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $2, $7, $8, $9, $10)`,
+          note, staff_id, occurred_at, counted_milli)
+       VALUES ($1, $2, $3, $4, $5, $6, $2, $7, $8, $9, $10, $11)`,
       [
         shopId,
         id,
@@ -78,6 +79,7 @@ export async function recordStockMove(
         kind === 'count' ? 'นับใหม่' : null,
         staffId,
         occurredAt,
+        countedMilli,
       ],
     );
   }
@@ -112,8 +114,8 @@ type Count = {
 };
 
 /**
- * ส่วนต่างจากยอด ณ เวลาที่นับ (ADR D1-02)
- * ถ้ามีการนับที่ใหม่กว่าแล้ว ยอดหลังการนับนั้นถูกอยู่ก่อน ครั้งนี้จึงไม่เปลี่ยนยอด
+ * ส่วนต่างจากยอดที่ระบบรู้ ณ เวลาที่นับ ใช้บอกในประวัติ ส่วนยอดคงเหลือฐานข้อมูลคิดจากจำนวนที่นับ (ADR D6-01)
+ * ถ้ามีการนับที่ใหม่กว่าแล้ว ครั้งนี้ไม่เปลี่ยนยอด
  * เวลาที่ล้ำหน้าเวลาที่เซิร์ฟเวอร์ได้รับมาจากนาฬิกาที่ผิด จึงใช้เวลาที่ได้รับแทนทุกที่
  */
 async function countChange(
@@ -219,8 +221,8 @@ export function registerStock(app: FastifyInstance, database: Database): void {
         const branchId = await readBranchId(tx, request);
         const product = await tx.query('SELECT 1 FROM pos.products WHERE id = $1', [id]);
         if (!product.rowCount) throw productNotFound();
-        const { rows } = await tx.query<{ delta: string; at: Date }>(
-          `SELECT m.id, m.reason, m.delta_milli AS delta, s.name AS "staffName",
+        const { rows } = await tx.query<{ delta: string; counted: string | null; at: Date }>(
+          `SELECT m.id, m.reason, m.delta_milli AS delta, m.counted_milli AS counted, s.name AS "staffName",
                   m.occurred_at AS at
            FROM pos.stock_movements m LEFT JOIN pos.staff s ON s.id = m.staff_id
            WHERE m.product_id = $1 AND m.branch_id = $2
@@ -229,9 +231,10 @@ export function registerStock(app: FastifyInstance, database: Database): void {
         );
         return stockHistorySchema.parse({
           onHandMilli: await readOnHand(tx, branchId, id),
-          movements: rows.map(({ delta, at, ...row }) => ({
+          movements: rows.map(({ delta, counted, at, ...row }) => ({
             ...row,
             deltaMilli: Number(delta),
+            countedMilli: counted === null ? null : Number(counted),
             occurredAt: at.toISOString(),
           })),
         });

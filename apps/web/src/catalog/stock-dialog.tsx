@@ -138,12 +138,7 @@ export function StockDialog(props: StockDialogProps) {
             setInvalid(undefined);
           }}
         />
-        {kind === 'count' && (
-          <p className={styles.hint}>
-            นับตอนที่ทุกเครื่องต่อเน็ตและส่งบิลครบแล้ว ยอดจึงตรง
-            {needsOwner && ' เรื่องนี้ต้องให้เจ้าของใส่ PIN'}
-          </p>
-        )}
+        {needsOwner && <p className={styles.hint}>เรื่องนี้ต้องให้เจ้าของใส่ PIN</p>}
         {error && (
           <Notice tone="error">
             {error}

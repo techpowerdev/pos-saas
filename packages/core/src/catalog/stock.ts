@@ -55,6 +55,8 @@ export const stockHistorySchema = onHandSchema.extend({
       /** แอปรุ่นเก่าอาจเจอเหตุผลใหม่ */
       reason: z.string(),
       deltaMilli: z.int(),
+      /** จำนวนที่นับได้ ไม่มีเมื่อไม่ใช่การนับ นับไว้ก่อนมีช่องนี้ หรือเซิร์ฟเวอร์เป็นรุ่นเก่า */
+      countedMilli: z.int().nullable().optional(),
       staffName: z.string().nullable(),
       occurredAt: time,
     }),

@@ -37,7 +37,7 @@ it('image จริงสร้างฐานจากศูนย์ได้ 
   const run = () =>
     compose('run', '--rm', '-T', '-e', `MIGRATION_DATABASE_URL=${inside}`, 'migrate');
   expect(await run()).toBe(
-    'รันแล้ว: 0001-initial.sql, 0002-account-access.sql, 0003-sync-conflicts.sql, 0004-default-modifier.sql, 0005-quarantine-review.sql, 0006-stock-reasons.sql, 0007-membership.sql, 0008-cash-note.sql, 0009-document-shop-name.sql, 0010-legal-acceptance.sql, 0011-phone-change.sql, 0013-owner-recovery.sql, 0015-dining-tables.sql, 0016-previous-device.sql, 0017-shared-tickets.sql, 0018-move-tickets.sql, 0019-received-bytes.sql, 0020-restores.sql',
+    'รันแล้ว: 0001-initial.sql, 0002-account-access.sql, 0003-sync-conflicts.sql, 0004-default-modifier.sql, 0005-quarantine-review.sql, 0006-stock-reasons.sql, 0007-membership.sql, 0008-cash-note.sql, 0009-document-shop-name.sql, 0010-legal-acceptance.sql, 0011-phone-change.sql, 0013-owner-recovery.sql, 0015-dining-tables.sql, 0016-previous-device.sql, 0017-shared-tickets.sql, 0018-move-tickets.sql, 0019-received-bytes.sql, 0020-restores.sql, 0021-stock-count.sql',
   );
   expect(await run()).toBe('ไม่มี migration ใหม่');
 });
@@ -126,6 +126,68 @@ it('0009 เติมชื่อร้านให้เอกสารเก�
     expect(await names()).toEqual([named(cafe)]);
     await app.withShop(idOf(grocery, 'shop'), (tx) => seedShop(tx, grocery));
     expect(await names()).toEqual([named(cafe), named(grocery)]);
+  } finally {
+    await app.close();
+  }
+});
+
+it('0021 จดเวลานับเดิมโดยยอดไม่เปลี่ยน และ API รุ่นก่อนยังนับต่อได้', async () => {
+  const source = new URL('../../apps/api/migrations/', import.meta.url);
+  const file = '0021-stock-count.sql';
+  const files = (await readdir(source)).filter((name) => name < file);
+  for (const name of files) await cp(new URL(name, source), join(directory, name));
+  await migrate(url, directory);
+  const app = createDatabase(databaseUrl('pos_app', database), () => {});
+  const shopId = idOf(cafe, 'shop');
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 25, 5, minute)).toISOString();
+  /** เหมือนที่ API รุ่นก่อนเขียน */
+  const add = (reason: string, delta: number, minute: number) =>
+    app.withShop(shopId, (tx) =>
+      tx.query(
+        `INSERT INTO pos.stock_movements
+           (shop_id, id, branch_id, product_id, delta_milli, reason, source_id, note, staff_id, occurred_at)
+         SELECT $1, i, $2, $3, $4, $5, i, 'สมมติ', $6, $7 FROM gen_random_uuid() AS i`,
+        [
+          shopId,
+          idOf(cafe, 'branch'),
+          idOf(cafe, 'product'),
+          delta,
+          reason,
+          idOf(cafe, 'owner'),
+          at(minute),
+        ],
+      ),
+    );
+  const onHand = async () => {
+    const [row] = await queryAs<{ qty: number }>(
+      'pos',
+      database,
+      `SELECT on_hand_milli::int AS qty FROM pos.stock_balances WHERE shop_id = $1 AND product_id = $2`,
+      [shopId, idOf(cafe, 'product')],
+    );
+    return row?.qty;
+  };
+  try {
+    await app.withShop(shopId, (tx) => seedShop(tx, cafe));
+    await add('count', -3000, 10);
+    await app.withShop(shopId, (tx) =>
+      tx.query(
+        `INSERT INTO pos.audit_logs (shop_id, id, action, entity, after, occurred_at)
+         VALUES ($1, gen_random_uuid(), 'stock.count', 'stock_movement', $2, $3)`,
+        [shopId, JSON.stringify({ product_id: idOf(cafe, 'product') }), at(10)],
+      ),
+    );
+    const before = await onHand();
+    await cp(new URL(file, source), join(directory, file));
+    expect(await migrate(url, directory)).toEqual([file]);
+    expect(await onHand()).toBe(before);
+
+    await add('sale', -1000, 5);
+    expect(await onHand()).toBe(before);
+    await add('sale', -1000, 15);
+    await add('count', 2000, 20);
+    expect(await onHand()).toBe((before ?? 0) + 1000);
+    await expect(add('sale', 0, 25)).rejects.toThrow('delta_milli');
   } finally {
     await app.close();
   }

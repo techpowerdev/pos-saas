@@ -355,6 +355,37 @@ describe('ตรวจอีกครั้ง', () => {
     ]);
   });
 
+  it('บิลที่ขายก่อนนับสต๊อกแล้วผ่านทีหลัง ไม่เปลี่ยนยอดที่นับ บิลหลังนับยังตัด', async () => {
+    const till = await openTill();
+    const shiftId = randomUUID();
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const shift = shiftOpen({ ...till, shiftId });
+    shift.payload = { ...(shift.payload as object), openedAt: minutesAgo(30) };
+    const count: Send = {
+      opId: randomUUID(),
+      seq: till.nextSeq(),
+      type: 'stock.move',
+      entityId: randomUUID(),
+      occurredAt: minutesAgo(10),
+      payload: {
+        kind: 'count',
+        productId: till.productId,
+        qtyMilli: 50_000,
+        staffId: till.staffId,
+        approvedBy: till.staffId,
+      },
+    };
+    const bills = [20, 5].map((minutes) => sale(till, { shiftId, soldAt: minutesAgo(minutes) }));
+    await send(till, [...bills, count, shift]);
+    expect((await list(till)).items).toEqual([]);
+    const sold = bills[1]?.payload.lines.reduce((total, { qtyMilli }) => total + qtyMilli, 0) ?? 0;
+    expect(
+      await admin('SELECT on_hand_milli::int AS qty FROM pos.stock_balances WHERE shop_id = $1', [
+        till.shopId,
+      ]),
+    ).toEqual([{ qty: 50_000 - sold }]);
+  });
+
   it('งานเก่าที่ไม่มีวันผ่านจำนวนมาก ไม่บังบิลในกะที่เพิ่งรับ', async () => {
     const till = await openTill();
     const lost = orphanSale(till);
