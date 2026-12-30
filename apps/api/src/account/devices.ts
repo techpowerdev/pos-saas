@@ -415,9 +415,10 @@ async function addDocSeries(
 ): Promise<void> {
   const { rows } = await tx.query<{ code: string; installation: number; restores: number }>(
     `SELECT r.code, (SELECT count(*)::int FROM pos.devices WHERE register_id = r.id) AS installation,
-       (SELECT count(*)::int FROM ref.restores
-        WHERE recorded_at >= (SELECT created_at FROM pos.shops WHERE id = r.shop_id)) AS restores
-     FROM pos.registers r WHERE r.id = $1`,
+       (SELECT coalesce(max(restore_no), 0)
+          - coalesce(max(restore_no) FILTER (WHERE recorded_at < s.created_at), 0)
+        FROM ref.restores) AS restores
+     FROM pos.registers r JOIN pos.shops s ON s.id = r.shop_id WHERE r.id = $1`,
     [registerId],
   );
   const register = rows[0];

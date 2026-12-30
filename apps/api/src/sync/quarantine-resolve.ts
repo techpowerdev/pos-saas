@@ -106,27 +106,32 @@ async function releaseWaiting(
 /**
  * ตรวจงานที่รอสิ่งที่เพิ่งรับจากเครื่อง โดยเจ้าของไม่ต้องกด เช่น ใบคืนที่มาถึงก่อนบิลของอีกเครื่อง (spec A11)
  * งานที่ผ่านแล้วอาจมีงานอื่นรออยู่อีก จึงตรวจต่อเป็นทอด ๆ
+ * `waitingOpIds` คืองานที่เพิ่งกัก ต้องตรวจซ้ำหลังบันทึก เพราะสิ่งที่รออาจถูกบันทึกพร้อมกันพอดีจนต่างฝ่ายต่างไม่เห็นกัน
  * งานที่เจ้าของเคยรับเรื่องไว้ต้องมีชื่อคนรับ จึงรอให้เจ้าของกดเหมือนเดิม
  */
 export async function releaseAfterPush(
   context: Omit<ReviewContext, 'owner'> & { shopId: string },
   appliedIds: readonly string[],
+  waitingOpIds: readonly string[],
 ): Promise<void> {
   const { shopId, ...rest } = context;
   const review: ReviewContext = { ...rest, owner: { shopId, staffId: null } };
   const deadline = Date.now() + TIME_LIMIT_MS;
-  let ids = appliedIds;
-  while (ids.length > 0) {
-    const waiting = (await findWaiting(review, ids)).filter(
-      (item) => item.is_related && item.accepted_code === null,
-    );
+  const recheckAll = async (opIds: readonly string[]) => {
     const released: string[] = [];
-    for (const { op_id: id } of waiting) {
-      if (Date.now() > deadline) return;
+    for (const id of opIds) {
+      if (Date.now() > deadline) break;
       const result = await settleIfOpen(review, id, { action: 'retry', isAutomatic: true });
       if (result?.appliedId) released.push(result.appliedId);
     }
-    ids = released;
+    return released;
+  };
+  let ids = [...appliedIds, ...(await recheckAll(waitingOpIds))];
+  while (ids.length > 0 && Date.now() <= deadline) {
+    const waiting = (await findWaiting(review, ids)).filter(
+      (item) => item.is_related && item.accepted_code === null,
+    );
+    ids = await recheckAll(waiting.map((item) => item.op_id));
   }
 }
 

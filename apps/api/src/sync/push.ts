@@ -42,11 +42,13 @@ export async function push(
   }
   const results: OperationResult[] = [];
   const appliedIds: string[] = [];
+  const waitingOpIds: string[] = [];
   for (const operation of operations) {
     try {
       const result = await receiveOperation(database, sender, operation, onInternalError);
       results.push(result);
       if (result.status === 'applied') appliedIds.push(operation.entityId);
+      if (result.errorCode === 'missing_reference') waitingOpIds.push(operation.opId);
     } catch (error) {
       if (results.length === 0) throw error;
       onInterrupted(error);
@@ -54,7 +56,8 @@ export async function push(
     }
   }
   try {
-    await releaseAfterPush({ database, shopId: sender.shopId, onInternalError }, appliedIds);
+    const context = { database, shopId: sender.shopId, onInternalError };
+    await releaseAfterPush(context, appliedIds, waitingOpIds);
   } catch (error) {
     if (!isShopBusy(error)) onReleaseFailed(error);
   }

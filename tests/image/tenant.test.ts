@@ -74,7 +74,7 @@ beforeAll(async () => {
   await billing.end();
 
   const url = (database: string) => databaseUrl('pos_owner', database).replace(/:\d+\//, ':5432/');
-  const script = (name: string, database: string) =>
+  const script = (name: string, database: string, ...args: string[]) =>
     compose(
       'exec',
       '-T',
@@ -83,10 +83,11 @@ beforeAll(async () => {
       'db',
       `/scripts/${name}.sh`,
       '/tmp/tenant.dump',
+      ...args,
     );
   await queryAs('pos', 'postgres', 'CREATE DATABASE tenant_restored OWNER pos_owner');
   await script('backup', 'pos');
-  await script('restore', 'tenant_restored');
+  await script('restore', 'tenant_restored', '1');
 });
 
 afterAll(() => Promise.all(openDatabases.map((database) => database.close())));

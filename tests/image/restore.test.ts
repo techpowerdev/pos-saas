@@ -17,7 +17,7 @@ import {
 } from '../../apps/api/src/platform/index.ts';
 import { type Client, createHelpers, startApp } from './account-client.ts';
 import { compose } from './compose.ts';
-import { databaseUrl, queryAs } from './database.ts';
+import { connect, databaseUrl, queryAs } from './database.ts';
 import { closing, moving, ready, refunding, wholeBill } from './shift-operations.ts';
 import {
   addProduct,
@@ -57,10 +57,10 @@ const restored = <Row extends object>(sql: string, values: unknown[] = []) =>
   queryAs<Row & Record<string, unknown>>('pos', RESTORED, sql, values);
 
 /** กู้ลงฐานใหม่ แล้วให้ทุกคำขอหลังจากนี้ไปที่ฐานนั้น */
-async function restore(): Promise<void> {
+async function restore(restoreNo: string): Promise<void> {
   await queryAs('pos', 'postgres', `DROP DATABASE IF EXISTS ${RESTORED} WITH (FORCE)`);
   await queryAs('pos', 'postgres', `CREATE DATABASE ${RESTORED} OWNER pos_owner`);
-  await script('restore', RESTORED, DUMP);
+  await script('restore', RESTORED, DUMP, restoreNo);
   const databases = {
     database: createDatabase(databaseUrl('pos_app', RESTORED), () => {}),
     auth: createAuthDatabase(databaseUrl('pos_auth', RESTORED), () => {}),
@@ -222,7 +222,7 @@ describe('กู้ฐานข้อมูลย้อนหลังหลั�
     );
     paired = { ...late, prefix: series?.prefix };
 
-    await restore();
+    await restore('1');
   });
 
   it('สคริปต์กู้บันทึกเวลาที่สำรองเอง', async () => {
@@ -344,6 +344,23 @@ describe('กู้ฐานข้อมูลย้อนหลังหลั�
     expect(results).toMatchObject([{ status: 'quarantined', errorCode: 'missing_reference' }]);
   });
 
+  it('กู้จากไฟล์เดิมอีกครั้ง ชุดเลขไม่ซ้ำกับที่ออกหลังกู้ครั้งแรก', async () => {
+    const mark = (restoreNo: string) =>
+      script('mark-restored', RESTORED, restoreNo, new Date(backedUpAt).toISOString());
+    await expect(mark('1')).rejects.toThrow('ยังไม่ได้บันทึกการกู้');
+    await expect(script('restore', RESTORED, DUMP)).rejects.toThrow('ต้องระบุครั้งที่กู้');
+    await expect(script('restore', RESTORED, DUMP, 'สอง')).rejects.toThrow('จำนวนเต็ม');
+
+    await restore('2');
+    // บันทึกของการกู้ครั้งแรกหายไปกับการกู้ครั้งนี้
+    expect(await restored('SELECT restore_no FROM ref.restores')).toEqual([{ restore_no: 2 }]);
+    const { deviceId } = await helpers.enroll(paired.owner, paired.registerId);
+    expect(await receiptPrefix(deviceId)).toBe('R01K');
+    const shop = await helpers.openShop();
+    const added = await helpers.enroll(shop.owner, shop.registerId);
+    expect(await receiptPrefix(added.deviceId)).toBe('R01A');
+  });
+
   /** `openTill` เตรียมสินค้าผ่านฐานเดิม จึงสร้างเองในฐานที่กู้ */
   async function openRestoredTill(): Promise<Till> {
     const shop = await helpers.openShop();
@@ -420,6 +437,36 @@ describe('ฐานข้อมูลที่ไม่มีการกู้'
     expect((await pushAfter(till, [], clash.opId)).missing).toBeUndefined();
     expect((await pushAfter(other, [], used.opId)).missing).toBeDefined();
     expect(await count('orders', other.shopId)).toBe(0);
+  });
+
+  it('ใบคืนกับบิลที่บันทึกคาบเกี่ยวกันไม่ค้างที่กัก', async () => {
+    const till = await ready(await openTill());
+    const { body: register } = await till.owner.post('/v1/registers', { name: 'จุดที่สอง' });
+    const other = await ready(
+      await prepareTill(
+        { ...till, phone: '', ownerId: till.staffId, registerId: register.id },
+        till.productId,
+      ),
+    );
+    const bill = sale(till);
+    const refund = refunding(other, bill, wholeBill(bill));
+    // ใบคืนอ่านไม่พบบิลแล้ว แต่ยังกักไม่เสร็จ ระหว่างนั้นบิลบันทึกจนจบ
+    const lock = await connect('pos');
+    await lock.query('BEGIN; LOCK TABLE pos.sync_quarantine IN SHARE ROW EXCLUSIVE MODE');
+    const late = send(other, [refund]);
+    await expect
+      .poll(() =>
+        admin(
+          `SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'pos.sync_quarantine'::regclass`,
+        ),
+      )
+      .toHaveLength(1);
+    expect(statuses(await send(till, [bill]))).toEqual(['applied']);
+    await lock.query('COMMIT');
+    await lock.end();
+    await late;
+    expect((await till.owner.get('/v1/sync/quarantine')).body.items).toEqual([]);
+    expect(await count('refunds', till.shopId)).toBe(1);
   });
 
   it('รับกะที่มาช้าแล้วบิลที่รออยู่ผ่านตามทันที แม้มีงานที่ไม่มีวันผ่านค้างมาก', async () => {
