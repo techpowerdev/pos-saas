@@ -1,6 +1,7 @@
 import { type OrderCreate, orderCreateSchema, toJsonNames } from '@pos/core';
 import type { ShopTransaction } from '../platform/index.ts';
 import { defineHandler, type ReceivedOperation, type Sender } from './handler.ts';
+import { rebuildLostProducts } from './lost-products.ts';
 import { requireAmounts, requireContext, requireDocument } from './order-check.ts';
 import { auditDiscount } from './order-discount.ts';
 import { auditWaivedServiceCharge } from './order-service-charge.ts';
@@ -25,6 +26,7 @@ export const createOrder = defineHandler(orderCreateSchema, async (tx, sender, o
   const ticket = await requireUnpaidItems(tx, sender, operation);
 
   await insertOrder(tx, sender, branchId, operation);
+  await rebuildLostProducts(tx, sender, operation);
   await insertItems(tx, shopId, orderId, order);
   await insertPayments(tx, shopId, orderId, order);
   await insertDocument(tx, shopId, orderId, order);

@@ -45,6 +45,8 @@ export const pushRequestSchema = z.object({
   /** จำนวนงานที่ยังไม่ได้ส่งทั้งหมดในเครื่อง รวมงานในคำขอนี้ */
   pendingCount: z.int().nonnegative().max(2_147_483_647),
   operations: z.array(operation).max(MAX_PUSH_OPERATIONS),
+  /** งานล่าสุดที่เซิร์ฟเวอร์เคยตอบว่าได้รับแล้ว ใช้ดูว่าเซิร์ฟเวอร์ทำงานหายหรือไม่ แอปรุ่นก่อน A11 ไม่ส่ง (ADR A11-01) */
+  lastSavedOpId: id.optional(),
 });
 export type PushRequest = z.infer<typeof pushRequestSchema>;
 export type PushedOperation = PushRequest['operations'][number];
@@ -68,6 +70,13 @@ export const syncErrorCodeSchema = z.enum([
 ]);
 export type SyncErrorCode = z.infer<typeof syncErrorCodeSchema>;
 
+/** ลำดับของเครื่องที่เซิร์ฟเวอร์ไม่มี รวมทั้งสองปลาย `to` เป็น `null` คือทุกงานหลังจากนั้น */
+const missingRange = z.object({
+  from: z.int().positive(),
+  to: z.int().positive().nullable(),
+});
+export type MissingRange = z.infer<typeof missingRange>;
+
 export const pushResponseSchema = z.object({
   /** งานที่ไม่มีผลในนี้ยังไม่ได้บันทึก เครื่องต้องส่งใหม่ */
   results: z.array(
@@ -83,6 +92,11 @@ export const pushResponseSchema = z.object({
   lastRev: z.int().nonnegative(),
   /** งานของเครื่องนี้ที่ถูกกักและเจ้าของยังไม่ได้จัดการ เซิร์ฟเวอร์รุ่นเก่าไม่ส่ง */
   quarantined: z.int().nonnegative().optional(),
+  /**
+   * มีเมื่อเซิร์ฟเวอร์ไม่มีงานใน `lastSavedOpId` แล้ว เช่น หลังกู้ฐานข้อมูลย้อน งานในคำขอนั้นยังไม่ถูกรับ
+   * เครื่องต้องส่งงานในช่วงเหล่านี้ใหม่ก่อน
+   */
+  missing: z.array(missingRange).min(1).optional(),
 });
 export type PushResponse = z.infer<typeof pushResponseSchema>;
 
@@ -95,6 +109,7 @@ export const pushReplySchema = z.object({
   serverTime: pushResponseSchema.shape.serverTime,
   lastRev: pushResponseSchema.shape.lastRev,
   quarantined: pushResponseSchema.shape.quarantined,
+  missing: pushResponseSchema.shape.missing,
 });
 export const pushResultSchema = z.object({
   opId: id,

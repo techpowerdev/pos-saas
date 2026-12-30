@@ -5,8 +5,8 @@ const url = (database: string) => `postgres://pos:pos-local-only@127.0.0.1:5432/
 const inDb = (...args: string[]) => compose('exec', '-T', ...args);
 const sql = (database: string, query: string) =>
   inDb('db', 'psql', url(database), '-XAtq', '-v', 'ON_ERROR_STOP=1', '-c', query);
-const script = (name: string, database: string, file: string) =>
-  inDb('-e', `DATABASE_URL=${url(database)}`, 'db', `/scripts/${name}.sh`, file);
+const script = (name: string, database: string, file: string, ...args: string[]) =>
+  inDb('-e', `DATABASE_URL=${url(database)}`, 'db', `/scripts/${name}.sh`, file, ...args);
 
 /** จำนวนแถวและลายนิ้วมือของทุกตาราง งานที่เพิ่มตารางภายหลังจึงถูกตรวจด้วยโดยไม่ต้องแก้ชุดทดสอบ */
 async function fingerprint(database: string): Promise<string> {
@@ -40,7 +40,7 @@ beforeAll(async () => {
 
 it('กู้ลงฐานใหม่แล้วข้อมูลตรงกันทุกตาราง และกฎของตารางยังอยู่', async () => {
   await sql('postgres', 'CREATE DATABASE restored');
-  await script('restore', 'restored', '/tmp/pos.dump');
+  await script('restore', 'restored', '/tmp/pos.dump', '1');
 
   const restored = await fingerprint('restored');
   expect(restored).toContain('probe.children|2000|');
@@ -52,14 +52,14 @@ it('กู้ลงฐานใหม่แล้วข้อมูลตรง�
 
 it('ไม่กู้ทับฐานข้อมูลที่มีข้อมูลอยู่แล้ว', async () => {
   const before = await fingerprint('backup_source');
-  await expect(script('restore', 'backup_source', '/tmp/pos.dump')).rejects.toThrow('ไม่ว่าง');
+  await expect(script('restore', 'backup_source', '/tmp/pos.dump', '1')).rejects.toThrow('ไม่ว่าง');
   expect(await fingerprint('backup_source')).toBe(before);
 });
 
 it('ไฟล์สำรองขาดกลางทาง แล้วไม่เหลือข้อมูลที่กู้มาครึ่งเดียว', async () => {
   await sql('postgres', 'CREATE DATABASE from_broken');
   await inDb('db', 'sh', '-c', 'head -c 12000 /tmp/pos.dump > /tmp/broken.dump');
-  await expect(script('restore', 'from_broken', '/tmp/broken.dump')).rejects.toThrow();
+  await expect(script('restore', 'from_broken', '/tmp/broken.dump', '1')).rejects.toThrow();
   expect(
     await sql('from_broken', `SELECT count(*) FROM pg_namespace WHERE nspname = 'probe'`),
   ).toBe('0');

@@ -15,8 +15,11 @@ import { readItem } from './quarantine-list.ts';
 import { applyOperation, type OnInternalError } from './receive.ts';
 
 type Owner = { shopId: string; staffId: string };
+/** `staffId` เป็น `null` เมื่อระบบตรวจตามเองโดยไม่มีใครกด */
+type Reviewer = { shopId: string; staffId: string | null };
 type Decision = z.output<typeof resolveQuarantineSchema>;
-type Context = { database: Database; owner: Owner; onInternalError: OnInternalError };
+type ReviewContext = { database: Database; owner: Reviewer; onInternalError: OnInternalError };
+type Context = ReviewContext & { owner: Owner };
 
 /** เวลาที่ใช้กับงานหลายรายการในหนึ่งคำขอ ที่เหลือทำต่อในคำขอถัดไป */
 const TIME_LIMIT_MS = 8_000;
@@ -100,16 +103,46 @@ async function releaseWaiting(
   return progress.released;
 }
 
-async function recheckWaiting(
-  context: Context,
+/**
+ * ตรวจงานที่รอสิ่งที่เพิ่งรับจากเครื่อง โดยเจ้าของไม่ต้องกด เช่น ใบคืนที่มาถึงก่อนบิลของอีกเครื่อง (spec A11)
+ * งานที่ผ่านแล้วอาจมีงานอื่นรออยู่อีก จึงตรวจต่อเป็นทอด ๆ
+ * `waitingOpIds` คืองานที่เพิ่งกัก ต้องตรวจซ้ำหลังบันทึก เพราะสิ่งที่รออาจถูกบันทึกพร้อมกันพอดีจนต่างฝ่ายต่างไม่เห็นกัน
+ * งานที่เจ้าของเคยรับเรื่องไว้ต้องมีชื่อคนรับ จึงรอให้เจ้าของกดเหมือนเดิม
+ */
+export async function releaseAfterPush(
+  context: Omit<ReviewContext, 'owner'> & { shopId: string },
   appliedIds: readonly string[],
-  deadline: number,
-  progress: { released: number },
+  waitingOpIds: readonly string[],
 ): Promise<void> {
-  const { database, owner } = context;
+  const { shopId, ...rest } = context;
+  const review: ReviewContext = { ...rest, owner: { shopId, staffId: null } };
+  const deadline = Date.now() + TIME_LIMIT_MS;
+  const recheckAll = async (opIds: readonly string[]) => {
+    const released: string[] = [];
+    for (const id of opIds) {
+      if (Date.now() > deadline) break;
+      const result = await settleIfOpen(review, id, { action: 'retry', isAutomatic: true });
+      if (result?.appliedId) released.push(result.appliedId);
+    }
+    return released;
+  };
+  let ids = [...appliedIds, ...(await recheckAll(waitingOpIds))];
+  while (ids.length > 0 && Date.now() <= deadline) {
+    const waiting = (await findWaiting(review, ids)).filter(
+      (item) => item.is_related && item.accepted_code === null,
+    );
+    ids = await recheckAll(waiting.map((item) => item.op_id));
+  }
+}
+
+/** งานที่อ้างถึงสิ่งที่ยังไม่มี งานที่อ้างถึง `appliedIds` อยู่ก่อน */
+async function findWaiting(
+  { database, owner }: ReviewContext,
+  appliedIds: readonly string[],
+): Promise<{ op_id: string; is_related: boolean; accepted_code: string | null }[]> {
   const { rows } = await database.withShop(owner.shopId, (tx) =>
-    tx.query<{ op_id: string; is_related: boolean }>(
-      `SELECT o.op_id, EXISTS (
+    tx.query<{ op_id: string; is_related: boolean; accepted_code: string | null }>(
+      `SELECT o.op_id, q.accepted_code, EXISTS (
          SELECT 1 FROM regexp_matches(lower(q.payload::text),
            '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', 'g') AS found (id)
          WHERE found.id[1]::uuid = ANY ($2::uuid[]))
@@ -120,6 +153,16 @@ async function recheckWaiting(
       [owner.shopId, appliedIds],
     ),
   );
+  return rows;
+}
+
+async function recheckWaiting(
+  context: Context,
+  appliedIds: readonly string[],
+  deadline: number,
+  progress: { released: number },
+): Promise<void> {
+  const rows = await findWaiting(context, appliedIds);
   let othersDeadline: number | undefined;
   for (const { op_id: id, is_related: isRelated } of rows) {
     if (!isRelated) othersDeadline ??= Math.min(deadline, Date.now() + OTHERS_TIME_LIMIT_MS);
@@ -154,7 +197,7 @@ type Kept = {
 };
 
 function settle(
-  { database, owner, onInternalError }: Context,
+  { database, owner, onInternalError }: ReviewContext,
   requestedId: string,
   decision: Decision | { action: 'retry'; isAutomatic: true },
 ): Promise<Settled> {
@@ -185,6 +228,10 @@ function settle(
       return { status: 'dismissed', item: null, appliedId: null };
     }
     const kept = await readKept(tx, owner.shopId, id);
+    // เรื่องที่เจ้าของรับไว้ต้องบันทึกชื่อคนรับ จึงรอให้เจ้าของกดตรวจ
+    if (owner.staffId === null && kept.acceptedCode !== null) {
+      return { status: 'quarantined', item: null, appliedId: null };
+    }
     const isAccepted = decision.action === 'accept';
     const waived = isAccepted
       ? requireAcceptable(item, decision.errorCode)

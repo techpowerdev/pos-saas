@@ -139,6 +139,8 @@ export const pullResponseSchema = z
     hasMore: z.boolean(),
     /** งานของเครื่องนี้ที่ถูกกักและเจ้าของยังไม่ได้จัดการ เซิร์ฟเวอร์รุ่นเก่าไม่ส่ง */
     quarantined: z.int().nonnegative().optional(),
+    /** การกู้ฐานข้อมูลครั้งล่าสุด เปลี่ยนแล้วเครื่องต้องดึงใหม่ตั้งแต่ต้น เซิร์ฟเวอร์รุ่นก่อน A11 ไม่ส่ง */
+    restoreId: id.nullable().optional(),
     context,
     shops: z.array(shop),
     taxProfiles: z.array(taxProfile),
